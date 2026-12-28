@@ -780,7 +780,7 @@ test("Clean up asks first, naming the worktree, its branch and the ignored files
   const card = screen.getByRole("alertdialog");
   expect(card.getAttribute("aria-label")).toBe("Clean up viki/merged?");
   expect(text(card)).toContain(
-    "This deletes the worktree's folder, including git-ignored files such as .env and build output. Its scratch folder, if it has one, is deleted too and is never archived. If its work is proven merged, VIKI Agent tries to delete the local branch viki/merged. Otherwise, it archives the work and keeps the branch.",
+    "Whether its work is merged has not been checked. This deletes the worktree's folder, including git-ignored files such as .env and build output. Its scratch folder, if it has one, is deleted too and is never archived. If it proves merged and has no uncommitted changes, VIKI Agent tries to delete the local branch viki/merged. Otherwise it archives the work and keeps the branch.",
   );
   expect(document.activeElement).toBe(dialogButton("Cancel"));
   fireEvent.click(dialogButton("Cancel"));
@@ -2104,4 +2104,48 @@ test("a worktree still being removed keeps its archive read for when it is gone"
   });
   await read([]);
   expect(within(screen.getByRole("region", SECTION)).getAllByRole("button")).toHaveLength(1);
+});
+
+test("each row says its merge state, a recent one too, and nothing before it is judged", async () => {
+  const rows = ["pr", "plain", "open", "unread", "unjudged"].map((name, index) =>
+    worktree({
+      worktree_id: `00000000-0000-4000-8000-00000000f00${index}`,
+      name,
+      branch: `viki/${name}`,
+    }),
+  );
+  const [pr, plain, open, unread] = rows as [
+    WorktreeJson,
+    WorktreeJson,
+    WorktreeJson,
+    WorktreeJson,
+  ];
+  await setup(stub(rows, { done: vi.fn() }), {
+    extra: {
+      decisions: planOf(
+        decision(pr, { action: "keep", reason: "live", merged: true, merged_pr: 12 }),
+        decision(plain, { merged: true, merged_pr: null }),
+        decision(open, { action: "keep", reason: "recent", merged: false, merged_pr: null }),
+        decision(unread, { action: "keep", reason: "recent", merged: null, merged_pr: null }),
+      ),
+    },
+  });
+  const chips = (name: string) =>
+    [...(screen.getByText(name).closest("tbody")?.querySelectorAll(".chip") ?? [])].map(text);
+  expect(chips("pr")).toEqual(["Merged #12"]);
+  expect(chips("plain")).toEqual(["Merged"]);
+  expect(chips("open")).toEqual(["Not merged"]);
+  expect(chips("unread")).toEqual(["Not checked"]);
+  expect(chips("unjudged")).toEqual([]);
+
+  fireEvent.click(rowOf("pr").getByRole("button", { name: "Remove worktree…" }));
+  expect(text(screen.getByRole("alertdialog"))).toContain(
+    "Its work is merged (PR #12). This deletes the worktree's folder",
+  );
+  fireEvent.click(dialogButton("Cancel"));
+  fireEvent.click(rowOf("open").getByRole("button", { name: "Remove worktree…" }));
+  expect(text(screen.getByRole("alertdialog"))).toContain("Its work is not merged.");
+  fireEvent.click(dialogButton("Cancel"));
+  fireEvent.click(rowOf("plain").getByRole("button", { name: "Clean up" }));
+  expect(text(screen.getByRole("alertdialog"))).toContain("Its work is merged. This deletes");
 });

@@ -30,7 +30,7 @@ import { en } from "../../i18n";
 import { t, tf } from "../../i18n/t";
 import { draftFits } from "../../state/editors";
 import { type PrimaryAction, primaryAction } from "../../state/primaryAction";
-import { actionLabel, keptReasonText, type ProjectRow } from "../../state/projects";
+import { actionLabel, cleanUpBody, keptReasonText, type ProjectRow } from "../../state/projects";
 import { refreshRoots, useRoots } from "../../state/sessionRoots";
 import { type GitOperation, stage } from "../../state/stage";
 import {
@@ -920,7 +920,7 @@ export function WorktreePage({
       {cleaning ? (
         <ConfirmDialog
           label={tf("projects.cleanup.title", { name: row.name })}
-          body={tf("projects.cleanup.body", { branch: row.branch })}
+          body={cleanUpBody(row.merge, row.branch ?? "")}
           confirmLabel={t("projects.cleanup.confirm")}
           destructive
           irreversible

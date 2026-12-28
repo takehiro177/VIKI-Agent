@@ -1457,7 +1457,7 @@ button:
   review** for a draft, **Waiting for checks** or **Waiting for review** (text, no action).
 - **Setting up:** the worktree is being made. No button.
 - **Idle:** nothing is running. **Open chat** when a chat exists there, else **Start chat**.
-- **Missing:** the folder is gone. **Remove from list**, or cleanup drops it after its idle window
+- **Missing:** the folder is gone. **Remove from list**, or cleanup drops it (at once when merged, else after its idle window)
   ([Clean up and Remove from list](#clean-up-and-remove-from-list)).
 
 An untrusted project has one button, **Trust this project**, on the project's line. The worktree's
@@ -1671,9 +1671,10 @@ When cleanup succeeds, the page shows one of two results.
   scratch folder, if it had one, unless a program still had it open." You can [restore the worktree](#worktree-cleanup) for 30 days.
 
 **Remove from list** on a missing worktree drops its record at once, keeps its branch and deletes
-any scratch folder. The cleanup sweep drops such a record by itself only once the worktree has
-been idle for 24 hours since its record last changed (72 hours for one you named), and it keeps
-the scratch folder. On a project whose folder is gone, use **Remove from list…** on its
+any scratch folder. The cleanup sweep drops such a record by itself at its next run when the
+branch's work is proven merged. Otherwise it waits until the worktree has been idle for 24 hours
+since its record last changed (72 hours for one you named). Either way it keeps the scratch
+folder. On a project whose folder is gone, use **Remove from list…** on its
 **Settings** tab.
 
 **Remove worktree…** deletes the worktree's folder, including ignored files such as build
@@ -1831,12 +1832,16 @@ command ([The viki-agent command in chats](security.md#the-viki-agent-command-in
 ### Worktree cleanup
 
 VIKI cleans up the worktrees it made. A sweep runs at launch, after recovery,
-and every 6 hours.
+and every 10 minutes.
 
-- **Removed:** a clean worktree, idle 24 hours since its last change (72 hours for one you named),
-  whose work is **proven merged** ([below](#how-a-merge-is-proven)). VIKI Agent removes the
-  worktree and its scratch folder, then tries to delete its local branch. The reason reads
-  "No changes, and its work is proven merged."
+- **Removed:** a clean worktree whose work is **proven merged** ([below](#how-a-merge-is-proven))
+  and that no chat, terminal, check or preview is using. It does not wait: the next sweep, within
+  about 10 minutes of the merge, removes the worktree with its ignored files and its scratch
+  folder, then tries to delete its local branch. The reason reads "No changes, and its work is
+  proven merged." A worktree with no commit of its own waits like any idle one.
+- **Merge state:** each worktree in Projects says **Merged** (with the pull request's number when
+  one is known), **Not merged** or **Not checked**, and the **Clean up** and **Remove worktree…**
+  confirmations say it too.
 - **Kept while its pull request is open:** a worktree whose branch has an open pull request on
   GitHub stays, changes or not ("Its pull request is still open."), unless its work is already
   proven merged.
@@ -1889,7 +1894,7 @@ viki-agent storage show [--json]
 
 #### How a merge is proven
 
-A worktree counts as merged only when one of three checks proves it, and any doubt reads "not
+A worktree counts as merged only when one of four checks proves it, and any doubt reads "not
 proven". The checks compare its last commit with the base branches of the project: its main
 checkout's branch, the remote's default branch, `main` and `master`, each local and remote-tracking
 (a worktree's own branch, local or remote, is never its own base).
@@ -1905,11 +1910,14 @@ checkout's branch, the remote's default branch, `main` and `master`, each local 
    no file.
 3. **A merged pull request:** GitHub lists a merged pull request into a base branch whose last
    commit is the worktree's last commit. A merged pull request into another branch, or with a
-   different last commit, proves nothing.
+   different last commit, proves nothing on its own.
+4. **Inside a merged pull request:** the worktree's last commit is part of the history of a merged
+   pull request into a base branch, as when a stacked branch lands inside another branch's pull
+   request. That pull request's last commit must be on this computer.
 
-The pull request check reads GitHub through your own GitHub CLI (`gh`): one call per repository
-for each cleanup run, which lists the repository's newest 200 pull requests, and only for
-github.com repositories. A sweep waits up to 20 seconds for `gh` if another read is using it.
+The pull request check reads GitHub through your own GitHub CLI (`gh`): for each cleanup run it
+lists the newest 200 pull requests of every github.com remote of the repository. One remote
+failing does not stop the others. A sweep waits up to 20 seconds for `gh` if another read is using it.
 Without `gh` (not installed, signed out, busy or too slow), the pull request check proves nothing
 and cannot see an open pull request. A worktree only that check could prove is then archived,
 never removed. The two Git checks still work.

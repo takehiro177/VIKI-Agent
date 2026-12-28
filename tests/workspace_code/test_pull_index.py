@@ -1,9 +1,9 @@
 """The per-run pull request index: one `gh pr list` per GitHub repository per run, answered from
 the cache only.
 
-No Git, `gh` or network runs: a stand-in `CodeGit` answers the few config questions
-`select_remote` asks, and the stand-in for `winproc.run` from the pull reader's tests records each
-argv and answers what a test gives it. Every repository, branch and commit here is synthetic.
+No Git, `gh` or network runs: a stand-in `CodeGit` answers which remotes there are, and the
+stand-in for `winproc.run` from the pull reader's tests records each argv and answers what a test
+gives it. Every repository, branch and commit here is synthetic.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from viki_agent.code import pulls
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.code_git import CodeGit
 from viki_agent.code.issues import MAX_GH_RUNS, GhCli
-from viki_agent.code.merge_proof import PrAnswer
+from viki_agent.code.merge_proof import MergedHead, PrAnswer
 from viki_agent.code.pulls import INDEX_FIELDS, INDEX_LIMIT, PrRun, PullIndex
 from viki_agent.storage import SessionStore
 
@@ -35,14 +35,10 @@ NAMES = frozenset({"main", "master"})
 
 
 class FakeGit:
-    """Answers `select_remote`'s questions from `remotes` (remote name to url) and `branches`
-    (branch name to the remote it is configured to push to); records every question."""
+    """Answers `git remote -v` from `remotes` (remote name to url); records every question."""
 
-    def __init__(
-        self, remotes: dict[str, str] | None = None, branches: dict[str, str] | None = None
-    ) -> None:
+    def __init__(self, remotes: dict[str, str] | None = None) -> None:
         self.remotes = {"origin": OWNER_URL} if remotes is None else remotes
-        self.branches = branches or {}
         self.questions: list[tuple[str, ...]] = []
 
     @contextmanager
@@ -51,11 +47,12 @@ class FakeGit:
 
     def answer(self, root: Path, *args: str) -> str | None:
         self.questions.append(args)
-        if args[:3] == ("config", "-z", "--get-regexp"):
-            return "".join(f"branch.{name}.remote\n{to}\0" for name, to in self.branches.items())
-        if args[:2] == ("remote", "get-url"):
-            url = self.remotes.get(args[-1])
-            return None if url is None else url + "\n"
+        if args == ("remote", "-v"):
+            return "".join(
+                f"{name}\t{url} ({way})\n"
+                for name, url in self.remotes.items()
+                for way in ("fetch", "push")
+            )
         return None
 
 
@@ -150,21 +147,24 @@ def test_a_second_fetch_of_the_same_branch_asks_nothing(tmp_path: Path) -> None:
     assert len(rig.git.questions) == questions
 
 
-def test_each_distinct_repository_gets_its_own_run(tmp_path: Path) -> None:
+def test_every_github_remote_is_asked_once(tmp_path: Path) -> None:
     git = FakeGit(
-        {"origin": OWNER_URL, "fork": OTHER_URL, "again": "https://github.com/OCTO/Repo.git"},
-        {"feat/y": "fork", "feat/z": "again"},
+        {
+            "origin": OWNER_URL,
+            "fork": OTHER_URL,
+            "again": "https://github.com/OCTO/Repo.git",
+            "elsewhere": "https://gitlab.com/octo/repo.git",
+        }
     )
     rig = Rig(tmp_path, git=git)
-    rig.run.answers = [_listing(_item(1, head="feat/x")), _listing(_item(2, head="feat/y"))]
+    rig.run.answers = [_listing(_item(1)), _listing(_item(2, oid="b" * 40))]
     run = rig.start()
     run.fetch(rig.root, "feat/x")
     run.fetch(rig.root, "feat/y")
     run.fetch(rig.root, "feat/z")
     assert [c["argv"][4] for c in rig.run.calls] == ["octo/repo", "octo/other"]
-    assert rig.answer(run, "feat/x") == PrAnswer(merged=1, open=None)
-    assert rig.answer(run, "feat/y") == PrAnswer(merged=2, open=None)
-    assert rig.answer(run, "feat/z") == PrAnswer(merged=1, open=None)
+    assert rig.answer(run, "feat/y") == PrAnswer(merged=1, open=None)
+    assert rig.answer(run, "feat/z", "b" * 40) == PrAnswer(merged=2, open=None)
 
 
 def test_a_new_run_asks_again(tmp_path: Path) -> None:
@@ -434,15 +434,11 @@ def test_the_fetch_gives_its_slot_back(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("git", "branch"),
     [
-        pytest.param(FakeGit({}), "feat/x", id="no-remote"),
         pytest.param(
             FakeGit({"origin": "https://gitlab.com/octo/repo.git"}), "feat/x", id="gitlab"
         ),
         pytest.param(
             FakeGit({"origin": "https://example.com/octo/repo.git"}), "feat/x", id="other-host"
-        ),
-        pytest.param(
-            FakeGit({"origin": OWNER_URL}, {"feat/x": "gone"}), "feat/x", id="no-such-remote"
         ),
         pytest.param(FakeGit(), "feat/../x", id="unsupported-branch"),
         pytest.param(FakeGit(), "-x", id="option-branch"),
@@ -501,3 +497,74 @@ def test_the_slot_waits_only_when_asked(tmp_path: Path) -> None:
         assert timed_out.value.code == "overloaded"
     with rig.cli.slot(wait=0.05):
         pass
+
+
+TWO = {"origin": OWNER_URL, "public": OTHER_URL}
+
+
+def test_a_repository_without_remotes_is_known_to_have_no_pull_requests(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, git=FakeGit({}))
+    run = rig.start()
+    run.fetch(rig.root, "feat/x")
+    assert rig.answer(run) == PrAnswer()
+    assert rig.run.calls == []
+
+
+def test_an_open_pull_request_on_any_remote_is_seen(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, git=FakeGit(TWO))
+    rig.run.answers = [_listing(_item(7)), _listing(_item(3, "OPEN"))]
+    run = rig.start()
+    run.fetch(rig.root, "feat/x")
+    assert rig.answer(run) == PrAnswer(merged=7, open=3)
+
+
+@pytest.mark.parametrize("failing", [0, 1], ids=["first", "second"])
+def test_one_failing_remote_keeps_the_others_answers(tmp_path: Path, failing: int) -> None:
+    rig = Rig(tmp_path, git=FakeGit(TWO))
+    answers = [_listing(_item(7))]
+    answers.insert(failing, Done(returncode=1, stderr="HTTP 502"))
+    rig.run.answers = answers
+    run = rig.start()
+    run.fetch(rig.root, "feat/x")
+    # An absent pull request is not proven absent while one remote is unread.
+    assert rig.answer(run) == PrAnswer(merged=7, partial=True)
+    assert rig.answer(run, head="b" * 40) == PrAnswer(partial=True)
+
+
+def test_a_repository_github_does_not_know_is_asked_again_only_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(pulls.time, "monotonic", lambda: clock[0])
+    rig = Rig(tmp_path, git=FakeGit(TWO))
+    gone = Done(
+        returncode=1,
+        stderr="GraphQL: Could not resolve to a Repository with the name 'octo/repo'. (repository)",
+    )
+
+    def asked(*answers: Done) -> list[str]:
+        del rig.run.calls[:]
+        rig.run.answers = list(answers)
+        run = rig.start()
+        run.fetch(rig.root, "feat/x")
+        assert rig.answer(run) == PrAnswer(merged=7)  # nothing is missing: not `partial`
+        return [call["argv"][4] for call in rig.run.calls]
+
+    assert asked(gone, _listing(_item(7))) == ["octo/repo", "octo/other"]
+    assert asked(_listing(_item(7))) == ["octo/other"]
+    clock[0] += pulls.NO_REPOSITORY_S
+    assert asked(gone, _listing(_item(7))) == ["octo/repo", "octo/other"]
+
+
+def test_the_merged_heads_name_only_merges_into_a_base(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    run = rig.indexed(
+        _item(3, head="feat/a", oid="1" * 40),
+        _item(9, head="feat/b", oid="2" * 40),
+        _item(10, head="feat/c", base="feat/b"),
+        _item(11, "OPEN", head="feat/d"),
+        _item(12, "CLOSED", head="feat/e"),
+    )
+    answer = rig.answer(run)
+    assert answer is not None
+    assert answer.heads == (MergedHead(9, "2" * 40, "feat/b"), MergedHead(3, "1" * 40, "feat/a"))

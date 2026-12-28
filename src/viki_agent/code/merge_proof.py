@@ -3,7 +3,8 @@
 A worktree's tree, scratch and local branch go only when its HEAD is proven merged into a base
 commit: an ancestor of it (`merge-base --is-ancestor`), merged into it by content (`merge-tree
 --write-tree` gives the base's own tree, as after a squash merge), or the head of a merged pull
-request into a base (`PrIndex`, answered from a per-run cache). The tree proof counts only for
+request into a base (`PrIndex`, answered from a per-run cache) or an ancestor of one (a stacked
+branch, merged inside another's pull request). The tree proof counts only for
 a branch with no commit of its own (none that no other branch, tag or remote-tracking ref holds):
 its net diff can be empty while its commits exist nowhere else. Nor does it count, or run, where
 the configuration Git reads there defines a merge driver of its own (`merge.<name>.driver`, named
@@ -28,7 +29,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Literal, Protocol
@@ -53,6 +54,10 @@ _FORMAT = "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(tree)%00%(sym
 _HEADS = "refs/heads/"
 _REMOTES = "refs/remotes/"
 
+# A reflog subject Git writes for a commit made on that branch. A fast-forward, a reset and a
+# branch's creation write others, and so does a rebase, which a branch without commits can have.
+_COMMITTED = re.compile(r"(commit( \([a-z-]+\))?|cherry-pick|revert|am): ")
+
 ProofKind = Literal["ancestor", "tree", "pr"]
 
 
@@ -75,12 +80,25 @@ class Bases:
 
 
 @dataclass(frozen=True)
+class MergedHead:
+    """A merged PR into a base name: its number, its head commit and that head's branch name."""
+
+    number: int
+    oid: str
+    branch: str
+
+
+@dataclass(frozen=True)
 class PrAnswer:
     """A PR index's answer for one branch and head: the newest merged PR whose head is that
-    head and whose base is a base name, and the newest open PR of the branch."""
+    head and whose base is a base name, and the newest open PR of the branch. `heads` are all the
+    merged PRs into a base name, newest first, whatever their head. `partial` says a repository
+    that may hold one of the branch's could not be listed."""
 
     merged: int | None = None
     open: int | None = None
+    partial: bool = False
+    heads: tuple[MergedHead, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -88,7 +106,10 @@ class Proof:
     """`kind` is how the work was proven merged, None when it was not. `pr_number` is the
     merged PR when one is known (even when git proved first), else the open PR; `pr_merged`
     tells which. `base` is the ref a git proof matched and `base_oid` the commit it named then,
-    which a branch deletion verifies first."""
+    which a branch deletion verifies first. `pr_own` says a merged PR of this very branch has
+    this very head, and `pr_checked` that every repository's pull requests were known, so an
+    unproven `kind` means not merged rather than unknown. `own_work` is `own_work`'s answer,
+    filled in only by a caller that asked it."""
 
     kind: ProofKind | None = None
     pr_number: int | None = None
@@ -96,6 +117,9 @@ class Proof:
     pr_merged: bool = False
     base: str | None = None
     base_oid: str | None = None
+    pr_own: bool = field(default=False, compare=False)
+    pr_checked: bool = field(default=False, compare=False)
+    own_work: bool | None = field(default=None, compare=False)
 
     @property
     def merge(self) -> Literal["pr", "git"] | None:
@@ -209,16 +233,79 @@ def _number(value: object) -> int | None:
     return value if type(value) is int and value > 0 else None
 
 
-def _pr(pr: PrIndex, code_root: Path, branch: str, head: str, names: frozenset[str]) -> PrAnswer:
-    """The index's answer with only positive PR numbers kept; anything else is no answer."""
+def pr_answer(
+    pr: PrIndex, code_root: Path, branch: str, head: str, names: frozenset[str]
+) -> PrAnswer:
+    """The index's answer with only positive PR numbers kept; anything else is no answer, which
+    is `partial`: nothing is known."""
     try:
         answer = pr.answer(code_root, branch, head, names)
     except Exception as exc:  # the protocol never raises; one that does proves nothing
         _LOGGER.warning("code: merge proof PR answer failed (%s)", type(exc).__name__)
-        return PrAnswer()
+        return PrAnswer(partial=True)
     if not isinstance(answer, PrAnswer):
-        return PrAnswer()
-    return PrAnswer(_number(answer.merged), _number(answer.open))
+        return PrAnswer(partial=True)
+    return replace(answer, merged=_number(answer.merged), open=_number(answer.open))
+
+
+def _inside_merged(
+    git: CodeGit, code_root: Path, head: str, heads: tuple[MergedHead, ...]
+) -> int | None:
+    """The first of `heads` whose commit is here and has `head` as an ancestor: its merge took
+    `head` along. `rev-list` lists, of the commits it is given, only those that descend from
+    `head`, and skips one that is not here. None when none does or Git cannot say."""
+    try:
+        with git.operation(code_root):
+            for group in chunks(dict.fromkeys(merged.oid for merged in heads)):
+                raw = git.output(
+                    code_root, "rev-list", "--ignore-missing", "--ancestry-path", *group, f"^{head}"
+                )
+                later = set(raw.split())
+                for merged in heads:
+                    if merged.oid in later:
+                        return merged.number
+    except CodeError as exc:
+        if exc.code == "git_settings_changed":
+            raise
+    return None
+
+
+def own_work(
+    git: CodeGit,
+    code_root: Path,
+    *,
+    branch: str,
+    head: str,
+    made_at: str | None,
+    bases: Bases,
+    proof: Proof,
+) -> bool | None:
+    """Whether a branch whose `head` is proven merged has commits of its own, None when Git
+    cannot say. A worktree just made, or only updated since, is at a commit others made: Git calls
+    it merged too, and nobody has worked in it yet. So False at `made_at`, the commit the worktree
+    was made at (None: not known), and True for the merged PR of this branch and head. Else True
+    only when the branch's reflog shows a commit made on it and `head` is not itself on the
+    first-parent line of a base, where an updated branch sits."""
+    if head == made_at:
+        return False
+    if proof.pr_own:
+        return True
+    if not bases.refs:
+        return None
+    try:
+        with git.operation(code_root):
+            subjects = git.output(
+                code_root, "log", "-g", "--no-show-signature", "--format=%gs", _HEADS + branch, "--"
+            )
+            if not any(_COMMITTED.match(line) for line in subjects.splitlines()):
+                return False
+            tips = dict.fromkeys(base.oid for base in bases.refs)
+            line = git.output(code_root, "rev-list", "--first-parent", *tips, f"^{head}^@")
+            return head not in line.split()
+    except CodeError as exc:
+        if exc.code == "git_settings_changed":
+            raise
+    return None
 
 
 def _holds(check: Callable[[Base], bool], base: Base) -> bool:
@@ -375,7 +462,8 @@ def prove(
 ) -> Proof:
     """Whether `head` (a full commit id, `branch`'s HEAD; None for a detached one) is proven
     merged into one of `bases`, in order: ancestor, tree, then the merged PR `pr` answers from
-    its cache (the caller fetches first; this never does). The tree proof counts only when
+    its cache (the caller fetches first; this never does), then a merged PR whose head has `head`
+    as an ancestor. The tree proof counts only when
     `unpushed`, `branch`'s commits no other branch, tag or remote-tracking ref holds
     (`worktree_probe._unpushed`), is 0: None (unread) or more never proves by tree, nor does a
     repository with a merge driver of its own, or one whose drivers cannot be read, nor a base
@@ -387,7 +475,9 @@ def prove(
         return NOT_PROVEN
     if branch is not None and branch.casefold() in bases.names:
         return NOT_PROVEN  # a base is never merged into itself
-    answer = PrAnswer() if branch is None else _pr(pr, code_root, branch, head, bases.names)
+    answer = PrAnswer(partial=True)
+    if branch is not None:
+        answer = pr_answer(pr, code_root, branch, head, bases.names)
     usable: list[Base] = []
     for base in bases.refs:
         if (
@@ -401,13 +491,18 @@ def prove(
     by_tree = type(unpushed) is int and unpushed == 0
     found = _git_proof(git, code_root, head, tuple(usable[:MAX_BASES]), by_tree=by_tree)
     kind, base = found if found is not None else (None, None)
-    if kind is None and answer.merged is not None:
+    merged = answer.merged
+    if kind is None and merged is None:
+        merged = _inside_merged(git, code_root, head, answer.heads)
+    if kind is None and merged is not None:
         kind = "pr"
     return Proof(
         kind=kind,
-        pr_number=answer.merged if answer.merged is not None else answer.open,
+        pr_number=merged if merged is not None else answer.open,
         pr_open=answer.open is not None,
-        pr_merged=answer.merged is not None,
+        pr_merged=merged is not None,
         base=None if base is None else base.ref,
         base_oid=None if base is None else base.oid,
+        pr_own=any(found.oid == head and found.branch == branch for found in answer.heads),
+        pr_checked=not answer.partial,
     )

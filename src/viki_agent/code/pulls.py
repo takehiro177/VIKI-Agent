@@ -27,10 +27,13 @@ hidden characters is `UNNAMED_CHECK`, so it still counts), and the merge fields
 (`mergeable`, `mergeStateStatus`, `baseRefName`) are one of a fixed set or null.
 
 `PullIndex` answers the merge proof's question about a branch: is there a merged pull request of
-that very head commit. Each run (`PullIndex.run`) keeps its answers in memory for that run only:
-`PrRun.fetch` asks `gh pr list` once per distinct github.com repository (waiting up to
-`GH_TIMEOUT_S` for a `gh` slot) and `PrRun.answer` reads only what was fetched. A repository `gh`
-could not list is unknown (`answer` is None), never an empty "no pull requests".
+that very head commit, or one it went into. It asks every github.com remote of the repository, not
+only the one the branch pushes to: a pull request may be on any of them. Each run
+(`PullIndex.run`) keeps its answers in memory for that run only: `PrRun.fetch` asks `gh pr list`
+once per distinct github.com repository (waiting up to `GH_TIMEOUT_S` for a `gh` slot) and
+`PrRun.answer` reads only what was fetched. A repository `gh` could not list is unknown
+(`PrAnswer.partial`, or None when none was listed), never an empty "no pull requests", and takes
+nothing from the others. One GitHub says does not exist is not asked again for `NO_REPOSITORY_S`.
 """
 
 from __future__ import annotations
@@ -55,13 +58,14 @@ from viki_agent.code.issues import (
     MAX_TITLE_CHARS,
     READ_WAIT_S,
     GhCli,
+    GhNoRepository,
     GhTarget,
     _login,
     _plain,
     _updated,
     valid_number,
 )
-from viki_agent.code.merge_proof import PrAnswer
+from viki_agent.code.merge_proof import MergedHead, PrAnswer
 from viki_agent.code.worktrees import valid_branch
 
 MAX_PULLS = 20
@@ -113,6 +117,8 @@ BRANCH_KEPT_S = 3600.0
 _HEADS_FORMAT = "--format=%(refname)%00%(objectname)"
 # The merge proof's index: a repository's newest pull requests, in any state.
 INDEX_LIMIT = 200
+NO_REPOSITORY_S = 3600.0
+_REMOTE_URL = re.compile(r"[^\t]+\t(.+) \((?:fetch|push)\)(?: \[[^\]]*\])?")
 INDEX_MAX_CHARS = 1 << 20
 INDEX_FIELDS = "number,state,headRefName,headRefOid,isCrossRepository,baseRefName"
 
@@ -560,87 +566,145 @@ class PullIndex:
     def __init__(self, gh: GhCli, git: CodeGit) -> None:
         self._gh = gh
         self._git = git
+        self._absent: dict[tuple[str, str], float] = {}  # repository to when it is asked again
 
     def run(self) -> PrRun:
         """A new, empty index for one run (a sweep, a plan, a list)."""
-        return PrRun(self._gh, self._git)
+        return PrRun(self._gh, self._git, self._absent)
 
 
 class PrRun:
     """The pull requests one run asked about. `fetch` may run `gh` and waits for a slot, so call
     it before taking any lease; `answer` reads the cache and runs nothing."""
 
-    def __init__(self, gh: GhCli, git: CodeGit) -> None:
+    def __init__(self, gh: GhCli, git: CodeGit, absent: dict[tuple[str, str], float]) -> None:
         self._gh = gh
         self._git = git
+        self._absent = absent
         self._lock = threading.Lock()
-        # (code root, branch) to its repository's lowercase (owner, name), None when it has none.
-        self._repos: dict[tuple[Path, str], tuple[str, str] | None] = {}
-        # Repository to its pull requests, None when `gh` could not list them.
+        # Each code root's repositories (`_repositories`), and the (code root, branch) pairs that
+        # were fetched with theirs.
+        self._found: dict[Path, tuple[tuple[str, str], ...] | None] = {}
+        self._repos: dict[tuple[Path, str], tuple[tuple[str, str], ...] | None] = {}
+        # Repository to its pull requests, None when `gh` could not list them. One GitHub does
+        # not know is in `_absent` alone.
         self._pulls: dict[tuple[str, str], tuple[_Indexed, ...] | None] = {}
         self._gates: dict[tuple[str, str], threading.Lock] = {}
 
     def fetch(self, code_root: Path, branch: str) -> None:
-        """Make `answer` ready for `branch`: find the github.com repository it pushes to
-        (`select_remote`, `github_repo`) and, once per repository, list its pull requests. Never
-        raises; a failure leaves `answer` None, and only its code is logged."""
+        """Make `answer` ready for `branch`: find the repository's github.com remotes and, once
+        per remote repository and run, list its pull requests. Never raises; a remote that fails
+        leaves the others' answers, and only its code is logged."""
         try:
             self._fetch(code_root, branch)
         except (CodeError, ValueError, RuntimeError) as exc:
-            code = exc.code if isinstance(exc, CodeError) else type(exc).__name__
-            _LOGGER.warning("pull index unavailable: %s", code)
+            self._log(exc)
             with self._lock:
                 self._repos.setdefault((code_root, branch), None)
+
+    @staticmethod
+    def _log(exc: Exception) -> None:
+        code = exc.code if isinstance(exc, CodeError) else type(exc).__name__
+        _LOGGER.warning("pull index unavailable: %s", code)
 
     def answer(
         self, code_root: Path, branch: str, head: str, names: Collection[str]
     ) -> PrAnswer | None:
         """From the cache only: the newest merged pull request whose head commit is `head` and
         whose base branch is one of `names` (case-folded), and the newest open pull request on
-        `branch` from this repository. None when `fetch` got no listing."""
+        `branch` from this repository, each of the first remote that has one. None when `fetch`
+        got no listing."""
         with self._lock:
-            repo = self._repos.get((code_root, branch))
-            pulls = None if repo is None else self._pulls.get(repo)
-        if pulls is None:
+            repos = self._repos.get((code_root, branch))
+            if repos is None:
+                return None
+            pulls = [found for repo in repos if (found := self._pulls.get(repo)) is not None]
+            partial = any(
+                self._pulls.get(repo) is None and repo not in self._absent for repo in repos
+            )
+        if repos and not pulls:
             return None
-        merged = [
-            p.number
-            for p in pulls
-            if p.state == "MERGED"
-            and p.head_ref_oid == head
-            and p.base_ref_name.casefold() in names
-        ]
-        opened = [
-            p.number
-            for p in pulls
-            if p.state == "OPEN" and not p.cross and p.head_ref_name == branch
-        ]
-        return PrAnswer(merged=max(merged, default=None), open=max(opened, default=None))
+        # A number counts only within its own repository, so the newest is picked in each.
+        heads = tuple(
+            MergedHead(p.number, p.head_ref_oid, p.head_ref_name)
+            for listed in pulls
+            for p in sorted(listed, key=lambda p: p.number, reverse=True)
+            if p.state == "MERGED" and p.base_ref_name.casefold() in names
+        )
+        opened = (
+            max(
+                (
+                    p.number
+                    for p in listed
+                    if p.state == "OPEN" and not p.cross and p.head_ref_name == branch
+                ),
+                default=None,
+            )
+            for listed in pulls
+        )
+        return PrAnswer(
+            merged=next((found.number for found in heads if found.oid == head), None),
+            open=next((number for number in opened if number is not None), None),
+            partial=partial,
+            heads=heads,
+        )
 
     def _fetch(self, code_root: Path, branch: str) -> None:
         key = (code_root, branch)
         with self._lock:
             if key in self._repos:
                 return
-        remote, state = select_remote(self._git, code_root, branch)
-        found = github_repo(remote.url) if remote is not None and state == "ready" else None
-        repo = None if found is None else (found[0].lower(), found[1].lower())
+            known = code_root in self._found
+        if not valid_branch(branch):
+            raise ValueError("unsupported branch")
+        if not known:
+            found = self._repositories(code_root)
+            with self._lock:
+                self._found[code_root] = found
         with self._lock:
-            self._repos[key] = repo
-            if repo is None:
-                return
+            repos = self._repos[key] = self._found[code_root]
+        started = time.monotonic()
+        for repo in repos or ():
+            # Slow remotes must not hold a caller for one wait each: the rest stay unknown here
+            # and are listed for the run's next branch.
+            if time.monotonic() - started > GH_TIMEOUT_S:
+                break
+            self._listed_once(code_root, repo)
+
+    def _repositories(self, code_root: Path) -> tuple[tuple[str, str], ...] | None:
+        """The lowercase (owner, name) of each github.com URL of the repository's remotes, each
+        once; none when it has no remote at all, None when none of them is on github.com."""
+        with self._git.operation(code_root):
+            raw = self._git.answer(code_root, "remote", "-v")
+        if raw is None:
+            raise CodeError("git_failed")
+        repos: dict[tuple[str, str], None] = {}
+        for line in raw.splitlines():
+            match = _REMOTE_URL.fullmatch(line)
+            found = None if match is None else github_repo(match[1])
+            if found is not None:
+                repos[found[0].lower(), found[1].lower()] = None
+        return tuple(repos) if repos or not raw else None
+
+    def _listed_once(self, code_root: Path, repo: tuple[str, str]) -> None:
+        with self._lock:
             gate = self._gates.setdefault(repo, threading.Lock())
         # One listing per repository, even when several threads fetch together.
         with gate:
             with self._lock:
-                if repo in self._pulls:
+                if repo in self._pulls or self._absent.get(repo, 0.0) > time.monotonic():
                     return
+                self._absent.pop(repo, None)
+            pulls = None
             try:
                 pulls = self._list(code_root, repo)
-            except CodeError, ValueError, RuntimeError:
+            except GhNoRepository as exc:
+                self._log(exc)
                 with self._lock:
-                    self._pulls[repo] = None
-                raise
+                    self._absent[repo] = time.monotonic() + NO_REPOSITORY_S
+                return
+            except (CodeError, ValueError, RuntimeError) as exc:
+                self._log(exc)
             with self._lock:
                 self._pulls[repo] = pulls
 

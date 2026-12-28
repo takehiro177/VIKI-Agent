@@ -1638,6 +1638,34 @@ describe("createProjectsStore", () => {
     expect(verdict()).toBeUndefined();
   });
 
+  test("a kept row's merged mark is dropped once a newer health read is at another head", async () => {
+    const wt = tree({ branch: "a", name: "a" });
+    let row = healthRow(wt, { head_oid: HEAD });
+    const sync = {
+      health: vi.fn(async () => ({ workspace_id: P1, base: null, main: null, worktrees: [row] })),
+    };
+    const calls = {
+      roots: vi.fn(async () => ({ roots: [], truncated: false })),
+      worktrees: vi.fn(async () => ({ worktrees: [wt], truncated: false })),
+      cleanup: vi.fn(async () => [{ ...decision(wt, "pinned"), merged: true, merged_pr: 4 }]),
+    };
+    const store = createProjectsStore(calls as unknown as RootsApi, {
+      timers: { set: () => 1, clear: () => undefined },
+      sync: sync as unknown as SyncApi,
+    });
+    const mark = () => store.getSnapshot().decisions.get(P1)?.byWorktree.get(wt.worktree_id);
+    store.start([P1]);
+    await flush();
+    row = healthRow(wt, { head_oid: HEAD, changes: 2 });
+    store.gitChanged(P1);
+    await flush();
+    expect(mark()).toMatchObject({ reason: "pinned", merged: true, merged_pr: 4 });
+    row = healthRow(wt, { head_oid: "d".repeat(40) });
+    store.gitChanged(P1);
+    await flush();
+    expect(mark()).toMatchObject({ reason: "pinned", merged: null, merged_pr: null });
+  });
+
   test("a failed merge-plan read marks that project failed and keeps what it knew", async () => {
     const wt = tree({ branch: "a", name: "a" });
     const { store, calls } = setup([wt], { cleanup: [decision(wt, "merged", "remove")] });

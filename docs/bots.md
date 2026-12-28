@@ -1025,7 +1025,7 @@ them, and Claude Code gets only that worktree. Claude Code's permissions decide 
   it deleted, and a Bot thread's Bot worktree once none of its chats keeps any. This holds with cleanup
   off, and when a later category of the same reset fails after some send history was deleted.
 - **Unregistering a project's folder:** releases its Bot worktrees at the next release pass, at app start or at the
-  start of each cleanup sweep, every 6 hours.
+  start of each cleanup sweep, every 10 minutes.
 - **What a release does:** a Bot worktree whose work is already merged is removed. Any other one is
   archived and its branch stays; restore it from **Archived worktrees** in the project's
   **Worktrees** tab with **Restore**. A Bot worktree a chat is still using stays until that chat ends, and

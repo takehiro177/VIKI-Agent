@@ -296,7 +296,7 @@ describe("the rows", () => {
     });
     const rules = screen.getAllByRole("listitem");
     expect(rules[0]?.textContent).toContain(
-      "Removed: clean, proven merged, idle 24 h (72 h for a branch you named)",
+      "Removed within about 10 minutes, with ignored files and scratch: clean, proven merged, nothing using it",
     );
     expect(rules[0]?.textContent).toContain("matches 2 now");
     expect(rules[1]?.textContent).toContain("matches 1 now");

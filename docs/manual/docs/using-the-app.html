@@ -1263,7 +1263,7 @@ none, it is approved or needs no review, and its head is the worktree&#x27;s lat
 review</strong> for a draft, <strong>Waiting for checks</strong> or <strong>Waiting for review</strong> (text, no action).</div></li>
 <li><strong class="label-term">Setting up</strong><div class="label-body">the worktree is being made. No button.</div></li>
 <li><strong class="label-term">Idle</strong><div class="label-body">nothing is running. <strong>Open chat</strong> when a chat exists there, else <strong>Start chat</strong>.</div></li>
-<li><strong class="label-term">Missing</strong><div class="label-body">the folder is gone. <strong>Remove from list</strong>, or cleanup drops it after its idle window
+<li><strong class="label-term">Missing</strong><div class="label-body">the folder is gone. <strong>Remove from list</strong>, or cleanup drops it (at once when merged, else after its idle window)
 (<a href="#clean-up-and-remove-from-list">Clean up and Remove from list</a>).</div></li>
 </ul>
 <p>An untrusted project has one button, <strong>Trust this project</strong>, on the project&#x27;s line. The worktree&#x27;s
@@ -1453,9 +1453,10 @@ its local branch.</li>
 scratch folder, if it had one, unless a program still had it open.&quot; You can <a href="#worktree-cleanup">restore the worktree</a> for 30 days.</li>
 </ul>
 <p><strong>Remove from list</strong> on a missing worktree drops its record at once, keeps its branch and deletes
-any scratch folder. The cleanup sweep drops such a record by itself only once the worktree has
-been idle for 24 hours since its record last changed (72 hours for one you named), and it keeps
-the scratch folder. On a project whose folder is gone, use <strong>Remove from list…</strong> on its
+any scratch folder. The cleanup sweep drops such a record by itself at its next run when the
+branch&#x27;s work is proven merged. Otherwise it waits until the worktree has been idle for 24 hours
+since its record last changed (72 hours for one you named). Either way it keeps the scratch
+folder. On a project whose folder is gone, use <strong>Remove from list…</strong> on its
 <strong>Settings</strong> tab.</p>
 <p><strong>Remove worktree…</strong> deletes the worktree&#x27;s folder, including ignored files such as build
 output, and its scratch folder, and keeps the branch and its commits. VIKI Agent keeps the
@@ -1598,12 +1599,16 @@ command (<a href="security.html#the-viki-agent-command-in-chats">The viki-agent 
 <code>viki-agent project list</code> shows; without it they refuse and say so.</p>
 <h3 id="worktree-cleanup">Worktree cleanup</h3>
 <p>VIKI cleans up the worktrees it made. A sweep runs at launch, after recovery,
-and every 6 hours.</p>
+and every 10 minutes.</p>
 <ul class="label-list">
-<li><strong class="label-term">Removed</strong><div class="label-body">a clean worktree, idle 24 hours since its last change (72 hours for one you named),
-whose work is <strong>proven merged</strong> (<a href="#how-a-merge-is-proven">below</a>). VIKI Agent removes the
-worktree and its scratch folder, then tries to delete its local branch. The reason reads
-&quot;No changes, and its work is proven merged.&quot;</div></li>
+<li><strong class="label-term">Removed</strong><div class="label-body">a clean worktree whose work is <strong>proven merged</strong> (<a href="#how-a-merge-is-proven">below</a>)
+and that no chat, terminal, check or preview is using. It does not wait: the next sweep, within
+about 10 minutes of the merge, removes the worktree with its ignored files and its scratch
+folder, then tries to delete its local branch. The reason reads &quot;No changes, and its work is
+proven merged.&quot; A worktree with no commit of its own waits like any idle one.</div></li>
+<li><strong class="label-term">Merge state</strong><div class="label-body">each worktree in Projects says <strong>Merged</strong> (with the pull request&#x27;s number when
+one is known), <strong>Not merged</strong> or <strong>Not checked</strong>, and the <strong>Clean up</strong> and <strong>Remove worktree…</strong>
+confirmations say it too.</div></li>
 <li><strong class="label-term">Kept while its pull request is open</strong><div class="label-body">a worktree whose branch has an open pull request on
 GitHub stays, changes or not (&quot;Its pull request is still open.&quot;), unless its work is already
 proven merged.</div></li>
@@ -1650,7 +1655,7 @@ minutes; select <strong>Reclaim build output…</strong> again for a new one.</d
 <pre><code class="language-text">viki-agent storage show [--json]
 </code></pre>
 <h4 id="how-a-merge-is-proven">How a merge is proven</h4>
-<p>A worktree counts as merged only when one of three checks proves it, and any doubt reads &quot;not
+<p>A worktree counts as merged only when one of four checks proves it, and any doubt reads &quot;not
 proven&quot;. The checks compare its last commit with the base branches of the project: its main
 checkout&#x27;s branch, the remote&#x27;s default branch, <code>main</code> and <code>master</code>, each local and remote-tracking
 (a worktree&#x27;s own branch, local or remote, is never its own base).</p>
@@ -1666,11 +1671,14 @@ may leave a few unreferenced objects in the repository&#x27;s object store; it c
 no file.</li>
 <li><strong>A merged pull request:</strong> GitHub lists a merged pull request into a base branch whose last
 commit is the worktree&#x27;s last commit. A merged pull request into another branch, or with a
-different last commit, proves nothing.</li>
+different last commit, proves nothing on its own.</li>
+<li><strong>Inside a merged pull request:</strong> the worktree&#x27;s last commit is part of the history of a merged
+pull request into a base branch, as when a stacked branch lands inside another branch&#x27;s pull
+request. That pull request&#x27;s last commit must be on this computer.</li>
 </ol>
-<p>The pull request check reads GitHub through your own GitHub CLI (<code>gh</code>): one call per repository
-for each cleanup run, which lists the repository&#x27;s newest 200 pull requests, and only for
-github.com repositories. A sweep waits up to 20 seconds for <code>gh</code> if another read is using it.
+<p>The pull request check reads GitHub through your own GitHub CLI (<code>gh</code>): for each cleanup run it
+lists the newest 200 pull requests of every github.com remote of the repository. One remote
+failing does not stop the others. A sweep waits up to 20 seconds for <code>gh</code> if another read is using it.
 Without <code>gh</code> (not installed, signed out, busy or too slow), the pull request check proves nothing
 and cannot see an open pull request. A worktree only that check could prove is then archived,
 never removed. The two Git checks still work.</p>

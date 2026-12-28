@@ -255,7 +255,10 @@ def test_get_cleanup_answers_the_decision_shape_for_a_fresh_worktree(tmp_path: P
         "idle_since",
         "eligible_at",
         "bytes",
+        "merged",
+        "merged_pr",
     }
+    assert decision["merged"] is False
     assert (decision["worktree_id"], decision["action"], decision["reason"]) == (
         worktree["worktree_id"],
         "keep",

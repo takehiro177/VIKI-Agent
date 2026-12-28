@@ -8,6 +8,7 @@ import { primaryAction } from "../../state/primaryAction";
 import {
   actionLabel,
   createRefusalText,
+  mergeWords,
   nextLine,
   type ProjectGroup,
   type ProjectRow,
@@ -75,6 +76,7 @@ function RowLine({
   const git = gitWords(row);
   const why = whyText(row);
   const pr = prWords(row).words;
+  const merge = mergeWords(row);
   // Nothing to press while GitHub is the one to act: the words stand in for the button.
   const waiting = action.kind === "waiting_checks" || action.kind === "waiting_review";
   return (
@@ -96,6 +98,7 @@ function RowLine({
           ) : (
             <span className="projects-row-name">{row.name}</span>
           )}
+          {merge ? <span className="projects-chip">{merge}</span> : null}
           {row.purpose ? <span className="projects-row-purpose">{row.purpose}</span> : null}
         </div>
         {steps !== null ? (

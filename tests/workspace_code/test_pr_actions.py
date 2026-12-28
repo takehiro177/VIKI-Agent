@@ -508,6 +508,8 @@ async def test_merge_pins_the_head_and_cleans_up_after_a_merge_at_that_head(rig:
             "idle_since": None,
             "eligible_at": None,
             "bytes": None,
+            "merged": None,
+            "merged_pr": None,
         },
     }
     [(worktree_id, prs)] = rig.finish.calls

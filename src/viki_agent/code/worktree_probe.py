@@ -242,12 +242,12 @@ def _git_paths(git: CodeGit, tree: Path) -> list[str]:
     return lines
 
 
-def _unpushed(git: CodeGit, tree: Path, branch: str | None) -> int:
-    """Commits on HEAD no other branch, tag or remote-tracking ref also has; `branch` itself is
+def _unpushed(git: CodeGit, tree: Path, branch: str | None, rev: str = "HEAD") -> int:
+    """Commits on `rev` no other branch, tag or remote-tracking ref also has; `branch` itself is
     excluded from that comparison so a worktree is never "unpushed" against its own history."""
     exclude = (f"--exclude={branch}",) if branch is not None else ()
     raw = git.output(
-        tree, "rev-list", "--count", "HEAD", "--not", *exclude, "--branches", "--tags", "--remotes"
+        tree, "rev-list", "--count", rev, "--not", *exclude, "--branches", "--tags", "--remotes"
     )
     lines = raw.splitlines()
     if len(lines) != 1 or not lines[0].isdigit():
