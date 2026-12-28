@@ -618,11 +618,11 @@ import { groupRuns, runKey } from "./state/runGroups";
 import { useCardArrivals, useRunNotifications } from "./state/runNotifications";
 import { rememberSent } from "./state/sentExcerpts";
 import {
-  codexTaskTitle,
   isArchiveOnly,
   missingRecords,
   sessionLabel as nativeSessionLabel,
   organizedSessions,
+  promptTitle,
   taskTitle,
 } from "./state/sessionOrganization";
 import {
@@ -3711,7 +3711,7 @@ export function App({
     const info = appSnapshot.sessions[id]?.info ?? null;
     const model = info?.model ?? null;
     const provider = chatAgentOf(id);
-    const codexModel = model ?? appSnapshot.sessions[id]?.codexModel ?? null;
+    const codexModel = model ?? appSnapshot.sessions[id]?.savedModel ?? null;
     return {
       model,
       provider,
@@ -4330,7 +4330,7 @@ export function App({
   for (const id of unlisted) {
     const held = appSnapshot.sessions[id];
     if (!held || held.closed || botChatIds.has(id) || chats.earlier.has(id)) continue;
-    const title = codexTaskTitle(undefined, chatViews[id]);
+    const title = promptTitle(undefined, chatViews[id]);
     if (!title) continue;
     sidebarSessions.push({
       session_id: id,
@@ -8263,8 +8263,8 @@ export function App({
   }
 
   /** Another chat handed this one its work. */
-  function wasHanded({ sessionId, codexWorker, turns }: SessionView): boolean {
-    if (codexWorker || askers.has(sessionId)) return true;
+  function wasHanded({ sessionId, worker, turns }: SessionView): boolean {
+    if (worker || askers.has(sessionId)) return true;
     // A fork of such a chat has its messages too, but is a chat of its own: ask the record first.
     const asker = handovers?.askedBy(sessionId);
     return asker === undefined ? turns.some((turn) => turn.user?.fromAgent) : asker !== null;
@@ -8413,7 +8413,7 @@ export function App({
     if (agent === "codex") {
       const block = codexSendBlocked(key, false);
       if (block) return refused(block);
-      model = own ? (own.info?.model ?? own.codexModel ?? null) : agentDrafts.codexPick(key).model;
+      model = own ? (own.info?.model ?? own.savedModel ?? null) : agentDrafts.codexPick(key).model;
     } else if (sessionsBlocked) return refused(readinessSentence());
     if (liveIds.size >= maxLiveSessions) {
       setToastOpen(true);
@@ -14906,7 +14906,7 @@ export function App({
         mode={mode}
         codex={codex}
         codexBot={!draft && isCodexBot(id)}
-        codexWorker={!draft && codex && trailView?.codexWorker === true}
+        codexWorker={!draft && codex && trailView?.worker === true}
         readOnly={id !== null && (handovers?.reads(id) ?? false)}
         confirmCurrentMode={firstModes.current.has(key)}
         modeLocked={

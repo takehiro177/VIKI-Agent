@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { SessionRootJson } from "../clients/code/rootsApi";
+import type { Key } from "../i18n";
 import { t } from "../i18n/t";
 import type { AgentProvider, CodexModelOption, SessionRow } from "../protocol";
 import type { RootsSnapshot } from "./sessionRoots";
@@ -15,6 +16,13 @@ export function defaultCodexMode(mode: unknown): CodexMode {
 }
 
 export const agentLabel = (agent: ChatAgent): string => t(`chat.agent.${agent}`);
+
+interface ChatMode {
+  reach: "read" | "ask" | "edits" | "auto" | "full";
+  name: Key;
+  detail: Key;
+  botDetail: Key | null;
+}
 
 /** Every ordinary chat agent must declare its setup facts and supported composer features. */
 export const CHAT_CAPABILITIES = {
@@ -33,6 +41,39 @@ export const CHAT_CAPABILITIES = {
     profiles: true,
     detailedContext: true,
     mcp: "folder",
+    modes: {
+      default: {
+        reach: "ask",
+        name: "settings.value.chat_default_mode.manual",
+        detail: "settings.mode.manual.desc",
+        botDetail: null,
+      },
+      acceptEdits: {
+        reach: "edits",
+        name: "settings.value.chat_default_mode.acceptEdits",
+        detail: "settings.mode.accept_edits.desc",
+        botDetail: null,
+      },
+      auto: {
+        reach: "auto",
+        name: "settings.value.chat_default_mode.auto",
+        detail: "settings.mode.auto.desc",
+        botDetail: null,
+      },
+      plan: {
+        reach: "read",
+        name: "settings.value.chat_default_mode.plan",
+        detail: "settings.mode.plan.desc",
+        botDetail: null,
+      },
+    },
+    modeUnset: null,
+    modeUnread: null,
+    modeRestarts: false,
+    steersByTurn: false,
+    skills: "commands",
+    notes: true,
+    replyTimes: false,
   },
   codex: {
     setupUrl: "https://developers.openai.com/codex/cli",
@@ -49,12 +90,38 @@ export const CHAT_CAPABILITIES = {
     profiles: false,
     detailedContext: false,
     mcp: "profile",
+    modes: {
+      ask: {
+        reach: "ask",
+        name: "settings.value.chat_codex_mode.ask",
+        detail: "codex.mode.ask",
+        botDetail: "codex.mode.bot.ask",
+      },
+      auto_review: {
+        reach: "auto",
+        name: "settings.value.chat_codex_mode.auto_review",
+        detail: "codex.mode.auto_review",
+        botDetail: "codex.mode.bot.auto_review",
+      },
+      full_access: {
+        reach: "full",
+        name: "settings.value.chat_codex_mode.full_access",
+        detail: "codex.mode.full_access",
+        botDetail: "codex.mode.bot.full_access",
+      },
+    },
+    modeUnset: "full_access",
+    modeUnread: "ask",
+    modeRestarts: true,
+    steersByTurn: true,
+    skills: "text",
+    notes: false,
+    replyTimes: true,
   },
-} as const satisfies Record<
-  ChatAgent,
-  {
+} as const satisfies {
+  [A in ChatAgent]: {
     setupUrl: string;
-    ownAccount: boolean;
+    ownAccount: A extends "claude" ? false : true;
     defaults: { mode: string; model: string; effort: string };
     images: boolean;
     transcriptSearch: boolean;
@@ -63,16 +130,36 @@ export const CHAT_CAPABILITIES = {
     profiles: boolean;
     detailedContext: boolean;
     mcp: "folder" | "profile";
-  }
->;
+    modes: Record<string, ChatMode>;
+    modeUnset: string | null;
+    modeUnread: string | null;
+    modeRestarts: boolean;
+    steersByTurn: boolean;
+    skills: "commands" | "text";
+    notes: boolean;
+    replyTimes: boolean;
+  };
+};
 export const CHAT_AGENTS = Object.keys(CHAT_CAPABILITIES) as ChatAgent[];
+
+export type AgentMode = {
+  [A in ChatAgent]: keyof (typeof CHAT_CAPABILITIES)[A]["modes"];
+}[ChatAgent];
+
+export function agentModes(agent: ChatAgent): [AgentMode, ChatMode][] {
+  return Object.entries(CHAT_CAPABILITIES[agent].modes) as [AgentMode, ChatMode][];
+}
+
+export function viewAgent(view: Pick<SessionView, "provider" | "info">): ChatAgent {
+  return view.provider ?? view.info?.provider ?? "claude";
+}
 
 export type AccountAgent = {
   [A in ChatAgent]: (typeof CHAT_CAPABILITIES)[A]["ownAccount"] extends true ? A : never;
 }[ChatAgent];
 
-export function hasOwnAccount(agent: ChatAgent): agent is AccountAgent {
-  return CHAT_CAPABILITIES[agent].ownAccount;
+export function hasOwnAccount(agent: ChatAgent | undefined): agent is AccountAgent {
+  return agent !== undefined && CHAT_CAPABILITIES[agent].ownAccount;
 }
 
 export const ACCOUNT_AGENTS = CHAT_AGENTS.filter(hasOwnAccount);
@@ -150,7 +237,7 @@ export function useAgentDrafts(
       // Full access send. Only request Full access explicitly when the user picked it.
       return (
         modes.get(key)?.[agent] ??
-        (agent === "codex" && codexMode !== "full_access" ? codexMode : undefined)
+        (hasOwnAccount(agent) && codexMode !== "full_access" ? codexMode : undefined)
       );
     },
     agent(key: string): ChatAgent {
@@ -158,7 +245,7 @@ export function useAgentDrafts(
     },
     choose(key: string, agent: ChatAgent): void {
       setChoices((current) => new Map(current).set(key, agent));
-      if (agent === "codex") {
+      if (hasOwnAccount(agent)) {
         setCodex((current) => (current.has(key) ? current : new Map(current).set(key, defaults)));
       }
     },
@@ -208,11 +295,11 @@ export function codexChoices(
   catalog: readonly CodexModelOption[],
 ) {
   const models = view?.info?.models.filter((model) => "reasoning_efforts" in model) ?? catalog;
-  const model = view?.info?.model ?? view?.codexModel ?? draft?.model ?? "";
+  const model = view?.info?.model ?? view?.savedModel ?? draft?.model ?? "";
   const option = codexModelOption(models, model);
   const efforts = option?.reasoning_efforts ?? [];
   const defaultEffort = option?.default_reasoning_effort ?? null;
-  const saved = view?.info?.effort ?? view?.codexEffort ?? draft?.effort;
+  const saved = view?.info?.effort ?? view?.savedEffort ?? draft?.effort;
   return {
     models,
     model,

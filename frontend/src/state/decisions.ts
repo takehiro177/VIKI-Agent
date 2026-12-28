@@ -4,6 +4,7 @@
  * source of what is still open and what this window knows about it.
  */
 import type { PermissionRequestedData } from "../protocol";
+import { agentLabel, viewAgent } from "./chatAgents";
 import type { VaultProposalItem } from "./decisionsApi";
 import type { Card, SessionView } from "./view";
 
@@ -15,7 +16,7 @@ export interface NativeDecision {
   id: string;
   origin: { workspace_id: string | null; session_id: string; turn_id: string };
   revision: string;
-  provider: "Claude Code" | "Codex";
+  provider: string;
   /** Who asks: the card's own agent, else the chat's Bot; null is the assistant. */
   actor: string | null;
   action: string;
@@ -68,13 +69,11 @@ export function collectDecisions(
         card.kind === "permission" ? card.data.summary : (card.data.questions[0]?.question ?? "");
       // Both providers can send file previews. Claude Code omits the provider
       // on session.started. Keep the older preview hint only until a session is known.
-      const provider = view.provider ?? view.info?.provider;
-      const isCodex =
-        provider === "codex" ||
-        (provider === undefined &&
-          view.info === null &&
-          card.kind === "permission" &&
-          hasRequestPreview(card.data));
+      const previewHint =
+        view.provider === undefined &&
+        view.info === null &&
+        card.kind === "permission" &&
+        hasRequestPreview(card.data);
       items.push({
         kind: card.kind,
         id: `${sessionId}:${card.data.tool_use_id}`,
@@ -84,7 +83,7 @@ export function collectDecisions(
           turn_id: nativeRequest.turn_id,
         },
         revision: nativeRequest.request_id,
-        provider: isCodex ? "Codex" : "Claude Code",
+        provider: agentLabel(previewHint ? "codex" : viewAgent(view)),
         actor,
         action,
         resource: cutResource(

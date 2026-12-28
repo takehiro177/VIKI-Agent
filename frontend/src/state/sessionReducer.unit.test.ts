@@ -5,9 +5,10 @@
  * empty-string fields that must not overwrite, history-page turn boundaries, when a rate limit
  * stops being shown, and the routing status a history page ends on.
  */
-import { expect, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import type { Envelope, HistoryPage, SessionSnapshot, UserMessageData } from "../protocol";
 import { readCss } from "../testing/css";
+import { CHAT_CAPABILITIES } from "./chatAgents";
 import { groupRuns } from "./runGroups";
 import { applyEnvelope, applyHistoryPage, applySnapshot } from "./sessionReducer";
 import { emptyView, presence, type RoutingBlock, type SessionView, type ToolBlock } from "./view";
@@ -1174,6 +1175,27 @@ test("Codex history keeps the same steer boundaries as the running chat", () => 
     [false, "cancelled"],
     [false, "success"],
   ]);
+});
+
+const originalCodex = { ...CHAT_CAPABILITIES.codex };
+afterEach(() => {
+  Object.assign(CHAT_CAPABILITIES.codex, originalCodex);
+});
+
+test("history keeps consecutive messages unmarked when steers are independent of turns", () => {
+  Object.assign(CHAT_CAPABILITIES.codex, { steersByTurn: false });
+  const view = applyHistoryPage(
+    { ...emptyView(SID), provider: "codex" },
+    {
+      events: [
+        { type: "user.message", data: { text: "first", command: "", at: AT } },
+        { type: "user.message", data: { text: "second", command: "", at: AT } },
+      ],
+      next_before_uuid: null,
+    },
+  );
+  expect(view.turns.map((turn) => turn.user?.text)).toEqual(["first", "second"]);
+  expect(view.turns.map((turn) => turn.steered)).toEqual([undefined, undefined]);
 });
 
 test("a Codex mode change retires the previous process details", () => {

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 // @ts-expect-error see above
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import type { AgentProvider } from "../../protocol";
 import { AppStore } from "../../state/store";
 import type { ProviderCatalogView, ProviderModelView } from "./profileLaunchApi";
 import {
@@ -268,7 +269,7 @@ describe("catalog cache", () => {
   });
 });
 
-type Info = { provider?: string; model: string };
+type Info = { provider?: AgentProvider; model: string };
 function fakeStore(initial: Record<string, Info> = {}) {
   let sessions: Record<string, { info: Info | null } | undefined> = {};
   for (const id of Object.keys(initial)) sessions[id] = { info: initial[id] ?? null };

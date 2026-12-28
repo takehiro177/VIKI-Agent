@@ -1,3 +1,5 @@
+import type { AgentProvider } from "../../protocol";
+import { hasOwnAccount } from "../../state/chatAgents";
 import type { ProfileLaunchApi, ProviderCatalogView, ProviderModelView } from "./profileLaunchApi";
 
 export const FRESH_MS = 30_000;
@@ -117,7 +119,10 @@ export function createCatalogCache(
 
 interface ClaudeStartStore {
   getSnapshot(): {
-    sessions: Record<string, { info: { provider?: string; model: string } | null } | undefined>;
+    sessions: Record<
+      string,
+      { info: { provider?: AgentProvider; model: string } | null } | undefined
+    >;
   };
   subscribe(listener: () => void): () => void;
 }
@@ -145,7 +150,7 @@ export function refreshAfterClaudeStarts(
       const info = sessions[id]?.info;
       if (!info || seen.has(info)) continue;
       seen.add(info);
-      if (info.provider !== "codex" && !info.model.startsWith("viki-llm/")) claudeStart = true;
+      if (!hasOwnAccount(info.provider) && !info.model.startsWith("viki-llm/")) claudeStart = true;
     }
     return claudeStart;
   };

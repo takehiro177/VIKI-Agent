@@ -154,6 +154,34 @@ test("a guarded new chat clears its expectation only after an accepted session b
   }
 });
 
+test("an unavailable Codex start stays refused across reconnect", () => {
+  vi.useFakeTimers();
+  const { viki, socket } = connected(false);
+  try {
+    viki.actions.newSession("a", undefined, "codex");
+    expect(socket.sent.at(-1)).toMatchObject({ type: "session.open", provider: "codex" });
+    socket.receive({
+      v: 2,
+      type: "session.open.refused",
+      session_id: "a",
+      request_id: viki.client.subscriptionId("a"),
+      generation: "",
+      seq: 0,
+      data: { reason: "unavailable" },
+    });
+    expect(viki.store.getSnapshot().sessions.a?.openRefused).toBe("unavailable");
+    socket.onclose?.({ code: 1006 });
+    vi.advanceTimersByTime(500);
+    socket.open();
+    expect(viki.store.getSnapshot().status).toBe("open");
+    expect(socket.sent.filter((frame) => frame.type === "session.open")).toHaveLength(1);
+    expect(viki.store.getSnapshot().sessions.a?.openRefused).toBe("unavailable");
+  } finally {
+    viki.client.close();
+    vi.useRealTimers();
+  }
+});
+
 test("a model-review-required refusal stops readiness and reconnect retries until an explicit reopen", async () => {
   vi.useFakeTimers();
   const socket = new FakeSocket(false);

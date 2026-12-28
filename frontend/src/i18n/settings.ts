@@ -210,6 +210,8 @@ export const catalog = defineCatalog({
       "Asks before edits and commands your Claude Code settings don't allow",
     "settings.mode.accept_edits.desc":
       "Edits files, and runs rm, mv, cp and sed, in this chat's folders without asking",
+    "settings.mode.auto.desc": "A safety check approves routine actions",
+    "settings.mode.plan.desc": "Plans first; changes nothing until you approve",
 
     "settings.value.chat_default_effort.low": "Low",
     "settings.value.chat_default_effort.medium": "Medium",

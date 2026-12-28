@@ -1,5 +1,6 @@
 import type { SessionColor, SessionMetadata } from "../clients/conversations/sessionMetadataApi";
 import type { SessionRow } from "../protocol";
+import { ACCOUNT_AGENTS, agentLabel, hasOwnAccount } from "./chatAgents";
 import { groupSessions, rowTitle, titleIsPrompt } from "./rows";
 import { rejoinPrompt, type SessionView, type Turn } from "./view";
 
@@ -49,13 +50,17 @@ function firstMessage(view: SessionView | undefined): Turn["user"] {
   return first?.user ?? null;
 }
 
-const PLACEHOLDERS = new Set(["", "Codex chat", "Untitled session"]);
+const PLACEHOLDERS = new Set([
+  "",
+  "Untitled session",
+  ...ACCOUNT_AGENTS.map((agent) => `${agentLabel(agent)} chat`),
+]);
 const named = (row: SessionRow): boolean => !PLACEHOLDERS.has(row.title);
 
 /** A temporary display label while the native title is unavailable. Only read messages
  * the window already holds. Leave the catalog and presence report untouched. */
-export function codexTaskTitle(row: SessionRow | undefined, view: SessionView | undefined): string {
-  if ((view?.provider ?? view?.info?.provider ?? row?.provider) !== "codex") return "";
+export function promptTitle(row: SessionRow | undefined, view: SessionView | undefined): string {
+  if (!hasOwnAccount(view?.provider ?? view?.info?.provider ?? row?.provider)) return "";
   if (row && named(row)) return "";
   const user = row?.first_prompt ? null : firstMessage(view);
   const text = row?.first_prompt || (user ? rejoinPrompt(user) : "");
@@ -76,7 +81,7 @@ export function codexTaskTitle(row: SessionRow | undefined, view: SessionView | 
 export function taskTitle(row: SessionRow | undefined, view: SessionView | undefined): string {
   const listed = row && named(row) && !titleIsPrompt(row);
   const card = listed ? "" : firstMessage(view)?.fromTitle;
-  return card || codexTaskTitle(row, view);
+  return card || promptTitle(row, view);
 }
 
 export function sessionLabel(
