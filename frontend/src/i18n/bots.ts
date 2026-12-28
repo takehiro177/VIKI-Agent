@@ -360,7 +360,7 @@ export const catalog = defineCatalog({
       "From {scanned} of {total} chats: the rest are too large to read now.",
     "bots.files.partial.scan_budget.one":
       "From {scanned} of {total} chat: the rest is too large to read now.",
-    "bots.files.partial.codex_chats": "Files written in Codex chats are not listed.",
+    "bots.files.partial.agent_chats": "Files written in {agents} chats are not listed.",
     "bots.files.partial.chat_cap": "From the main chat and the newest 50 threads.",
     "bots.files.partial.file_budget": "Long chats were read from their newest part only.",
     "bots.files.partial.row_cap": "The newest 100 files.",

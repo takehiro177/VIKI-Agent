@@ -163,6 +163,7 @@ describe("Bots API", () => {
       files: [vault, folder, outside],
       state: "ready",
       reason: "",
+      agents: [],
       scanned: 3,
       total: 3,
     };
@@ -179,6 +180,12 @@ describe("Bots API", () => {
       expect(await read(partial)).toEqual(partial);
       const unicode = { ...body, files: [{ ...vault, path: "😀".repeat(512) }] };
       expect(await read(unicode)).toEqual(unicode);
+    });
+    it("accepts the excluded agents even when another reason takes priority", async () => {
+      const partial = { ...body, state: "partial", reason: "agent_chats", agents: ["codex"] };
+      expect(await read(partial)).toEqual(partial);
+      const failed = { ...partial, reason: "read_failed" };
+      expect(await read(failed)).toEqual(failed);
     });
     it("refuses a non-UUID id without a request", async () => {
       const fetcher = vi.fn<typeof fetch>();
@@ -219,6 +226,16 @@ describe("Bots API", () => {
       ["ready with a reason", { ...body, reason: "row_cap" }],
       ["partial without a reason", { ...body, state: "partial" }],
       ["an unknown reason", { ...body, state: "partial", reason: "boredom" }],
+      ["an unknown agent", { ...body, state: "partial", reason: "agent_chats", agents: ["other"] }],
+      [
+        "a repeated agent",
+        { ...body, state: "partial", reason: "agent_chats", agents: ["codex", "codex"] },
+      ],
+      [
+        "an empty agent list for omitted chats",
+        { ...body, state: "partial", reason: "agent_chats" },
+      ],
+      ["a ready answer with omitted chats", { ...body, agents: ["codex"] }],
       ["scanned over total", { ...body, scanned: 4, total: 3 }],
       ["total over 51", { ...body, scanned: 1, total: 52 }],
     ];

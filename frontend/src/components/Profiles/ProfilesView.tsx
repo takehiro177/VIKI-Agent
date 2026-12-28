@@ -38,6 +38,8 @@ import {
   agentModes,
   CHAT_CAPABILITIES,
   hasOwnAccount,
+  isChatAgent,
+  runsProfile,
 } from "../../state/chatAgents";
 import { useReportUnsavedWork } from "../../state/unsavedWork";
 import { AgentIcon } from "../AgentMark/AgentMark";
@@ -508,7 +510,8 @@ export function ProfilesView({
     botAgents &&
     bot &&
     showClaude &&
-    definition?.document.runtime.provider === "claude"
+    definition &&
+    runsProfile(definition.document.runtime.provider)
   );
   const providerName = showClaude ? (document?.runtime.provider ?? null) : null;
   const evidenceProfile = definition?.profile_id ?? null;
@@ -545,8 +548,8 @@ export function ProfilesView({
       setEvidencePhase("unknown");
       return;
     }
-    if (providerName !== "claude") {
-      // No adapter evidence exists outside claude; let prepare's own refusal show the blocker.
+    if (!runsProfile(providerName)) {
+      // No adapter evidence exists for this runtime; let prepare's own refusal show the blocker.
       setEvidencePhase("ready");
       return;
     }
@@ -1329,10 +1332,10 @@ export function ProfilesView({
                     name={document.identity.name}
                     disabled={dirty || mutating || !!definition?.archived}
                   />
-                ) : document.runtime.provider === "claude" ? (
+                ) : isChatAgent(document.runtime.provider) ? (
                   <>
-                    <AgentIcon agent="claude" size={14} />
-                    {t("profiles.runtime.claudeCode")}
+                    <AgentIcon agent={document.runtime.provider} size={14} />
+                    {agentLabel(document.runtime.provider)}
                   </>
                 ) : (
                   document.runtime.provider
@@ -1901,15 +1904,15 @@ export function ProfilesView({
                   <fieldset disabled={mutating || Boolean(definition?.archived)}>
                     <legend>{claudeBot ? "Permissions" : t("profiles.modelPermissions")}</legend>
                     <p className="profile-runtime-line">
-                      {document.runtime.provider === "claude" ? (
-                        <AgentIcon agent="claude" size={16} />
+                      {isChatAgent(document.runtime.provider) ? (
+                        <AgentIcon agent={document.runtime.provider} size={16} />
                       ) : null}
                       {t("profiles.runtime.runsOn")}:{" "}
-                      {document.runtime.provider === "claude"
-                        ? t("profiles.runtime.claudeCode")
+                      {isChatAgent(document.runtime.provider)
+                        ? agentLabel(document.runtime.provider)
                         : document.runtime.provider}
                     </p>
-                    {document.runtime.provider !== "claude" ? (
+                    {!runsProfile(document.runtime.provider) ? (
                       <button
                         type="button"
                         className="btn alt sm"
@@ -2247,10 +2250,9 @@ export function ProfilesView({
                   <h3>{t("profiles.tryChat")}</h3>
                   <p>
                     {tf("profiles.savedRuntimeLine", {
-                      provider:
-                        definition.document.runtime.provider === "claude"
-                          ? t("profiles.runtime.claudeCode")
-                          : definition.document.runtime.provider,
+                      provider: isChatAgent(definition.document.runtime.provider)
+                        ? agentLabel(definition.document.runtime.provider)
+                        : definition.document.runtime.provider,
                       model: definition.document.runtime.model
                         ? modelText(definition.document.runtime.model)
                         : t("profiles.model.appDefault"),

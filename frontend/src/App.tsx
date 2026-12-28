@@ -465,6 +465,7 @@ import {
   continuationPlace,
   defaultChatAgent,
   hasOwnAccount,
+  runsProfile,
   sessionAgent,
   useAgentDrafts,
 } from "./state/chatAgents";
@@ -3793,7 +3794,7 @@ export function App({
     profileLaunchApi.inspect(sessionId, controller.signal).then(
       (binding) => {
         if (controller.signal.aborted) return;
-        const botId = binding.runtime === "codex" ? undefined : binding.bot_memory?.bot_id;
+        const botId = runsProfile(binding.runtime) ? binding.bot_memory?.bot_id : undefined;
         setGateBot(botId ? { sessionId, botId } : null);
       },
       () => {

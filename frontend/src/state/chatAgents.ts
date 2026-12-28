@@ -7,13 +7,6 @@ import type { RootsSnapshot } from "./sessionRoots";
 import type { SessionView } from "./view";
 
 export type ChatAgent = AgentProvider;
-export const CODEX_MODES = ["ask", "auto_review", "full_access"] as const;
-export type CodexMode = (typeof CODEX_MODES)[number];
-
-export function defaultCodexMode(mode: unknown): CodexMode {
-  const value = defaultMode("codex", mode);
-  return CODEX_MODES.find((item) => item === value) ?? "ask";
-}
 
 export const agentLabel = (agent: ChatAgent): string => t(`chat.agent.${agent}`);
 
@@ -169,6 +162,16 @@ export const ACCOUNT_AGENTS = CHAT_AGENTS.filter(hasOwnAccount);
 
 export function isChatAgent(value: unknown): value is ChatAgent {
   return CHAT_AGENTS.some((agent) => agent === value);
+}
+
+export function runsProfile(runtime: string): boolean {
+  return isChatAgent(runtime) && CHAT_CAPABILITIES[runtime].profiles;
+}
+
+export function agentModelDefault(runtime: string): string {
+  return isChatAgent(runtime) && hasOwnAccount(runtime)
+    ? t(`chat.agent.bot.default.${runtime}`)
+    : t("profiles.model.claudeDefault");
 }
 
 export function defaultMode(agent: ChatAgent, saved: unknown): string {

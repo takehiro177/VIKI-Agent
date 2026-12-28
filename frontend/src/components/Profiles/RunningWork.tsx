@@ -11,6 +11,7 @@ import {
 } from "../../clients/profiles/profileLaunchApi";
 import { t } from "../../i18n/t";
 import type { OtherSession } from "../../protocol";
+import { agentModelDefault } from "../../state/chatAgents";
 import { timeLabel } from "../../state/rows";
 import { Avatar } from "../Avatar/Avatar";
 import { BotAvatar } from "../Bots/BotAvatar";
@@ -119,9 +120,7 @@ export function RunningWork({
   );
   const modelText = (runtime: string, model: string | null): string =>
     model === null
-      ? runtime === "codex"
-        ? "Codex default"
-        : t("profiles.model.claudeDefault")
+      ? agentModelDefault(runtime)
       : modelLabel(model, null, connections.labels, t("profiles.model.connected"));
 
   if (rows.length === 0 && others.length === 0) {

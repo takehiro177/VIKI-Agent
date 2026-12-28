@@ -11,6 +11,7 @@
 import { type ReactElement, useEffect, useState } from "react";
 import type { BotFiles, BotsApi, BotWrittenFile } from "../../clients/messaging/botsApi";
 import { t, tf, tn } from "../../i18n/t";
+import { agentLabel } from "../../state/chatAgents";
 import { NOTE_PATH } from "../../state/sources";
 import { Loading } from "../Loading/Loading";
 import { useSourcesEnv } from "../Sources/sourcesEnv";
@@ -47,8 +48,12 @@ function partialText(answer: BotFiles): string | null {
       return tn("bots.files.partial.time_budget", answer.total, vars);
     case "scan_budget":
       return tn("bots.files.partial.scan_budget", answer.total, vars);
-    case "codex_chats":
-      return t("bots.files.partial.codex_chats");
+    case "agent_chats":
+      return tf("bots.files.partial.agent_chats", {
+        agents: new Intl.ListFormat(["en"], { type: "conjunction" }).format(
+          answer.agents.map(agentLabel),
+        ),
+      });
     case "chat_cap":
       return t("bots.files.partial.chat_cap");
     case "file_budget":
@@ -177,7 +182,7 @@ export function BotWrittenFiles({
         return (
           <>
             {rows.length === 0 ? (
-              shown.answer.reason === "codex_chats" ||
+              shown.answer.reason === "agent_chats" ||
               shown.answer.reason === "read_failed" ? null : (
                 <p className="rail-empty">{tf("bots.files.empty", { name: botName })}</p>
               )

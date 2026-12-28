@@ -47,16 +47,9 @@ COMPARISON = re.compile(
 # stay for good, because the thing they name exists for one provider only (Claude Code's own
 # catalog, its model connections, unattended routines).
 HELD = {
-    "frontend/src/App.tsx": 1,
     "frontend/src/clients/media/assetsApi.ts": 1,
     "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
-    "frontend/src/clients/profiles/profileLaunchApi.ts": 2,
-    "frontend/src/components/Bots/BotThreads.tsx": 1,
-    "frontend/src/components/Profiles/ProfileSessionReview.tsx": 1,
-    "frontend/src/components/Profiles/ProfilesView.tsx": 7,
-    "frontend/src/components/Profiles/RunningWork.tsx": 1,
     "frontend/src/components/RightRail/SkillsSummary.tsx": 2,
-    "frontend/src/components/Settings/ClaudeBotFields.tsx": 3,
     "frontend/src/components/Settings/ModelConnectionsPanel.tsx": 3,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,

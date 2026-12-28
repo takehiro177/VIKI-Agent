@@ -1,4 +1,5 @@
 /** Bounded private Bots client. Conversation history stays with the native provider. */
+import { CHAT_AGENTS, type ChatAgent, isChatAgent } from "../../state/chatAgents";
 import { boundedJson } from "../boundedResponse";
 import { ACCENTS, type ProfileIdentityV1 } from "../profiles/profileApi";
 import {
@@ -235,7 +236,7 @@ export type BotFilesReason =
   | "cancelled"
   | "time_budget"
   | "scan_budget"
-  | "codex_chats"
+  | "agent_chats"
   | "chat_cap"
   | "file_budget"
   | "row_cap"
@@ -246,6 +247,7 @@ export interface BotFiles {
   files: BotWrittenFile[];
   state: "ready" | "partial";
   reason: BotFilesReason;
+  agents: ChatAgent[];
   scanned: number;
   total: number;
 }
@@ -720,7 +722,7 @@ const FILE_REASONS: readonly string[] = [
   "cancelled",
   "time_budget",
   "scan_budget",
-  "codex_chats",
+  "agent_chats",
   "chat_cap",
   "file_budget",
   "row_cap",
@@ -1111,7 +1113,7 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
       const { body, status } = await request(`${base}/${botId}/files`, "GET", undefined, signal);
       if (
         status !== 200 ||
-        !exact(body, ["bot_id", "files", "state", "reason", "scanned", "total"]) ||
+        !exact(body, ["bot_id", "files", "state", "reason", "agents", "scanned", "total"]) ||
         body.bot_id !== botId ||
         !Array.isArray(body.files) ||
         body.files.length > 100 ||
@@ -1119,6 +1121,12 @@ export function createBotsApi(token: string, fetchImpl: typeof fetch = fetch): B
         !member(body.state, ["ready", "partial"]) ||
         (body.state === "ready") !== (body.reason === "") ||
         (body.reason !== "" && !member(body.reason, FILE_REASONS)) ||
+        !Array.isArray(body.agents) ||
+        body.agents.length > CHAT_AGENTS.length ||
+        !body.agents.every(isChatAgent) ||
+        new Set(body.agents).size !== body.agents.length ||
+        (body.reason === "agent_chats" && body.agents.length === 0) ||
+        (body.state === "ready" && body.agents.length > 0) ||
         !count(body.scanned) ||
         !count(body.total) ||
         body.scanned > body.total ||

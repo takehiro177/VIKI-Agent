@@ -7,6 +7,7 @@ import {
   type ProfileLaunchApi,
 } from "../../clients/profiles/profileLaunchApi";
 import { t, tf } from "../../i18n/t";
+import { runsProfile } from "../../state/chatAgents";
 import type { VaultApi } from "../../state/vaultApi";
 import { Loading } from "../Loading/Loading";
 import { problemText } from "../Profiles/profileCopy";
@@ -237,7 +238,7 @@ export function BotThreads({
       )
         throw new Error("invalid_response");
       // The request ids stay, so another press finds this thread and makes no second one.
-      if (answer.runtime === "codex") {
+      if (!runsProfile(answer.runtime)) {
         setError(t("bots.memory.claudeOnly"));
         return;
       }

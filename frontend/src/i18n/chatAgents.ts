@@ -18,6 +18,7 @@ export const catalog = defineCatalog({
       "New Codex Bot chats start with Full access. Codex can edit files, run commands and use the network without asking. Change permissions in the chat header.",
     "chat.agent.bot.unavailable": "{agent} is unavailable in this window.",
     "chat.agent.bot.no_models": "No {agent} models found.",
+    "chat.agent.bot.review": "{agent} uses this Bot’s saved instructions and team list.",
     "chat.agent.bot.instructions":
       "{agent} receives these instructions when a new Bot chat starts.",
     "chat.agent.bot.copy":

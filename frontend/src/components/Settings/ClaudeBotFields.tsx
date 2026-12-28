@@ -6,6 +6,7 @@ import type {
 } from "../../clients/profiles/profileApi";
 import type { ProfileLaunchApi } from "../../clients/profiles/profileLaunchApi";
 import { t } from "../../i18n/t";
+import { runsProfile } from "../../state/chatAgents";
 import { useConnectionLabels } from "../Profiles/modelLabel";
 import {
   type ClaudeBotChange,
@@ -24,7 +25,7 @@ export function useClaudeBotModels(
   const [profiles, setProfiles] = useState<ProfileSummary[] | null>();
   const [catalog, setCatalog] = useState<ProfileModels>(null);
   const canSelect =
-    !!api?.list && !!profiles?.some((p) => !p.archived && p.runtime.provider === "claude");
+    !!api?.list && !!profiles?.some((p) => !p.archived && runsProfile(p.runtime.provider));
   const connections = useConnectionLabels(canSelect);
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh after a profile revision
   useEffect(() => {
@@ -105,7 +106,7 @@ export function ClaudeBotFields({
       </div>
     );
   }
-  if (profile?.runtime.provider !== "claude") {
+  if (!profile || !runsProfile(profile.runtime.provider)) {
     return (
       <div>
         <dt>Model</dt>
@@ -124,7 +125,7 @@ export function ClaudeBotFields({
       if (
         read.archived ||
         read.revision !== revision ||
-        read.document.runtime.provider !== "claude"
+        !runsProfile(read.document.runtime.provider)
       ) {
         setError(t("settings.bots.switch_changed"));
         refresh();

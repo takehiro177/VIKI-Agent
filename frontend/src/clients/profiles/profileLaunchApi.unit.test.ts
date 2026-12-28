@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { ACCENTS } from "./profileApi";
 import {
   botMemoryFolder,
@@ -161,6 +162,24 @@ describe("profile launch API", () => {
     };
     expect(parseProfilePreview(blocked, 422)).toEqual(blocked);
     expect(parseProfilePreview(blocked, 200)).toBeNull();
+  });
+  describe("effort for agents that run a profile", () => {
+    const codexProfiles = CHAT_CAPABILITIES.codex.profiles;
+    afterEach(() => {
+      Object.assign(CHAT_CAPABILITIES.codex, { profiles: codexProfiles });
+    });
+
+    it("uses the 16-byte limit when Codex runs the profile", () => {
+      Object.assign(CHAT_CAPABILITIES.codex, { profiles: true });
+      const at = (effort: string) => ({
+        ...prepared,
+        runtime: "codex",
+        prefs: { ...prepared.prefs, effort },
+      });
+      const limit = at("é".repeat(8));
+      expect(parseProfilePreview(limit, 200)).toEqual(limit);
+      expect(parseProfilePreview(at("é".repeat(9)), 200)).toBeNull();
+    });
   });
   it("counts Codex effort in Unicode code points and keeps the Claude limit", () => {
     const at = (effort: string, runtime = "codex") => ({
