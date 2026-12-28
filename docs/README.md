@@ -7,9 +7,11 @@ what needs to happen next, and can start work you’ve authorized. On Kanban, Ch
 specialist Bots and Verifier checks the result. [The vision](concepts.md#the-vision) explains why
 these parts belong together.
 
-1. Start with [Getting started](getting-started.md) to set up Claude Code or Codex.
+1. Start with [Getting started](getting-started.md) to set up Claude Code, Codex or both.
 2. See [Chat and approve work](using-the-app.md#chat-and-approve-work) to choose an agent,
-   resume a chat and review changes.
+   resume a chat and review changes. With both set up,
+   [Hand work to another agent](using-the-app.md#hand-work-to-another-agent) shows how they share
+   one request.
 3. Open the [Decision guide](decision-engine.md) to set what VIKI watches, what it may share,
    and what work it may start. In the app, **Decision** is the icon in the left sidebar's row.
 
@@ -26,7 +28,7 @@ workflow questions, see:
 | Guide | What it covers |
 |---|---|
 | [Getting started](getting-started.md) | Source installation, the browser window, VIKI Agent’s own desktop window, voice and optional local builds |
-| [Using VIKI Agent](using-the-app.md) | Chats, permissions, vaults, notes, projects with worktrees and pull requests, terminals, Bots, routines and Decision |
+| [Using VIKI Agent](using-the-app.md) | Chats, permissions, vaults, notes, projects with worktrees and pull requests, terminals, Bots, routines, Decision, and Claude Code with Codex |
 | [Decision](decision-engine.md) | The Decision Engine: what it watches, goals, proactive examples, the launcher, grants, sharing and learning |
 | [Configuration](configuration.md) | Launch settings, app data, saved messaging setup and CLI discovery |
 
