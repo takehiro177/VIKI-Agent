@@ -11,6 +11,7 @@ import type { CommandArg, CommandId } from "../../commands";
 import { commandFor } from "../../commands";
 import { errorText, t } from "../../i18n/t";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
+import { seenOf } from "../../state/vaultUpdates";
 import { useFolderPicker } from "../Onboarding/FolderPicker";
 import { UseAcknowledgement } from "../Onboarding/UseAcknowledgement";
 import { unionAcknowledgements, useSelectAfterVaultAction } from "../Onboarding/useVaultAction";
@@ -73,18 +74,18 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
   // The vault to ask a starter plan for. The effect depends on this id, so a listing that arrives
   // late is picked up and a refresh that leaves it the same does not read the plan again.
   const starterId =
-    activeRow !== undefined &&
-    activeRow.kind === "vault" &&
-    activeRow.bootstrap !== "pending" &&
-    activeRow.policy !== "protected"
+    activeRow !== undefined && activeRow.kind === "vault" && activeRow.bootstrap !== "pending"
       ? activeRow.workspace_id
       : null;
+  // A hand-built vault is compared from the version saved for it. Dismiss does not clear the line.
+  const base =
+    starterId === null ? undefined : seenOf(snapshot.settings?.effective, starterId).base;
   useEffect(() => {
     setStarterNotify(false);
     const starter = api?.starterPlan;
     if (starter === undefined || starterId === null) return;
     let cancelled = false;
-    starter(starterId).then(
+    (base === undefined ? starter(starterId) : starter(starterId, base)).then(
       (plan) => {
         if (!cancelled) setStarterNotify(plan.notify);
       },
@@ -95,7 +96,7 @@ export function VaultCard({ api, store, snapshot, onCommand }: VaultCardProps): 
     return () => {
       cancelled = true;
     };
-  }, [api, starterId]);
+  }, [api, starterId, base]);
 
   const selectedId = listing?.selected_id ?? null;
   const inspectedId = source === null ? selectedId : activeId;

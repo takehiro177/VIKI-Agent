@@ -385,6 +385,7 @@ import { PolicyPanel } from "./components/Settings/PolicyPanel";
 import { ProvidersPage } from "./components/Settings/ProvidersPage";
 import { ReviewPanel } from "./components/Settings/ReviewPanel";
 import { SettingsView } from "./components/Settings/SettingsView";
+import { starterReview } from "./components/Settings/starterHandoff";
 import { VaultPage } from "./components/Settings/VaultPage";
 import { vaultAutoOn } from "./components/Settings/vaultAuto";
 import { AgentChanges } from "./components/Shell/AgentChanges";
@@ -394,6 +395,7 @@ import { ReconnectBanner } from "./components/Shell/ReconnectBanner";
 import { Shell, type ShellPanes } from "./components/Shell/Shell";
 import { StaleWindow } from "./components/Shell/StaleWindow";
 import { useLayoutMode } from "./components/Shell/useLayoutMode";
+import { VaultUpdateNotice } from "./components/Shell/VaultUpdateNotice";
 import { ChatSources } from "./components/Sources/ChatSources";
 import { usePublishSources } from "./components/Sources/publishSources";
 import type { NoteDraft } from "./components/Sources/saveAsNote";
@@ -665,6 +667,7 @@ import type { VaultApi } from "./state/vaultApi";
 import type { VaultKnowledgeApi } from "./state/vaultKnowledgeApi";
 import type { VaultOpsApi } from "./state/vaultOpsApi";
 import { vaultChangeState, vaultRows } from "./state/vaultRows";
+import { seenOf, useVaultUpdates } from "./state/vaultUpdates";
 import {
   type Card,
   presence,
@@ -6065,6 +6068,35 @@ export function App({
   const activeVault = shellSnapshot.workspaces?.workspaces.find(
     (item) => item.workspace_id === shellSnapshot.workspaces?.active_id,
   );
+  // What an app update brought to the active vault. Told only where its chat and pages can act.
+  const updatesVault =
+    !shellSnapshot.recovery &&
+    nav.view !== "onboarding" &&
+    shellSnapshot.capabilities !== null &&
+    vaultSurfaces(shellSnapshot) &&
+    shellSnapshot.workspaces?.chat_only === false &&
+    activeVault?.kind === "vault" &&
+    activeVault.bootstrap !== "pending" &&
+    activeVault.root_available
+      ? activeVault.workspace_id
+      : null;
+  const vaultUpdates = useVaultUpdates({
+    vaultId: updatesVault,
+    effective: shellSnapshot.settings?.effective ?? null,
+    starterPlan: shell?.starterPlan,
+    botsApi: botsAvailable ? botsApi : undefined,
+    profileApi,
+    patch: (changes) => shellStore.patch(changes),
+    knownIds: shellSnapshot.workspaces?.workspaces.map((item) => item.workspace_id) ?? [],
+  });
+  // Instructions and Persona compares a hand-built vault from the version saved for it.
+  const savedBase = activeVault
+    ? seenOf(shellSnapshot.settings?.effective, activeVault.workspace_id).base
+    : undefined;
+  const personaStarterPlan = useMemo(() => {
+    const read = shell?.starterPlan;
+    return read && ((id: string) => read(id, savedBase));
+  }, [shell, savedBase]);
   const autoSetting = shellSnapshot.settings?.effective["bots.auto_projects"];
   // Stable while the setting is, so the runners' props do not change on every render.
   const autoIds = useMemo(() => new Set(sharedIds(autoSetting)), [autoSetting]);
@@ -9677,7 +9709,7 @@ export function App({
             assistantName={identity.assistantName}
             displayName={displayName}
             {...(personaNextLaunch !== undefined ? { nextLaunch: personaNextLaunch } : {})}
-            {...(shellApi?.starterPlan ? { starterPlan: shellApi.starterPlan } : {})}
+            {...(personaStarterPlan ? { starterPlan: personaStarterPlan } : {})}
             onDraft={(text) => restoreText(text)}
             onBack={() => navigate({ view: "chat" })}
             onRefreshVault={() => void shellStore.afterMutation(["capabilities", "workspaces"])}
@@ -12419,6 +12451,24 @@ export function App({
       </button>
     </div>
   ) : null;
+  // On every page too. An action hides its part only once its page or draft opened.
+  const updateNotice = (
+    <VaultUpdateNotice
+      files={vaultUpdates.files}
+      bots={vaultUpdates.bots}
+      onReviewFiles={() => {
+        if (navigate({ view: "settings", page: "persona" })) vaultUpdates.hide("files");
+      }}
+      onReviewInChat={(plan) => {
+        if (navigate({ view: "chat" }) && restoreText(starterReview(plan)))
+          vaultUpdates.hide("files");
+      }}
+      onReviewBots={() => {
+        if (navigate({ view: "settings", page: "bots" })) vaultUpdates.hide("bots");
+      }}
+      onDismiss={vaultUpdates.dismiss}
+    />
+  );
   // A terminal can be started from any page, so its refusal shows on each too.
   const terminalRefusedNotice = terminalRefused ? (
     <div className="readiness-banner">
@@ -14675,6 +14725,7 @@ export function App({
               {appReadiness}
               {railSaveNotice}
               {lateFailureNotice}
+              {updateNotice}
               {terminalRefusedNotice}
               {sessionActionNotice}
               {renderView()}
@@ -16105,6 +16156,7 @@ export function App({
             {appReadiness}
             {railSaveNotice}
             {lateFailureNotice}
+            {updateNotice}
             {tabWindowNote ? (
               <div className="readiness-banner">
                 <span role="alert">{tabWindowNote}</span>
