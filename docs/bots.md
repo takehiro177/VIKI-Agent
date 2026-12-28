@@ -105,7 +105,7 @@ Set its seat to `research` and choose **Only when a card is waiting**. The table
 
 | Start path | What happens |
 |---|---|
-| **Run now** | You start an attempt; these controls do not check for a waiting card. |
+| **Run now** | You start an attempt; this control does not check for a waiting card. |
 | Its **Daily**, **Weekly** or **Monthly** schedule | The scheduler checks Kanban at that time and starts one run per waiting card, up to **Tasks at once per Bot**. It skips the time when it can read the list and finds none. This path is independent of Decision. |
 | **Decision › What VIKI may do › Start Bots' work** | With proactivity on, **Ask first** offers **Start** in the launcher. **Allowed** can start an eligible routine for a waiting card at the next check, between scheduled times. |
 
@@ -2052,12 +2052,12 @@ To give a seat work that starts when a card waits for it:
    name the seat.
 2. Select the Bot and choose **New routine**.
 3. Write a prompt that picks up the seat's oldest `todo` card.
-4. Choose **Daily** or **Weekly** with its times.
+4. Choose **Daily**, **Weekly** or **Monthly** with its times.
 5. Under **Scheduled runs**, choose **Only when a card is waiting**. Enter the seat as **Seat**:
    the slug in the cards' `owner/<seat>` tag.
 6. If the run should end with a draft rather than wait for your OK, choose **Stop at a draft**
    under **When a confirmation is needed**.
-7. Use **Test run**, review the run, then **Enable**.
+7. Use **Run now**, review the run, then **Enable**.
 8. Add a card for the seat in `kanban/`, with `/kanban` or from `_templates/card.md`, with
    `status: todo` and `tags: [owner/<seat>]`. You need not choose **Start** on the card first:
    the routine's run counts as it.

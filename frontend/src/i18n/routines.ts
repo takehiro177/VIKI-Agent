@@ -198,7 +198,8 @@ export const catalog = defineCatalog({
     "routines.editor.kind_weekly": "Weekly",
     "routines.editor.kind_monthly": "Monthly",
     "routines.editor.month_days": "Days of the month",
-    "routines.editor.month_days_note": "In a shorter month, a later day runs on its last day.",
+    "routines.editor.month_days_note":
+      "Pick 31 for the last day of every month. A day past a month's end runs on its last day.",
     "routines.editor.times": "Times",
     "routines.editor.run_if": "Scheduled runs",
     "routines.editor.run_if_always": "Always run",

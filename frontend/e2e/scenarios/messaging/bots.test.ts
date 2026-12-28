@@ -474,7 +474,7 @@ test("task threads reopen independently while the Bot keeps its main chat", asyn
   }
 });
 
-test("an owned manual routine uses locked setup, rehearsal and Test-before-Enable controls", async () => {
+test("an owned routine uses locked setup, rehearsal and run-before-Enable controls", async () => {
   const { page, profileId } = await createBot("Routine Bot");
   try {
     await page.getByRole("button", { name: "New routine", exact: true }).click();
@@ -490,7 +490,7 @@ test("an owned manual routine uses locked setup, rehearsal and Test-before-Enabl
     );
     await editor.getByLabel("Name", { exact: true }).fill("Bot owned check");
     await editor.getByLabel("Prompt", { exact: true }).fill("Say hello once.");
-    await editor.getByLabel("Manual only", { exact: true }).check();
+    await editor.getByLabel("Daily", { exact: true }).check();
     const rehearsal = editor.locator(".routine-preview-turn");
     await rehearsal.first().waitFor();
     // A run's system prompt is the Bot's instructions, then the memory rule and the Bot rules;

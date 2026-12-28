@@ -570,6 +570,9 @@ describe("RoutineEditor", () => {
       kind: "monthly",
       days: [15, 31],
     });
+    fireEvent.click(screen.getByLabelText("Weekly"));
+    await save();
+    expect(documentAt(api.revise, 1, 3).schedule.days).toEqual([1, 2]);
   });
 
   test("adds and removes times, at most four, at least one", async () => {

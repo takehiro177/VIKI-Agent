@@ -203,7 +203,14 @@ export function RoutinePreview({
           </>
         )}
       </section>
-      <Issues title={t("routines.preview.blockers")} codes={readiness.blockers} text={reasonText} />
+      {/* What stops Enable; a manual routine has no Enable. */}
+      {kind === "manual" ? null : (
+        <Issues
+          title={t("routines.preview.blockers")}
+          codes={readiness.blockers}
+          text={reasonText}
+        />
+      )}
       <Issues
         title={t("routines.preview.run_blockers")}
         codes={readiness.run_blockers}

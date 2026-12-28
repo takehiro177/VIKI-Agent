@@ -362,7 +362,7 @@ function scheduleValue(value: unknown): string | null {
   const { kind, times, days, timezone, start_date, end_date } = row;
   if (
     !Object.keys(row).every((key) => SCHEDULE_KEYS.has(key)) ||
-    (kind !== "manual" && kind !== "daily" && kind !== "weekly") ||
+    (kind !== "manual" && kind !== "daily" && kind !== "weekly" && kind !== "monthly") ||
     !Array.isArray(times) ||
     !Array.isArray(days) ||
     !(timezone === null || typeof timezone === "string")
