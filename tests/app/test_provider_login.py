@@ -17,10 +17,11 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -31,12 +32,13 @@ from tests.test_server import BASE, BEARER, ORIGIN, _p1_app, _v2_routes, running
 from tests.test_winproc import _program
 from tests.workspace_code.terminal_fixtures import _record
 from viki_agent import config, winproc
-from viki_agent.app import provider_login
+from viki_agent.app.account_api import account_routes
 from viki_agent.app.diagnostics import Readiness
-from viki_agent.app.provider_login import MAX_LOGIN_REQUESTS, provider_login_routes
+from viki_agent.drivers.claude import account as claude_account
 from viki_agent.drivers.claude import control
+from viki_agent.drivers.claude.account import MAX_LOGIN_REQUESTS, ClaudeAccount
 
-PATH = "/api/v2/provider/login"
+PATH = "/api/v2/provider/claude/login"
 CLICK = {**BEARER, "origin": ORIGIN}
 # A synthetic install path: PowerShell expands `$b` and the backtick inside "...", not in '...'.
 EXE = "C:\\Tools\\a $b`c\\claude.exe"
@@ -60,7 +62,7 @@ Console = tuple[list[str], Path, dict[str, str]]
 # Captured here, before the autouse `supported` fixture below ever runs: LOGIN_SUPPORTED is
 # computed once, at import time, from sys.platform, so a test that only ever sees it through
 # that fixture's override would let a narrowed or broken expression pass unnoticed.
-_REAL_LOGIN_SUPPORTED = provider_login.LOGIN_SUPPORTED
+_REAL_LOGIN_SUPPORTED = claude_account.LOGIN_SUPPORTED
 
 
 def test_login_supported_matches_this_hosts_real_platform() -> None:
@@ -80,20 +82,20 @@ def test_login_supported_recomputes_per_platform_without_reimporting(
     try:
         for platform in ("win32", "darwin", "linux"):
             monkeypatch.setattr(sys, "platform", platform)
-            importlib.reload(provider_login)
-            assert provider_login.LOGIN_SUPPORTED is True
+            importlib.reload(claude_account)
+            assert claude_account.LOGIN_SUPPORTED is True
         monkeypatch.setattr(sys, "platform", "cygwin")
-        importlib.reload(provider_login)
-        assert provider_login.LOGIN_SUPPORTED is False
+        importlib.reload(claude_account)
+        assert claude_account.LOGIN_SUPPORTED is False
     finally:
         monkeypatch.undo()
-        importlib.reload(provider_login)  # back to this host's real value before the next test
+        importlib.reload(claude_account)  # back to this host's real value before the next test
 
 
 @pytest.fixture(autouse=True)
 def supported(monkeypatch: pytest.MonkeyPatch) -> None:
     """The route reaches its launch on every platform."""
-    monkeypatch.setattr(provider_login, "LOGIN_SUPPORTED", True)
+    monkeypatch.setattr(claude_account, "LOGIN_SUPPORTED", True)
 
 
 @pytest.fixture
@@ -125,17 +127,15 @@ def _held(
     return entered, gate, opened
 
 
-def _app(
-    cli: Callable[[], Path | None], workers: set[asyncio.Task[Any]] | None = None
-) -> Starlette:
+def _app(account: ClaudeAccount) -> Starlette:
     return Starlette(
-        routes=provider_login_routes(
-            cli=cli,
+        routes=account_routes(
+            "claude",
+            account,
             authorized=lambda request: (
                 request.headers.get("authorization") == BEARER["authorization"]
             ),
             origins=frozenset({ORIGIN}),
-            workers=set() if workers is None else workers,
         )
     )
 
@@ -393,7 +393,9 @@ def test_open_console_without_a_terminal_starts_nothing(
             winproc.open_console(control.login_argv(["claude"]), cwd=tmp_path, env=env)
         assert refused.value.errno == errno.ENOENT
     monkeypatch.setenv("PATH", str(folder))
-    with TestClient(_app(lambda: Path(EXE)), base_url=BASE) as client:
+    with TestClient(
+        _app(ClaudeAccount(lambda: Path(EXE), AsyncMock(return_value=None), None)), base_url=BASE
+    ) as client:
         assert _refused(client.post(PATH, headers=CLICK)) == "start_failed"
     assert calls == []
 
@@ -426,7 +428,9 @@ def test_the_sdk_copy_signs_in_with_updates_pinned(
 ) -> None:
     monkeypatch.setattr(config, "BUNDLED_CLI", Path(EXE))
     monkeypatch.setenv("DISABLE_AUTOUPDATER", "0")  # the pin replaces the user's value
-    with TestClient(_app(lambda: Path(EXE)), base_url=BASE) as client:
+    with TestClient(
+        _app(ClaudeAccount(lambda: Path(EXE), AsyncMock(return_value=None), None)), base_url=BASE
+    ) as client:
         assert client.post(PATH, headers=CLICK).status_code == 200
     [(argv, _, env)] = consoles
     assert argv == _console_argv(EXE)
@@ -450,8 +454,8 @@ async def test_refusals_open_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     console, and a third once they finish: each gives its permit back."""
     entered, gate, opened = _held(monkeypatch)
     exe: list[Path | None] = [Path(EXE)]
-    workers: set[asyncio.Task[Any]] = set()
-    app = _app(lambda: exe[0], workers)
+    account = ClaudeAccount(lambda: exe[0], AsyncMock(return_value=None), None)
+    app = _app(account)
     seen: list[str] = []
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
         busy = [
@@ -459,14 +463,15 @@ async def test_refusals_open_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
         ]
         for _ in busy:
             assert await asyncio.to_thread(entered.acquire, timeout=HANG_GUARD_S)
-        assert len(workers) == MAX_LOGIN_REQUESTS
-        monkeypatch.setattr(provider_login, "LOGIN_SUPPORTED", False)
+        assert len(account.workers) == MAX_LOGIN_REQUESTS
+        monkeypatch.setattr(claude_account, "LOGIN_SUPPORTED", False)
         exe[0] = None
         query = PATH + "?x=1"
         for headers in ({"origin": ORIGIN}, BEARER, {**BEARER, "origin": "http://evil.example"}):
             seen.append(_refused(await client.post(query, headers=headers)))
         seen.append(_refused(await client.post(query, headers=CLICK)))
-        monkeypatch.setattr(provider_login, "LOGIN_SUPPORTED", True)
+        assert _refused(await client.post(PATH, headers=CLICK)) == "unsupported_platform"
+        monkeypatch.setattr(claude_account, "LOGIN_SUPPORTED", True)
         seen.append(_refused(await client.post(query, headers=CLICK)))
         seen.append(_refused(await client.post(PATH, headers=CLICK)))
         exe[0] = Path(EXE)
@@ -478,12 +483,12 @@ async def test_refusals_open_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
         "unauthorized",
         "forbidden_origin",
         "forbidden_origin",
-        "unsupported_platform",
+        "invalid_query",
         "invalid_query",
         "provider_unavailable",
         "overloaded",
     ]
-    assert opened == [_console_argv(EXE)] * (MAX_LOGIN_REQUESTS + 1) and not workers
+    assert opened == [_console_argv(EXE)] * (MAX_LOGIN_REQUESTS + 1) and not account.workers
 
 
 @pytest.mark.parametrize(
@@ -498,12 +503,12 @@ def test_a_console_that_cannot_start_answers_start_failed(
         raise error
 
     monkeypatch.setattr(winproc, "open_console", fail)
-    app = _app(lambda: Path(EXE))
+    app = _app(ClaudeAccount(lambda: Path(EXE), AsyncMock(return_value=None), None))
     clicks = MAX_LOGIN_REQUESTS + 1  # one more than the limiter holds: each gives its permit back
     with caplog.at_level(logging.WARNING), TestClient(app, base_url=BASE) as client:
         responses = [client.post(PATH, headers=CLICK) for _ in range(clicks)]
     assert [_refused(response) for response in responses] == ["start_failed"] * clicks
-    logged = [r.getMessage() for r in caplog.records if r.name == provider_login.__name__]
+    logged = [r.getMessage() for r in caplog.records if r.name == claude_account.__name__]
     unexpected = not isinstance(error, OSError | ValueError)
     warning = f"sign-in console failed ({type(error).__name__})"
     assert logged == ([warning] * clicks if unexpected else [])
@@ -515,12 +520,12 @@ async def test_a_client_that_leaves_does_not_cancel_the_sign_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entered, gate, opened = _held(monkeypatch)
-    workers: set[asyncio.Task[Any]] = set()
-    app = _app(lambda: Path(EXE), workers)
+    account = ClaudeAccount(lambda: Path(EXE), AsyncMock(return_value=None), None)
+    app = _app(account)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
         request = asyncio.create_task(client.post(PATH, headers=CLICK))
         assert await asyncio.to_thread(entered.acquire, timeout=HANG_GUARD_S)
-        [worker] = workers
+        [worker] = account.workers
         request.cancel()
         gate.set()
         with pytest.raises(asyncio.CancelledError):
@@ -528,11 +533,58 @@ async def test_a_client_that_leaves_does_not_cancel_the_sign_in(
         # The client is gone; the console still starts and the click is answered.
         await asyncio.wait([worker], timeout=HANG_GUARD_S)
     assert not worker.cancelled() and worker.result().status_code == 200
-    assert opened == [_console_argv(EXE)] and not workers
+    assert opened == [_console_argv(EXE)] and not account.workers
 
 
-def test_the_route_registers_with_readiness_only(tmp_path: Path) -> None:
+async def test_shutdown_waits_for_a_sign_in_console_still_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _p1_app(tmp_path)
+    entered, gate, opened = _held(monkeypatch)
+    login_argv = control.login_argv
+    worker: asyncio.Task[Any] | None = None
+
+    def record_worker(cli: Sequence[str]) -> list[str]:
+        nonlocal worker
+        worker = asyncio.current_task()
+        return login_argv(cli)
+
+    monkeypatch.setattr(control, "login_argv", record_worker)
+    waiting = asyncio.Event()
+    gather = asyncio.gather
+
+    def observe_gather(*tasks: Any, **kwargs: Any):
+        # Wait for cleanup to reach this particular start, past all unrelated shutdown work.
+        if worker is not None and worker in tasks:
+            waiting.set()
+        return gather(*tasks, **kwargs)
+
+    async def run_app() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client,
+        ):
+            request = asyncio.create_task(client.post(PATH, headers=CLICK))
+            assert await asyncio.to_thread(entered.acquire, timeout=HANG_GUARD_S)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            monkeypatch.setattr(asyncio, "gather", observe_gather)
+
+    shutdown = asyncio.create_task(run_app())
+    shutdown.add_done_callback(lambda _: waiting.set())
+    try:
+        await asyncio.wait_for(waiting.wait(), HANG_GUARD_S)
+        assert not shutdown.done() and not opened
+    finally:
+        gate.set()
+        await asyncio.wait_for(shutdown, HANG_GUARD_S)
+    assert opened == [_console_argv("fake")]
+
+
+def test_the_route_refuses_without_readiness(tmp_path: Path) -> None:
     login = (PATH, "POST")
     assert login in _v2_routes(_p1_app(tmp_path / "p1"))
     with running(tmp_path / "bare") as app:
-        assert login not in _v2_routes(cast(Starlette, app.client.app))
+        assert login in _v2_routes(cast(Starlette, app.client.app))
+        assert _refused(app.client.post(PATH, headers=CLICK)) == "provider_unavailable"

@@ -12,7 +12,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ProviderLoginApi } from "../../clients/app/providerLoginApi";
+import type { AccountApi } from "../../clients/app/accountApi";
 import {
   type ClaudeAccountView,
   type KeySpec,
@@ -68,7 +68,7 @@ const ACTIVE: ClaudeAccountView[] = [
 
 function renderField(
   value: unknown = JSON.stringify(SAVED),
-  options: { signIn?: ProviderLoginApi; readOnly?: boolean } = {},
+  options: { signIn?: AccountApi; readOnly?: boolean } = {},
 ) {
   const onChange = vi.fn<(update: (current: unknown) => string) => void>();
   const view = render(
@@ -186,8 +186,8 @@ test("read-only: neither Add nor Remove writes", () => {
 });
 
 test("Sign in is offered for each account this launch runs, with its own id", async () => {
-  const open = vi.fn<ProviderLoginApi["open"]>(async () => {});
-  renderField(JSON.stringify(SAVED), { signIn: { open } });
+  const open = vi.fn<AccountApi["startLogin"]>(async () => {});
+  renderField(JSON.stringify(SAVED), { signIn: { startLogin: open, limits: async () => null } });
   expect(screen.queryByRole("button", { name: "Sign in to Home" })).toBeNull();
   const home = screen.getAllByRole("listitem")[2] as HTMLElement;
   expect(home.textContent).toContain("Not in use until VIKI Agent restarts.");
@@ -221,11 +221,11 @@ test.each([
     "The sign-in window could not open. In a terminal, set CLAUDE_CONFIG_DIR to this account's folder, then run claude auth login.",
   ],
 ])("a sign-in refused with %s says why on its own row", async (code, words) => {
-  const { ProviderLoginApiError } = await import("../../clients/app/providerLoginApi");
-  const open = vi.fn<ProviderLoginApi["open"]>(async () => {
-    throw new ProviderLoginApiError(code);
+  const { AccountApiError } = await import("../../clients/app/accountApi");
+  const open = vi.fn<AccountApi["startLogin"]>(async () => {
+    throw new AccountApiError(code);
   });
-  renderField(JSON.stringify(SAVED), { signIn: { open } });
+  renderField(JSON.stringify(SAVED), { signIn: { startLogin: open, limits: async () => null } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign in to Work" }));
   });

@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import types
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,9 @@ from viki_agent.app.settings import (
     manual_vault_ids,
     vault_switched_off,
 )
+from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
+from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.provider import ChatDefaults
 from viki_agent.state import AppState, Prefs, user_defaults
 from viki_agent.storage import SessionStore, StateError
 from viki_agent.voice import voice_models, voicebox_http
@@ -33,6 +37,25 @@ from viki_agent.voice import voice_models, voicebox_http
 CID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 CID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 CID_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+
+
+def test_saved_defaults_use_the_records_keys_and_modes() -> None:
+    defaults = ChatDefaults(
+        mode="chat.sample_mode",
+        model="chat.sample_model",
+        effort="chat.sample_effort",
+        mode_unset="review",
+        mode_unread="review",
+    )
+    record = replace(CODEX, defaults=defaults, modes={"review": "ask", "edit": "edits"})
+    specs = settings_module._saved_defaults((record,))
+    assert tuple(specs) == (defaults.mode, defaults.model, defaults.effort)
+    assert specs[defaults.mode].allowed == ("review", "edit")
+    assert specs[defaults.mode].default == "review"
+
+
+def test_codex_unset_mode_matches_driver_default() -> None:
+    assert CODEX.defaults.mode_unset == DEFAULT_CODEX_MODE
 
 
 def ident() -> str:
@@ -481,7 +504,7 @@ def test_newer_or_corrupt_document_refuses_patch_and_reset(tmp_path: Path) -> No
     read_back = service.read()
     assert read_back.document.read_only is True
     assert read_back.document.reason == "newer_version"
-    assert read_back.effective["chat.codex_mode"] == service.codex_mode() == "ask"
+    assert read_back.effective["chat.codex_mode"] == service.chat_mode("codex") == "ask"
     # The raw value is still shown verbatim under "values", but a newer document must never
     # leak into "effective"/"sources" as if it had been applied: sessions (chat_defaults) and
     # the shell (read) must agree on what actually took effect.
@@ -503,7 +526,7 @@ def test_newer_or_corrupt_document_refuses_patch_and_reset(tmp_path: Path) -> No
     assert corrupt.document.read_only is True
     assert corrupt.document.reason == "corrupt"
     assert corrupt.document.values is None
-    assert corrupt.effective["chat.codex_mode"] == service.codex_mode() == "ask"
+    assert corrupt.effective["chat.codex_mode"] == service.chat_mode("codex") == "ask"
     # A corrupt document never reports a "setting" source: only provider/default.
     assert set(corrupt.sources.values()) <= {"provider", "default"}
 
@@ -2895,7 +2918,9 @@ def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path
     store = _store(tmp_path)
     settings = _service(store)
     assert settings.read().effective["chat.default_agent"] == "claude"
-    assert settings.read().effective["chat.codex_mode"] == settings.codex_mode() == "full_access"
+    assert (
+        settings.read().effective["chat.codex_mode"] == settings.chat_mode("codex") == "full_access"
+    )
     values = {
         "chat.codex_mode": "auto_review",
         "chat.default_agent": "codex",
@@ -2906,7 +2931,7 @@ def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path
     settings.patch(CID_A, 0, values)
     reopened = _service(store)
     assert reopened.chat_defaults().model == "sonnet"
-    assert reopened.codex_mode() == "auto_review"
+    assert reopened.chat_mode("codex") == "auto_review"
     with pytest.raises(SettingsError):
         reopened.patch(CID_B, 1, {"chat.codex_mode": "acceptEdits"})
     assert values.items() <= reopened.read().effective.items()

@@ -88,7 +88,7 @@ def test_reset_keeps_only_the_stored_limits_and_removes_connections(tmp_path: Pa
     service = _service(store)
     after = service.reset(CID_A).document
     assert after.values == kept
-    assert service.codex_mode() == "ask"
+    assert service.chat_mode("codex") == "ask"
     assert service.flag("workbench.worktree_cleanup") is False
     assert service.claude_account_picks() == {f"bot:{CID_B}": "default"}
     assert service.reset(CID_A).document == after

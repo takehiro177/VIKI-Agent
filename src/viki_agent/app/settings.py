@@ -18,7 +18,7 @@ import time
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,8 +29,8 @@ from viki_agent.decision_loop.state import is_inline_tag_rule
 from viki_agent.domain import SETTINGS_VERSION as SETTINGS_VERSION
 from viki_agent.domain import EffectiveSettings, SettingsDocument, SettingSource, SettingSpec
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
-from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
-from viki_agent.drivers.provider import CHAT_AGENTS
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
+from viki_agent.drivers.roster import PROVIDERS, provider
 from viki_agent.one_line import is_one_line
 from viki_agent.profiles import service as profiles
 from viki_agent.state import Prefs
@@ -165,6 +165,27 @@ def _spec(
     )
 
 
+def _saved_defaults(records: Iterable[Provider]) -> dict[str, SettingSpec]:
+    specs: dict[str, SettingSpec] = {}
+    for record in records:
+        defaults = record.defaults
+        if defaults.mode_unset is None:
+            continue
+        specs[defaults.mode] = _spec(
+            defaults.mode, "enum", tuple(record.modes), defaults.mode_unset, "next_session", False
+        )
+        for key in (defaults.model, defaults.effort):
+            specs[key] = _spec(key, "string", None, None, "next_session", False, max_len=128)
+    return specs
+
+
+_SAVED_MODES = {r.defaults.mode: r for r in PROVIDERS if r.defaults.mode_unset is not None}
+_SAVED_CHOICES = frozenset(
+    key
+    for record in _SAVED_MODES.values()
+    for key in (record.defaults.model, record.defaults.effort)
+)
+
 QUIET_TIMES = tuple(f"{h:02d}:{m:02d}" for h in range(24) for m in (0, 30))
 
 # Document version 1: every key has scope "app".
@@ -208,15 +229,7 @@ KEYS: Mapping[str, SettingSpec] = {
     "chat.default_mode": _spec(
         "chat.default_mode", "enum", tuple(sorted(PERMISSION_MODES)), None, "next_session", False
     ),
-    "chat.codex_mode": _spec(
-        "chat.codex_mode", "enum", CODEX_MODES, DEFAULT_CODEX_MODE, "next_session", False
-    ),
-    "chat.codex_model": _spec(
-        "chat.codex_model", "string", None, None, "next_session", False, max_len=128
-    ),
-    "chat.codex_effort": _spec(
-        "chat.codex_effort", "string", None, None, "next_session", False, max_len=128
-    ),
+    **_saved_defaults(PROVIDERS),
     "chat.default_effort": _spec(
         "chat.default_effort", "enum", tuple(sorted(EFFORTS)), None, "next_session", False
     ),
@@ -519,8 +532,7 @@ KEYS: Mapping[str, SettingSpec] = {
 _KEPT_PREFIXES = ("decision.grant.", "decision.limit.", "decision.watch.")
 SAFETY_KEYS = frozenset(
     {
-        "chat.default_mode",
-        "chat.codex_mode",
+        *(record.defaults.mode for record in PROVIDERS),
         "chat.worker_mode",
         "chat.worker_agent",
         "chat.other_sign_in",
@@ -1121,7 +1133,7 @@ def _validate_change(key: str, value: object) -> object | None:
     if spec.kind == "string":
         if not isinstance(value, str):
             raise _FieldError("invalid_type")
-        if key in {"chat.codex_model", "chat.codex_effort"}:
+        if key in _SAVED_CHOICES:
             return _codex_choice(value)
         if key in _TRIMMED_KEYS:
             value = value.strip()
@@ -1291,12 +1303,14 @@ def forget_codex_bots(connection: sqlite3.Connection, bot_ids: set[str], now: st
     )
 
 
-def _codex_mode(values: Mapping[str, object] | None, *, read_only: bool) -> str:
+def _saved_mode(record: Provider, values: Mapping[str, object] | None, *, read_only: bool) -> str:
     # An absent setting uses the product default. An unreadable one must not grant full access.
+    defaults = record.defaults
+    assert defaults.mode_unread is not None
     if read_only or values is None:
-        return "ask"
-    mode = values.get("chat.codex_mode", DEFAULT_CODEX_MODE)
-    return mode if isinstance(mode, str) and mode in CODEX_MODES else "ask"
+        return defaults.mode_unread
+    mode = values.get(defaults.mode, defaults.mode_unset)
+    return mode if isinstance(mode, str) and mode in record.modes else defaults.mode_unread
 
 
 def _command_id(value: object) -> str:
@@ -1386,8 +1400,8 @@ class SettingsService:
                 sources[key] = "provider" if value != getattr(baseline, chat_field) else "default"
                 continue
             effective[key] = (
-                _codex_mode(values, read_only=read_only)
-                if key == "chat.codex_mode"
+                _saved_mode(record, values, read_only=read_only)
+                if (record := _SAVED_MODES.get(key)) is not None
                 else spec.default
             )
             sources[key] = "default"
@@ -1721,13 +1735,16 @@ class SettingsService:
             model=model if isinstance(model, str) else provider.model,
         )
 
-    def codex_mode(self) -> str:
+    def chat_mode(self, agent: AgentProvider) -> str:
         """Only a healthy settings document can select unrestricted access."""
+        record = provider(agent)
+        if record.defaults.mode_unset is None:
+            return self.chat_defaults().mode
         try:
             document = self.import_snapshot()
         except SettingsError:
-            return "ask"
-        return _codex_mode(document.values, read_only=document.read_only)
+            return _saved_mode(record, None, read_only=True)
+        return _saved_mode(record, document.values, read_only=document.read_only)
 
     def native_chat_model(self, model: str | None) -> str | None:
         """Profiles inherit native defaults; endpoint defaults apply to ordinary chats."""

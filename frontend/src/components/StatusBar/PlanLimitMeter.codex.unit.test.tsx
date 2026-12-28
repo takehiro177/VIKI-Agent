@@ -1,7 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CodexProviderApi } from "../../clients/app/codexProviderApi";
-import { CodexLimitMeter } from "./CodexLimitMeter";
+import type { AccountApi } from "../../clients/app/accountApi";
+import { PlanLimitMeter } from "./PlanLimitMeter";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -11,23 +11,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function fake(limits: CodexProviderApi["limits"]): CodexProviderApi {
-  return { limits } as unknown as CodexProviderApi;
+function fake(limits: AccountApi["limits"]): AccountApi {
+  return { limits, startLogin: vi.fn() };
 }
 
 const reading = {
-  five_hour_limit: null,
-  weekly_limit: { used_percent: 40, resets_at: null },
+  observed_at: null,
+  status: null,
+  limiting: null,
+  utilization: null,
+  resets_at: null,
+  windows: { five_hour: null, seven_day: { utilization: 40 / 100, resets_at: null } },
 };
 
 test("the weekly reading stays until a poll answers, including after a failed poll", async () => {
-  const poll = Promise.withResolvers<Awaited<ReturnType<CodexProviderApi["limits"]>>>();
+  const poll = Promise.withResolvers<Awaited<ReturnType<AccountApi["limits"]>>>();
   const limits = vi
-    .fn<CodexProviderApi["limits"]>()
+    .fn<AccountApi["limits"]>()
     .mockResolvedValueOnce(reading)
     .mockReturnValueOnce(poll.promise)
-    .mockResolvedValueOnce({ ...reading, weekly_limit: null });
-  const { container } = render(<CodexLimitMeter api={fake(limits)} />);
+    .mockResolvedValueOnce({ ...reading, windows: { five_hour: null, seven_day: null } });
+  const { container } = render(<PlanLimitMeter agent="codex" api={fake(limits)} />);
   await act(async () => {});
   expect(container.textContent).toMatch(/40/);
   await act(async () => {
@@ -47,13 +51,15 @@ test("the weekly reading stays until a poll answers, including after a failed po
 
 test("a new reply reads again and keeps the reading shown, also when that read fails", async () => {
   const limits = vi
-    .fn<CodexProviderApi["limits"]>()
+    .fn<AccountApi["limits"]>()
     .mockResolvedValueOnce(reading)
     .mockRejectedValueOnce(new Error("offline"));
   const api = fake(limits);
-  const { container, rerender } = render(<CodexLimitMeter api={api} refreshKey="c1:1" />);
+  const { container, rerender } = render(
+    <PlanLimitMeter agent="codex" api={api} refreshKey="c1:1" />,
+  );
   await act(async () => {});
-  rerender(<CodexLimitMeter api={api} refreshKey="c1:2" />);
+  rerender(<PlanLimitMeter agent="codex" api={api} refreshKey="c1:2" />);
   expect(limits).toHaveBeenCalledTimes(2);
   expect(container.textContent).toMatch(/40/);
   await act(async () => {});
@@ -61,11 +67,14 @@ test("a new reply reads again and keeps the reading shown, also when that read f
 });
 
 test("changing accounts clears the last account's reading", async () => {
-  const { container, rerender } = render(<CodexLimitMeter api={fake(async () => reading)} />);
+  const { container, rerender } = render(
+    <PlanLimitMeter agent="codex" api={fake(async () => reading)} />,
+  );
   await act(async () => {});
   expect(container.textContent).toMatch(/40/);
   rerender(
-    <CodexLimitMeter
+    <PlanLimitMeter
+      agent="codex"
       api={fake(async () => {
         throw new Error("offline");
       })}

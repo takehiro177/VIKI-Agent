@@ -23,7 +23,7 @@ from viki_agent.drivers.claude.control import PERMISSION_MODES
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.codex import CODEX_MODES
 from viki_agent.drivers.codex.record import CODEX
-from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, ChatDefaults, Cli, Provider
 from viki_agent.vaults import vault
 
 REPO = Path(__file__).resolve().parents[1]
@@ -47,8 +47,7 @@ COMPARISON = re.compile(
 # stay for good, because the thing they name exists for one provider only (Claude Code's own
 # catalog, its model connections, unattended routines).
 HELD = {
-    "frontend/src/App.tsx": 14,
-    "frontend/src/clients/conversations/inventoryApi.ts": 3,
+    "frontend/src/App.tsx": 13,
     "frontend/src/clients/media/assetsApi.ts": 1,
     "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
     "frontend/src/clients/profiles/profileLaunchApi.ts": 2,
@@ -61,14 +60,12 @@ HELD = {
     "frontend/src/components/Composer/ExcerptChips.tsx": 2,
     "frontend/src/components/Composer/useSlashSkills.ts": 1,
     "frontend/src/components/Conversation/Conversation.tsx": 2,
-    "frontend/src/components/Onboarding/OnboardingView.tsx": 1,
     "frontend/src/components/Profiles/ProfileSessionReview.tsx": 1,
     "frontend/src/components/Profiles/ProfilesView.tsx": 7,
     "frontend/src/components/Profiles/RunningWork.tsx": 1,
     "frontend/src/components/RightRail/ChatHome.tsx": 1,
     "frontend/src/components/RightRail/SkillsSummary.tsx": 2,
     "frontend/src/components/Settings/ClaudeBotFields.tsx": 3,
-    "frontend/src/components/Settings/CliUpdatesCard.tsx": 1,
     "frontend/src/components/Settings/ModelConnectionsPanel.tsx": 3,
     "frontend/src/state/botThreads.ts": 1,
     "frontend/src/state/chatAgents.ts": 2,
@@ -78,12 +75,9 @@ HELD = {
     "frontend/src/state/socket.ts": 1,
     "frontend/src/state/store.ts": 2,
     "frontend/src/state/viki.ts": 1,
-    "src/viki_agent/app/cli_updates.py": 4,
-    "src/viki_agent/app/codex_login.py": 2,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
     "src/viki_agent/code/worker_chats.py": 3,
-    "src/viki_agent/conversations/inventory_api.py": 1,
     "src/viki_agent/conversations/stream_state.py": 1,
     "src/viki_agent/events.py": 1,
     "src/viki_agent/llm/api.py": 1,
@@ -101,6 +95,19 @@ SAMPLE = Provider(
     id="codex",
     name="Sample",
     home=".sample-agent",
+    cli=Cli(
+        program="sample",
+        npm=None,
+        winget=None,
+        installers=("sample-win", "sample-posix"),
+    ),
+    defaults=ChatDefaults(
+        mode="chat.sample_mode",
+        model="chat.sample_model",
+        effort="chat.sample_effort",
+        mode_unset="ask",
+        mode_unread="ask",
+    ),
     worker_modes=None,
     reader_mode=None,
     modes={},
@@ -110,6 +117,7 @@ SAMPLE = Provider(
     pins_folders=False,
     steers_by_turn=False,
     forks=False,
+    own_account=True,
 )
 
 
@@ -212,6 +220,23 @@ def test_both_sides_name_the_same_providers() -> None:
     protocol = (REPO / "frontend/src/protocol.ts").read_text(encoding="utf-8")
     union = re.search(r"export type AgentProvider = ([^;]+);", protocol)
     assert union and tuple(re.findall(r'"(\w+)"', union.group(1))) == CHAT_AGENTS
+
+
+@pytest.mark.parametrize("record", roster.PROVIDERS, ids=lambda record: record.id)
+def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
+    source = (REPO / "frontend/src/state/chatAgents.ts").read_text(encoding="utf-8")
+    table = source.split("export const CHAT_CAPABILITIES = {", 1)[1].split("} as const", 1)[0]
+    row = re.search(rf"^  {record.id}: \{{(.*?)^  \}},", table, re.M | re.S)
+    assert row
+    own = re.search(r"ownAccount: (true|false)", row[1])
+    assert own and (own[1] == "true") == record.own_account
+    defaults = re.search(r"defaults: \{([^}]+)\}", row[1])
+    assert defaults
+    assert dict(re.findall(r'(\w+): "([^"]+)"', defaults[1])) == {
+        "mode": record.defaults.mode,
+        "model": record.defaults.model,
+        "effort": record.defaults.effort,
+    }
 
 
 def test_only_a_provider_s_folder_spells_its_home() -> None:

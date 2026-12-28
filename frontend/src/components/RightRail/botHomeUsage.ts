@@ -1,6 +1,6 @@
 /** Bot Home's usage line: the account's plan use and the next routine run, as pure data (the
  * clock comes in as `nowMs`). */
-import type { PlanLimitReading } from "../../clients/conversations/limitsApi";
+import type { PlanLimitReading } from "../../clients/app/accountApi";
 import { tf } from "../../i18n/t";
 import { whenLabel } from "../../state/routines";
 import { formatT, pct, weeklyPlanWindow } from "../StatusBar/PlanLimitMeter";

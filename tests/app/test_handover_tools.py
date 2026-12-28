@@ -15,20 +15,21 @@ import pytest
 
 from viki_agent.app import handover_tools
 from viki_agent.app import handover_words as words
-from viki_agent.app.codex_login import CodexLimits, CodexLogin, CodexStatus, CodexWindow
 from viki_agent.app.handover_tools import (
     AgentCheck,
     AgentFacts,
     HandoverTools,
+    account_facts,
     claude_limit,
     clock_time,
-    codex_facts,
     share,
 )
 from viki_agent.code.handovers import HandoverRefused, Handovers, HandoverView
 from viki_agent.code.worker_chats import Cleared
 from viki_agent.conversations.handovers import REVIEW_GUIDANCE, split
+from viki_agent.drivers.account import AccountStatus, AccountUsage, AccountWindow
 from viki_agent.drivers.app_tools import AppToolCall, AppToolCard
+from viki_agent.drivers.codex.account import CodexAccount
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
 from viki_agent.events import CodexModelOption
@@ -428,42 +429,57 @@ def test_claude_codes_limit_holds_until_its_reset(change: dict[str, Any], holds:
     assert claude_limit(None) is None
 
 
-class Login(CodexLogin):
-    def __init__(self, tmp_path: Path, limits: CodexLimits | None) -> None:
+def _window(percent: int, reset: int | None) -> AccountWindow:
+    return {"utilization": percent / 100, "resets_at": reset}
+
+
+def _usage(five: AccountWindow, week: AccountWindow | None = None) -> AccountUsage:
+    return {
+        "observed_at": None,
+        "status": None,
+        "limiting": None,
+        "utilization": None,
+        "resets_at": None,
+        "windows": {"five_hour": five, "seven_day": week},
+    }
+
+
+class Login(CodexAccount):
+    def __init__(self, tmp_path: Path, limits: AccountUsage | None) -> None:
         super().__init__(tmp_path)
         self.checks = 0
         self._found = limits
 
-    async def _check(self) -> CodexStatus:
+    async def _check(self) -> AccountStatus:
         self.checks += 1
         model = CodexModelOption(value="gpt-x", label="X", reasoning_efforts=("low", "high"))
-        return CodexStatus("ready", [model, model])
+        return AccountStatus("ready", [model, model])
 
-    async def _check_limits(self) -> CodexLimits | None:
+    async def _check_limits(self) -> AccountUsage | None:
         return self._found
 
 
 async def test_codex_is_asked_once_and_then_known_until_a_call_looks_again(tmp_path: Path) -> None:
     soon, later = int(time.time()) + 60, int(time.time()) + 6000
-    login = Login(tmp_path, CodexLimits(CodexWindow(100, later), CodexWindow(100, soon)))
-    first = await codex_facts(login, CHAT, False)
+    login = Login(tmp_path, _usage(_window(100, later), _window(100, soon)))
+    first = await account_facts(login, CHAT, False)
     assert (first.ready, first.models, first.efforts) == (True, ["gpt-x"] * 2, ["low", "high"])
     assert not first.limited
-    await codex_facts(login, CHAT, False)
+    await account_facts(login, CHAT, False)
     assert login.checks == 1
-    fresh = await codex_facts(login, CHAT, True)
+    fresh = await account_facts(login, CHAT, True)
     assert (login.checks, fresh.limited, fresh.resets_at) == (2, True, later)
-    assert (await codex_facts(login, CHAT, False)).limited
+    assert (await account_facts(login, CHAT, False)).limited
 
 
 @pytest.mark.parametrize(
     ("window", "limited"),
-    [(CodexWindow(99, None), False), (CodexWindow(100, 1), False), (CodexWindow(100, None), True)],
+    [(_window(99, None), False), (_window(100, 1), False), (_window(100, None), True)],
 )
 async def test_a_codex_window_that_is_spent_and_not_reset_is_a_limit(
-    tmp_path: Path, window: CodexWindow, limited: bool
+    tmp_path: Path, window: AccountWindow, limited: bool
 ) -> None:
-    facts = await codex_facts(Login(tmp_path, CodexLimits(window)), CHAT, True)
+    facts = await account_facts(Login(tmp_path, _usage(window)), CHAT, True)
     assert (facts.limited, facts.resets_at) == (limited, None)
 
 

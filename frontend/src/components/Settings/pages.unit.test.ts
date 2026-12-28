@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KeySpec } from "../../clients/app/shellApi";
+import { CHAT_AGENTS, CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { settingsFixture } from "../../testShell";
 import {
   HIDDEN_KEYS,
@@ -69,6 +70,16 @@ const DECISION_KEYS = [
   "layout.launcher",
   "layout.launcher_panel",
 ];
+
+it.each(CHAT_AGENTS)("names all defaults and both agent choices for %s", (agent) => {
+  for (const key of Object.values(CHAT_CAPABILITIES[agent].defaults)) {
+    expect(keyLabel(key)).not.toBe(key);
+    expect(keyDesc(key)).not.toBe("");
+  }
+  for (const key of ["chat.default_agent", "chat.worker_agent"]) {
+    expect(valueLabel(key, agent)).not.toBeNull();
+  }
+});
 
 describe("keysOnPage", () => {
   it("lists none of the Routines view's keys on General", () => {

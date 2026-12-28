@@ -14,8 +14,9 @@ from starlette.applications import Starlette
 
 from tests.test_codex_driver import _setup, _spawn
 from viki_agent import protection
-from viki_agent.app import codex_login
-from viki_agent.app.codex_login import CodexLogin, codex_login_routes
+from viki_agent.app.account_api import asked_account_routes
+from viki_agent.drivers.codex import account as codex_account
+from viki_agent.drivers.codex.account import CodexAccount
 from viki_agent.drivers.codex.transport import CodexRPCError, Failure
 
 HANG_GUARD_S = 30
@@ -152,15 +153,16 @@ class FakeRPC:
 @pytest.fixture
 async def client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[tuple[Script, CodexLogin, httpx.AsyncClient]]:
+) -> AsyncIterator[tuple[Script, CodexAccount, httpx.AsyncClient]]:
     script = Script(tmp_path / "codex")
-    monkeypatch.setattr(codex_login, "find_cli", lambda: script.exe)
-    monkeypatch.setattr(codex_login, "CodexRPC", script.spawn)
-    monkeypatch.setattr(codex_login.winproc, "open_external", script.opened.append)
+    monkeypatch.setattr(codex_account, "find_cli", lambda: script.exe)
+    monkeypatch.setattr(codex_account, "CodexRPC", script.spawn)
+    monkeypatch.setattr(codex_account.winproc, "open_external", script.opened.append)
     cwd = tmp_path / "data"
     protection.create_private_directory(cwd)
-    service = CodexLogin(cwd)
-    routes = codex_login_routes(
+    service = CodexAccount(cwd)
+    routes = asked_account_routes(
+        "codex",
         service,
         authorized=lambda request: request.headers.get("authorization") == BEARER["authorization"],
         origins=frozenset({BASE}),
@@ -178,13 +180,13 @@ async def test_codex_status_reports_notify_until_the_setting_is_cleared(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data = tmp_path / "data"
-    monkeypatch.setattr(codex_login, "find_cli", lambda: tmp_path / "codex.exe")
+    monkeypatch.setattr(codex_account, "find_cli", lambda: tmp_path / "codex.exe")
     spawner = _spawn(monkeypatch, _setup(tmp_path), tmp_path)
     config = data / "codex" / "config.toml"
     protection.create_private_directory(config.parent)
     config.write_text('notify = ["example", "--done"]\n', encoding="utf-8")
-    service = CodexLogin(data)
-    routes = codex_login_routes(service, authorized=lambda _: True, origins=frozenset())
+    service = CodexAccount(data)
+    routes = asked_account_routes("codex", service, authorized=lambda _: True, origins=frozenset())
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=Starlette(routes=routes)), base_url=BASE
     ) as window:
@@ -212,7 +214,7 @@ async def test_codex_status_reports_notify_until_the_setting_is_cleared(
 
 
 async def test_account_returns_cli_version_and_models_without_account_details(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
 ) -> None:
     script, _, window = client
     response = await window.get(STATUS, headers=BEARER)
@@ -266,7 +268,7 @@ async def test_account_returns_cli_version_and_models_without_account_details(
     ("refusal", "state"), [("incompatible", "outdated"), ("closed", "unavailable")]
 )
 async def test_an_old_cli_is_told_apart_from_one_that_cannot_be_asked(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient], refusal: Failure, state: str
+    client: tuple[Script, CodexAccount, httpx.AsyncClient], refusal: Failure, state: str
 ) -> None:
     script, _, window = client
     script.refusal = refusal
@@ -282,7 +284,7 @@ async def test_an_old_cli_is_told_apart_from_one_that_cannot_be_asked(
 
 
 async def test_account_routes_require_a_window_and_ignore_untrusted_targets(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
 ) -> None:
     script, _, window = client
     for method, path in [("GET", STATUS), ("GET", LIMITS), ("POST", LOGIN), ("DELETE", LOGIN)]:
@@ -297,6 +299,19 @@ async def test_account_routes_require_a_window_and_ignore_untrusted_targets(
     assert not script.instances and not script.opened
 
 
+def _observation(five: object, week: object) -> dict[str, object]:
+    return {
+        "observation": {
+            "observed_at": None,
+            "status": None,
+            "limiting": None,
+            "utilization": None,
+            "resets_at": None,
+            "windows": {"five_hour": five, "seven_day": week},
+        }
+    }
+
+
 @pytest.mark.parametrize(
     ("usage", "five", "week"),
     [
@@ -305,22 +320,22 @@ async def test_account_routes_require_a_window_and_ignore_untrusted_targets(
                 "rateLimits": {"limitId": "codex_other", "primary": {**WEEKLY, "usedPercent": 82}},
                 "rateLimitsByLimitId": {"codex": {"primary": SHORT, "secondary": WEEKLY}},
             },
-            {"used_percent": 75, "resets_at": RESET_S},
-            {"used_percent": 0, "resets_at": RESET_S},
+            {"utilization": 75 / 100, "resets_at": RESET_S},
+            {"utilization": 0 / 100, "resets_at": RESET_S},
         ),
         (
             {"rateLimits": {"primary": WEEKLY, "secondary": {**SHORT, "resetsAt": 123}}},
-            {"used_percent": 75, "resets_at": 123},
-            {"used_percent": 0, "resets_at": RESET_S},
+            {"utilization": 75 / 100, "resets_at": 123},
+            {"utilization": 0 / 100, "resets_at": RESET_S},
         ),
         (
             {"rateLimits": {"primary": {**WEEKLY, "usedPercent": 37, "resetsAt": None}}},
             None,
-            {"used_percent": 37, "resets_at": None},
+            {"utilization": 37 / 100, "resets_at": None},
         ),
         (
             {"rateLimits": {"primary": SHORT, "secondary": {"usedPercent": 25}}},
-            {"used_percent": 75, "resets_at": RESET_S},
+            {"utilization": 75 / 100, "resets_at": RESET_S},
             None,
         ),
         ({"rateLimits": {"primary": {**SHORT, "windowDurationMins": 15}}}, None, None),
@@ -331,7 +346,7 @@ async def test_account_routes_require_a_window_and_ignore_untrusted_targets(
     ],
 )
 async def test_limits_match_only_the_codex_bucket_and_reported_durations(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
     usage: dict[str, Any] | None,
     five: dict[str, Any] | None,
     week: dict[str, Any] | None,
@@ -341,7 +356,10 @@ async def test_limits_match_only_the_codex_bucket_and_reported_durations(
     script.usage = usage
     response = await window.get(LIMITS, headers=BEARER)
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {"five_hour_limit": five, "weekly_limit": week}
+    if usage is None or usage == {"rateLimits": {"limitId": "codex_other", "primary": WEEKLY}}:
+        assert response.json() == {"observation": None}
+    else:
+        assert response.json() == _observation(five, week)
     [rpc] = script.instances
     assert ("account/rateLimits/read", {"excludeResetCreditDetails": True}) in rpc.calls
     assert "account@example.com" not in response.text
@@ -349,7 +367,7 @@ async def test_limits_match_only_the_codex_bucket_and_reported_durations(
 
 @pytest.mark.parametrize("reason", ["closed", "timeout", "protocol"])
 async def test_a_lost_limits_read_is_not_an_answer(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
     reason: Failure,
 ) -> None:
     script, _, window = client
@@ -360,28 +378,24 @@ async def test_a_lost_limits_read_is_not_an_answer(
 
 
 async def test_limits_clear_on_native_account_changes_and_sign_out(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
 ) -> None:
     script, _, window = client
     script.signed_in = True
     script.usage = {"rateLimits": {"primary": SHORT, "secondary": WEEKLY}}
-    assert (await window.get(LIMITS, headers=BEARER)).json()["weekly_limit"]["used_percent"] == 0
+    assert (await window.get(LIMITS, headers=BEARER)).json()["observation"]["windows"]["seven_day"][
+        "utilization"
+    ] == 0
     script.usage_changed = True
-    assert (await window.get(LIMITS, headers=BEARER)).json() == {
-        "five_hour_limit": None,
-        "weekly_limit": None,
-    }
+    assert (await window.get(LIMITS, headers=BEARER)).json() == {"observation": None}
     script.usage_changed = False
     script.signed_in = False
-    assert (await window.get(LIMITS, headers=BEARER)).json() == {
-        "five_hour_limit": None,
-        "weekly_limit": None,
-    }
+    assert (await window.get(LIMITS, headers=BEARER)).json() == {"observation": None}
     assert not any(method == "account/rateLimits/read" for method, _ in script.instances[-1].calls)
 
 
 async def test_an_in_flight_limit_cannot_resurface_after_a_new_sign_in(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
 ) -> None:
     script, codex, window = client
     script.signed_in = True
@@ -394,10 +408,7 @@ async def test_an_in_flight_limit_cannot_resurface_after_a_new_sign_in(
     try:
         await asyncio.wait_for(script.usage_entered.wait(), HANG_GUARD_S)
         assert (await window.post(LOGIN, headers=ORIGIN)).json() == {"opened": True}
-        assert (await window.get(LIMITS, headers=BEARER)).json() == {
-            "five_hour_limit": None,
-            "weekly_limit": None,
-        }
+        assert (await window.get(LIMITS, headers=BEARER)).json() == {"observation": None}
         assert codex.known_limits is None  # another account may sign in
         login = script.instances[-1]
         login.complete()
@@ -405,19 +416,15 @@ async def test_an_in_flight_limit_cannot_resurface_after_a_new_sign_in(
         script.usage = {"rateLimits": {"secondary": {**WEEKLY, "usedPercent": 38}}}
     finally:
         script.usage_resume.set()
-    assert (await asyncio.wait_for(previous, HANG_GUARD_S)).json() == {
-        "five_hour_limit": None,
-        "weekly_limit": None,
-    }
-    assert (await window.get(LIMITS, headers=BEARER)).json() == {
-        "five_hour_limit": None,
-        "weekly_limit": {"used_percent": 38, "resets_at": RESET_S},
-    }
+    assert (await asyncio.wait_for(previous, HANG_GUARD_S)).json() == {"observation": None}
+    assert (await window.get(LIMITS, headers=BEARER)).json() == _observation(
+        None, {"utilization": 38 / 100, "resets_at": RESET_S}
+    )
 
 
 @pytest.mark.parametrize("fast", [False, True], ids=["browser-callback", "early-notification"])
 async def test_sign_in_opens_the_browser_and_waits_for_its_own_login_id(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
     fast: bool,
 ) -> None:
     script, _, window = client
@@ -444,7 +451,7 @@ async def test_sign_in_opens_the_browser_and_waits_for_its_own_login_id(
 
 @pytest.mark.parametrize("failure", ["callback", "exit", "unconfirmed"])
 async def test_failed_reauthentication_is_visible_even_with_an_existing_account(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient], failure: str
+    client: tuple[Script, CodexAccount, httpx.AsyncClient], failure: str
 ) -> None:
     script, _, window = client
     script.signed_in = True
@@ -487,7 +494,7 @@ async def test_failed_reauthentication_is_visible_even_with_an_existing_account(
     ],
 )
 async def test_bad_oauth_target_is_neither_opened_nor_echoed(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient], url: str
+    client: tuple[Script, CodexAccount, httpx.AsyncClient], url: str
 ) -> None:
     script, _, window = client
     script.url = url
@@ -502,13 +509,13 @@ async def test_bad_oauth_target_is_neither_opened_nor_echoed(
 
 @pytest.mark.parametrize("ends", ["cancel", "timeout", "shutdown"])
 async def test_leaving_sign_in_closes_its_pending_process(
-    client: tuple[Script, CodexLogin, httpx.AsyncClient],
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
     monkeypatch: pytest.MonkeyPatch,
     ends: str,
 ) -> None:
     script, service, window = client
     if ends == "timeout":
-        monkeypatch.setattr(codex_login, "_LOGIN_TIMEOUT_S", 0.0)
+        monkeypatch.setattr(codex_account, "_LOGIN_TIMEOUT_S", 0.0)
     assert (await window.post(LOGIN, headers=ORIGIN)).json() == {"opened": True}
     [rpc] = script.instances
     if ends == "cancel":

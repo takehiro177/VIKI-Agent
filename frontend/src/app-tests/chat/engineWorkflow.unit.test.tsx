@@ -132,11 +132,13 @@ function mount(
           throw new ProfileLaunchApiError(404, "not_found");
         },
       }}
-      codexProviderApi={{
-        status: async () => ({ state: "ready", models: CODEX_MODELS, login_pending: false }),
-        limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-        startLogin: vi.fn(),
-        cancelLogin: vi.fn(),
+      accountApis={{
+        codex: {
+          status: async () => ({ state: "ready", models: CODEX_MODELS, login_pending: false }),
+          limits: async () => null,
+          startLogin: vi.fn(),
+          cancelLogin: vi.fn(),
+        },
       }}
       shell={fakeShellApi({
         capabilities: capabilitiesFixture({

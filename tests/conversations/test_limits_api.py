@@ -10,12 +10,15 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
-from viki_agent.conversations.limits_api import PlanLimits, limits_routes, sanitize_reading
+from viki_agent.app.account_api import account_routes
+from viki_agent.conversations.limits_api import PlanLimits, sanitize_reading
+from viki_agent.drivers.account import AccountUsage
+from viki_agent.drivers.claude.account import ClaudeAccount
 
 TOKEN = "route-token-7f3a"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 ORIGIN = "http://127.0.0.1:8765"
-PATH = "/api/v2/limits"
+PATH = "/api/v2/provider/claude/limits"
 
 # The fixture guard scans tests too, so the provider key prefix is spelled in halves.
 API_KEY = "sk-" + "ant-" + "abc"
@@ -133,8 +136,12 @@ def test_a_kept_reading_is_a_copy() -> None:
 
 
 def _app(limits: PlanLimits) -> Starlette:
-    routes = limits_routes(
-        limits,
+    async def reading(session_id: str | None, bot_id: str | None) -> AccountUsage | None:
+        return limits.latest()
+
+    routes = account_routes(
+        "claude",
+        ClaudeAccount(lambda: None, reading, None),
         authorized=lambda request: request.headers.get("authorization") == f"Bearer {TOKEN}",
         origins=frozenset({ORIGIN}),
     )
@@ -164,7 +171,7 @@ def test_the_route_gates_and_never_caches() -> None:
             response = client.get(f"{PATH}?q=1", headers=headers)
             assert (response.status_code, response.json()["error"]["code"]) == (
                 400,
-                "invalid_input",
+                "invalid_query",
             )
             assert response.headers["cache-control"] == "no-store"
 
@@ -188,12 +195,15 @@ def test_the_route_answers_for_the_named_chat_or_bot() -> None:
     chat, bot = "00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"
     asked: list[tuple[str | None, str | None]] = []
 
-    async def reading(session_id: str | None, bot_id: str | None) -> dict[str, object] | None:
+    async def reading(session_id: str | None, bot_id: str | None) -> AccountUsage | None:
         asked.append((session_id, bot_id))
         return sanitize_reading(_reading(status="rejected")) if session_id else None
 
-    routes = limits_routes(
-        PlanLimits(), authorized=lambda _request: True, origins=frozenset(), reading=reading
+    routes = account_routes(
+        "claude",
+        ClaudeAccount(lambda: None, reading, None),
+        authorized=lambda _request: True,
+        origins=frozenset(),
     )
     with TestClient(Starlette(routes=routes)) as client:
         assert client.get(f"{PATH}?session_id={chat}&bot_id={bot}").json() == {

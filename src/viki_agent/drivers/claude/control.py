@@ -271,7 +271,7 @@ def build_argv(
 
 def login_argv(cli: Sequence[str]) -> list[str]:
     """argv for Claude Code's own sign-in, which the user starts from VIKI with a click
-    (`provider_login`). `--claudeai` keeps it on the subscription route: no `--console`,
+    (`ClaudeAccount`). `--claudeai` keeps it on the subscription route: no `--console`,
     `--sso` or `--email`."""
     return [*cli, "auth", "login", "--claudeai"]
 

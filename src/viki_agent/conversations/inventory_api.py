@@ -31,6 +31,7 @@ from viki_agent.api_json import failure, json_response
 from viki_agent.app.diagnostics import _looks_secret
 from viki_agent.drivers.base import MAX_INVENTORY_ENTRIES, MAX_INVENTORY_SERVERS, MCP_STATUSES
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
+from viki_agent.drivers.roster import provider
 
 MAX_INVENTORY_REQUESTS = 2
 MAX_STRING_CHARS = 256  # UTF-16 units, as the browser counts them
@@ -266,7 +267,7 @@ def inventory_routes(
                 or len(query.multi_items()) != len(query)
                 or set(query) - {"skills", "project_id", "account"}
                 or (project is not None and not _canonical_uuid(project))
-                or (account is not None and agent != "claude")
+                or (account is not None and provider(agent).own_account)
                 or (account is not None and account != "default" and not _canonical_uuid(account))
             ):
                 response = failure("invalid_input", "The inventory request is invalid.", 400)

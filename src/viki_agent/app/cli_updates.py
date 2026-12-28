@@ -33,11 +33,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from viki_agent import config, winproc
+from viki_agent import winproc
 from viki_agent.api_json import failure, json_response
 from viki_agent.app.diagnostics import Readiness, redact_secrets
-from viki_agent.drivers.claude import control
-from viki_agent.drivers.codex.transport import find_cli
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
+from viki_agent.drivers.roster import provider
+from viki_agent.drivers.setup import ProviderCli, provider_cli
 
 _PATH = "/api/v2/cli-updates"
 OWNER_GATES: frozenset[tuple[str, str]] = frozenset({("GET", _PATH), ("POST", _PATH)})
@@ -49,23 +50,9 @@ _REFUSALS = {
     "invalid_query": (400, "Check what was sent."),
 }
 
-_AGENTS = ("claude", "codex")  # the order they update in: both may use npm's global folder
-_PACKAGES = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex"}
-_WINGET = {"claude": "Anthropic.ClaudeCode", "codex": "OpenAI.Codex"}
-_INSTALLERS = {  # Windows, then macOS and Linux
-    "claude": (
-        "irm https://claude.ai/install.ps1 | iex",
-        "curl -fsSL https://claude.ai/install.sh | bash",
-    ),
-    "codex": (
-        "irm https://chatgpt.com/codex/install.ps1 | iex",
-        "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-    ),
-}
 _BREW = re.compile(r"/(?:caskroom|cellar)/([^/]+)/", re.IGNORECASE)
 _BREW_NAME = re.compile(r"[A-Za-z0-9@._+-]+")
 _APP_OWNED = ("/windowsapps/", ".app/contents/resources/")
-_CODEX_RELEASES = re.compile(r"/packages/standalone/releases/", re.IGNORECASE)
 
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _OFFLINE = "Couldn't get the latest version"
@@ -89,7 +76,7 @@ _LOOKUP_TTL_S = 3600.0
 class CliRow:
     """One agent as the window reads it."""
 
-    id: str
+    id: AgentProvider
     plan: str = "missing"  # update | command | missing
     command: str = ""
     version: str = ""
@@ -115,12 +102,13 @@ class _Ended:
     text: str
 
 
-def _plan(agent: str, real: str, platform: str) -> tuple[str, str]:
+def _plan(agent: AgentProvider, real: str, platform: str) -> tuple[str, str]:
     """How the install at `real` updates, and the command the window shows for it."""
     path = real.replace("\\", "/")
     lower = path.lower()
-    package = _WINGET[agent]
-    if f"/winget/packages/{package.lower()}_" in lower:
+    cli = provider(agent).cli
+    package = cli.winget
+    if package is not None and f"/winget/packages/{package.lower()}_" in lower:
         return "command", f"winget upgrade --id {package} -e"
     if brew := _BREW.search(path):
         name = brew[1]
@@ -129,30 +117,16 @@ def _plan(agent: str, real: str, platform: str) -> tuple[str, str]:
         return "command", ""
     if platform != "win32" and not os.access(os.path.dirname(real), os.W_OK):
         return "command", ""
-    return "update", f"{agent} update"
+    return "update", f"{cli.program} update"
 
 
-def _repair(agent: str, real: str) -> str:
+def _repair(agent: AgentProvider, real: str) -> str:
     """The command that installs the agent again the way it was installed."""
-    if "/node_modules/" in real.replace("\\", "/"):
-        return f"npm install -g {_PACKAGES[agent]}@latest"
-    windows, posix = _INSTALLERS[agent]
+    cli = provider(agent).cli
+    if cli.npm is not None and "/node_modules/" in real.replace("\\", "/"):
+        return f"npm install -g {cli.npm}@latest"
+    windows, posix = cli.installers
     return windows if sys.platform == "win32" else posix
-
-
-def _environment(agent: str, real: str) -> dict[str, str]:
-    env = winproc.scrub_env(os.environ)
-    if agent != "codex":
-        return env
-    env["CODEX_NON_INTERACTIVE"] = "1"
-    if standalone := _CODEX_RELEASES.search(real.replace("\\", "/")):
-        # Its installer writes to CODEX_HOME: the home this copy already lives in.
-        env["CODEX_HOME"] = real[: standalone.start()]
-    if sys.platform == "win32":
-        # Its installer runs `tar`, and Git's own, when first on PATH, breaks it.
-        name = next((key for key in env if key.upper() == "PATH"), "PATH")
-        env[name] = os.pathsep.join([str(winproc.system_dir()), env.get(name, "")])
-    return env
 
 
 def _shown(text: str) -> str:
@@ -206,8 +180,16 @@ class CliUpdates:
         close_s: float = 10.0,
         lookup_s: float = 5.0,
     ) -> None:
-        self._readiness = readiness
-        self._chat_cli = None if chat_cli is None else chat_cli.absolute()
+        # The order they update in: both may use npm's global folder.
+        self._clis: dict[AgentProvider, ProviderCli] = {
+            agent: provider_cli(
+                agent,
+                may_spawn=readiness.may_spawn,
+                observe_version=readiness.observe_version,
+                chat_cli=chat_cli,
+            )
+            for agent in CHAT_AGENTS
+        }
         self._version = version
         self._spawn = spawn
         self._check_latest = check_latest
@@ -217,8 +199,8 @@ class CliUpdates:
         self._after_exit_s = after_exit_s
         self._close_s = close_s
         self._lookup_s = lookup_s
-        self._rows = {agent: CliRow(agent) for agent in _AGENTS}
-        self._tags: dict[str, tuple[float, str]] = {}
+        self._rows = {agent: CliRow(agent) for agent in self._clis}
+        self._tags: dict[AgentProvider, tuple[float, str]] = {}
         self._starting = asyncio.Lock()
         self._probe: asyncio.Task[None] | None = None
         self._run: asyncio.Task[None] | None = None
@@ -248,7 +230,7 @@ class CliUpdates:
                     self._begin(installs)
         return self._document()
 
-    def _begin(self, installs: dict[str, _Install]) -> None:
+    def _begin(self, installs: dict[AgentProvider, _Install]) -> None:
         for agent, install in installs.items():
             row = self._rows[agent]
             if install.plan == "update":
@@ -257,7 +239,9 @@ class CliUpdates:
                 )
             elif row.state == "idle":
                 self._set(agent, plan=install.plan, command=install.command)
-        waiting = {a: install for a, install in installs.items() if install.plan == "update"}
+        waiting: dict[AgentProvider, _Install] = {
+            a: install for a, install in installs.items() if install.plan == "update"
+        }
         if waiting:
             self._run = asyncio.create_task(self._update_all(waiting))
 
@@ -271,22 +255,19 @@ class CliUpdates:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
 
-    def _set(self, agent: str, **changes: Any) -> None:
+    def _set(self, agent: AgentProvider, **changes: Any) -> None:
         self._rows[agent] = replace(self._rows[agent], **changes)
 
-    def _find(self, agent: str) -> _Install:
+    def _find(self, agent: AgentProvider) -> _Install:
         """The install as it is now; blocking. No Claude Code while readiness refuses spawns."""
-        if agent == "codex":
-            exe = find_cli()
-        else:
-            exe = config.update_target(os.environ) if self._readiness.may_spawn() else None
+        exe = self._clis[agent].find()
         if exe is None:
             return _Install(None, "", "missing", "")
         real = os.path.realpath(exe)
         return _Install(exe, real, *_plan(agent, real, sys.platform))
 
-    def _find_all(self) -> dict[str, _Install]:
-        return {agent: self._find(agent) for agent in _AGENTS}
+    def _find_all(self) -> dict[AgentProvider, _Install]:
+        return {agent: self._find(agent) for agent in self._clis}
 
     async def _read_version(self, install: _Install) -> str:
         if install.exe is None:
@@ -312,18 +293,21 @@ class CliUpdates:
             else:
                 self._set(agent, latest=newest)
 
-    async def _latest(self, agents: Iterable[str]) -> dict[str, str]:
+    async def _latest(self, agents: Iterable[AgentProvider]) -> dict[AgentProvider, str]:
         """Each agent's newest release, or "" when the registry gave none; {} while the
         `updates.check` setting is off or unreadable."""
 
-        async def look_up(agent: str) -> tuple[str, str]:
+        async def look_up(agent: AgentProvider) -> tuple[AgentProvider, str]:
+            package = provider(agent).cli.npm
+            if package is None:
+                return agent, ""
             now = self._clock()
             kept = self._tags.get(agent)
             if kept is None or now - kept[0] >= _LOOKUP_TTL_S:
                 found = ""
                 with contextlib.suppress(Exception):
                     async with asyncio.timeout(self._lookup_s):
-                        found = await self._fetch(_PACKAGES[agent])
+                        found = await self._fetch(package)
                 kept = self._tags[agent] = (now, found if _VERSION.fullmatch(found) else "")
             return agent, kept[1]
 
@@ -331,7 +315,7 @@ class CliUpdates:
             return {}
         return dict(await asyncio.gather(*(look_up(agent) for agent in agents)))
 
-    async def _update_all(self, installs: dict[str, _Install]) -> None:
+    async def _update_all(self, installs: dict[AgentProvider, _Install]) -> None:
         if self._probe is not None and not self._probe.done():
             await asyncio.wait({self._probe})  # its `--version` holds the file an update replaces
         for agent, install in installs.items():
@@ -344,7 +328,7 @@ class CliUpdates:
                 repair = _repair(agent, install.real)
                 self._set(agent, state="failed", reason="start", command=repair)
 
-    async def _update(self, agent: str) -> None:
+    async def _update(self, agent: AgentProvider) -> None:
         install = await asyncio.to_thread(self._find, agent)
         if install.exe is None or install.plan != "update":  # changed since the click
             latest = self._rows[agent].latest
@@ -352,13 +336,13 @@ class CliUpdates:
             return
         before = await self._read_version(install)
         self._set(agent, state="updating", version=before)
-        exe = str(install.exe)
+        cli = self._clis[agent]
         try:
             child = await self._spawn(
-                control.update_argv((exe,)) if agent == "claude" else [exe, "update"],
+                cli.update_argv(str(install.exe)),
                 # Never the CLI's own folder: a working folder is held open on Windows.
                 cwd=Path.home(),
-                env=_environment(agent, install.real),
+                env=cli.environment(winproc.scrub_env(os.environ), install.real),
             )
         except OSError, ValueError:
             repair = _repair(agent, install.real)
@@ -379,8 +363,8 @@ class CliUpdates:
             ),
             output="" if state == "updated" else _shown(ended.text),
         )
-        if agent == "claude" and state == "updated" and now.exe == self._chat_cli:
-            self._readiness.observe_version(after)
+        if state == "updated":
+            cli.updated(now.exe, after)
 
     async def _drive(self, child: winproc.Child) -> _Ended:
         """Wait for the updater, at most `limit_s`, and end whatever it leaves running."""

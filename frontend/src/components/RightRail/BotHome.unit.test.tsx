@@ -3,9 +3,9 @@
 import { createHash } from "node:crypto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AccountApi, PlanLimitReading } from "../../clients/app/accountApi";
 import { CardLineApiError } from "../../clients/code/cardLineApi";
 import type { PullJson, PullProjectRowJson } from "../../clients/code/pullsApi";
-import type { LimitsApi } from "../../clients/conversations/limitsApi";
 import type { BotLearningApi, LearningProposal } from "../../clients/messaging/botLearningApi";
 import type {
   BotCardRun,
@@ -1143,7 +1143,7 @@ function fakeTimers() {
 
 /** A plan reading with 38% of the weekly limit used, so the usage line has something to say. */
 function limitsOf() {
-  const reading = {
+  const reading: PlanLimitReading = {
     observed_at: new Date().toISOString(),
     status: "allowed",
     limiting: null,
@@ -1155,7 +1155,7 @@ function limitsOf() {
     },
   };
   const get = vi.fn(async () => reading);
-  return { get, limitsApi: { get } as unknown as LimitsApi };
+  return { get, accountApi: { limits: get, startLogin: async () => {} } satisfies AccountApi };
 }
 const proposal = (id: string, over: Partial<LearningProposal> = {}): LearningProposal => ({
   proposal_id: id,
@@ -1220,7 +1220,7 @@ describe("BotHome order and the new parts", () => {
       bot: ready(),
       botsApi: botsOf([ready()]),
       folds: allOpen,
-      limitsApi: u.limitsApi,
+      accountApi: u.accountApi,
       learningApi: l.api,
       routines: <p className="slot">Routine slot</p>,
     });
@@ -1426,7 +1426,7 @@ describe("BotHome reads while shown", () => {
       bot: ready(),
       botsApi: botsOf([ready()]),
       work,
-      limitsApi: u.limitsApi,
+      accountApi: u.accountApi,
       learningApi: l.api,
       shown: false,
     };
@@ -1527,7 +1527,7 @@ describe("BotHome reads while shown", () => {
     const props = {
       bot: ready(),
       botsApi: botsOf([ready()]),
-      limitsApi: u.limitsApi,
+      accountApi: u.accountApi,
       learningApi: l.api,
       cue: "a:1",
     };
@@ -1547,7 +1547,7 @@ describe("BotHome reads while shown", () => {
       bot: away,
       botsApi: botsOf([away]),
       work,
-      limitsApi: u.limitsApi,
+      accountApi: u.accountApi,
       learningApi: l.api,
       nextRuns: ["2026-11-09T13:00:00.000Z"],
     });

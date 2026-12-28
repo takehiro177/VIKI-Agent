@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
-import type {
-  LimitsApi,
-  PlanLimitReading,
-  PlanWindow,
-} from "../../clients/conversations/limitsApi";
-import { agentLabel, type ChatAgent } from "../../state/chatAgents";
+import type { AccountApi, PlanLimitReading, PlanWindow } from "../../clients/app/accountApi";
+import { agentLabel, type ChatAgent, hasOwnAccount } from "../../state/chatAgents";
 import { AgentIcon } from "../AgentMark/AgentMark";
 
 export interface PlanLimitMeterProps {
-  api: LimitsApi;
+  agent: ChatAgent;
+  api: AccountApi;
   /** The chat shown, and its Bot: the reading is that chat's account's. */
   sessionId?: string | null;
   botId?: string | null | undefined;
@@ -156,33 +153,65 @@ export function UsageWindows({
   );
 }
 
+const REFRESH_MS = 60_000;
+
 /** Fetches on mount and on every `refreshKey` change, aborting the fetch in flight. A failed
  * (or aborted) fetch keeps whatever reading is already shown. */
-export function PlanLimitMeter({ api, sessionId, botId, refreshKey, nowMs }: PlanLimitMeterProps) {
-  const [reading, setReading] = useState<PlanLimitReading | null | undefined>(undefined);
-
+export function PlanLimitMeter({
+  agent,
+  api,
+  sessionId,
+  botId,
+  refreshKey,
+  nowMs,
+}: PlanLimitMeterProps) {
+  const [result, setResult] = useState<{
+    api: AccountApi;
+    reading: PlanLimitReading | null;
+  } | null>(null);
+  const own = hasOwnAccount(agent);
+  // A visible chat with its own account refreshes each minute and on focus.
+  // The last reading stays until a new one answers.
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is the caller's reload signal, not a value this effect's body reads.
   useEffect(() => {
-    const controller = new AbortController();
-    let live = true;
-    api.get(controller.signal, { sessionId, botId }).then(
-      (value) => {
-        if (live) setReading(value);
-      },
-      () => {
-        /* A failed (or aborted) fetch keeps the last reading. */
-      },
-    );
+    let request: AbortController | null = null;
+    function check() {
+      if (request || (own && document.hidden)) return;
+      const controller = new AbortController();
+      request = controller;
+      const answer = own
+        ? api.limits(controller.signal)
+        : api.limits(controller.signal, { sessionId, botId });
+      void answer.then(
+        (value) => {
+          request = null;
+          if (!controller.signal.aborted) setResult({ api, reading: value });
+        },
+        () => {
+          /* A failed (or aborted) fetch keeps the last reading. */
+          request = null;
+        },
+      );
+    }
+    check();
+    if (!own) return () => request?.abort();
+    const poll = window.setInterval(check, REFRESH_MS);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
     return () => {
-      live = false;
-      controller.abort();
+      request?.abort();
+      window.clearInterval(poll);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
     };
-  }, [api, sessionId, botId, refreshKey]);
+  }, [api, own, sessionId, botId, refreshKey]);
 
-  if (reading === undefined || reading === null) return null;
+  // Another account's client: its predecessor's reading is not this account's.
+  const reading = result?.api === api ? result.reading : null;
+  if (!reading) return null;
   return (
     <UsageWindows
-      agent="claude"
+      agent={agent}
       week={weeklyPlanWindow(reading)}
       reading={reading}
       {...(nowMs === undefined ? {} : { nowMs })}

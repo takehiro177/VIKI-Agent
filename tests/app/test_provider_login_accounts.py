@@ -1,16 +1,15 @@
-"""Sign in for one Claude account: `POST /api/v2/provider/login?account=<id>` starts the same
+"""Sign in for one Claude account: `POST /api/v2/provider/claude/login?account=<id>` starts the same
 `control.login_argv` with that account's folder as `CLAUDE_CONFIG_DIR` in its console, and
 `winproc.open_console` passes such a variable on every OS (the `.command` file exports it on
 macOS)."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from starlette.applications import Starlette
@@ -21,11 +20,11 @@ from tests.test_winproc import _program
 from tests.workspace_code.terminal_fixtures import _record
 from viki_agent import winproc
 from viki_agent.accounts import ClaudeAccounts
-from viki_agent.app import provider_login
-from viki_agent.app.provider_login import provider_login_routes
+from viki_agent.app.account_api import account_routes
+from viki_agent.drivers.claude import account as claude_account
 from viki_agent.drivers.claude import control
 
-PATH = "/api/v2/provider/login"
+PATH = "/api/v2/provider/claude/login"
 CLICK = {**BEARER, "origin": ORIGIN}
 WORK = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 GONE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -34,20 +33,20 @@ KEEP_OPEN = '"$0" "$@"; exec "${SHELL:-/bin/sh}"'
 
 @pytest.fixture(autouse=True)
 def supported(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(provider_login, "LOGIN_SUPPORTED", True)
+    monkeypatch.setattr(claude_account, "LOGIN_SUPPORTED", True)
 
 
 def _app(tmp_path: Path, accounts: ClaudeAccounts | None) -> Starlette:
-    workers: set[asyncio.Task[Any]] = set()
     return Starlette(
-        routes=provider_login_routes(
-            cli=lambda: tmp_path / "claude.exe",
+        routes=account_routes(
+            "claude",
+            claude_account.ClaudeAccount(
+                lambda: tmp_path / "claude.exe", AsyncMock(return_value=None), accounts
+            ),
             authorized=lambda request: (
                 request.headers.get("authorization") == BEARER["authorization"]
             ),
             origins=frozenset({ORIGIN}),
-            workers=workers,
-            accounts=accounts,
         )
     )
 

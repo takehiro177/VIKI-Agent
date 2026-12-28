@@ -5,8 +5,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../../App";
 import { fakeRest, fakeViki, GENERATION, sessionRow } from "../../accept/m3b/fakes";
+import type { AccountApi } from "../../clients/app/accountApi";
 import type { ContextApi, ContextReport } from "../../clients/conversations/contextApi";
-import type { LimitsApi } from "../../clients/conversations/limitsApi";
 import type { AgentProvider, Envelope, EventMap } from "../../protocol";
 import { serializeLayout } from "../../state/paneFormat";
 import { openTab, singlePane } from "../../state/panes";
@@ -89,7 +89,7 @@ async function mount(provider: AgentProvider = "claude") {
   window.sessionStorage.setItem(PANES_STORAGE_KEY, serializeLayout(openTab(singlePane(), CHAT)));
   const fake = fakeViki();
   const get = vi.fn<ContextApi["get"]>(async () => report);
-  const limits = vi.fn<LimitsApi["get"]>(async () => null);
+  const limits = vi.fn<AccountApi["limits"]>(async () => null);
   await act(async () => {
     render(
       <App
@@ -102,7 +102,7 @@ async function mount(provider: AgentProvider = "claude") {
         })}
         durable={fakeDurable()}
         contextApi={{ get }}
-        limitsApi={{ get: limits }}
+        accountApis={{ claude: { limits, startLogin: vi.fn() } }}
       />,
     );
     fake.socket.open();

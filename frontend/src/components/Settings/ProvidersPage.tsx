@@ -9,14 +9,13 @@ import { commandFor } from "../../commands";
 import type { Key } from "../../i18n/index";
 import { errorText, t, tf } from "../../i18n/t";
 import { type PlatformKind, platformKind } from "../../platform";
-import type { CodexAccount } from "../../state/codexProvider";
+import type { AgentAccount } from "../../state/agentAccount";
+import { ACCOUNT_AGENTS, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
-import { AgentIcon } from "../AgentMark/AgentMark";
 import { GitMark } from "../Brand/GitMark";
 import { CopyButton } from "../Conversation/Copy";
-import { CLAUDE_SETUP_URL } from "../Onboarding/setupSteps";
+import { AccountCard, AgentAccountCard } from "./AccountCard";
 import { CliUpdatesCard } from "./CliUpdatesCard";
-import { CodexAccountCard } from "./CodexAccount";
 import { localTime } from "./localTime";
 import { ModelConnectionsPanel } from "./ModelConnectionsPanel";
 import { READ_ONLY_NOTICE_ID } from "./ReadOnlyNotice";
@@ -32,7 +31,7 @@ export interface ProvidersPageProps {
   store: ShellStore;
   snapshot: ShellSnapshot;
   onOpenUrl: (url: string) => void;
-  codexAccount?: CodexAccount | undefined;
+  accounts?: Readonly<Partial<Record<ChatAgent, AgentAccount>>>;
   /** Without it there is no Update all card (the recovery page). */
   cliUpdatesApi?: CliUpdatesApi | undefined;
 }
@@ -99,7 +98,11 @@ function CommandRow({ command }: { command: SetupCommand }) {
 
 function GuideButton({ onOpenUrl }: { onOpenUrl: (url: string) => void }) {
   return (
-    <button type="button" className="btn txt sm" onClick={() => onOpenUrl(CLAUDE_SETUP_URL)}>
+    <button
+      type="button"
+      className="btn txt sm"
+      onClick={() => onOpenUrl(CHAT_CAPABILITIES.claude.setupUrl)}
+    >
       {t("providers.setup.guide")}
     </button>
   );
@@ -166,7 +169,7 @@ export function ProvidersPage({
   store,
   snapshot,
   onOpenUrl,
-  codexAccount,
+  accounts,
   cliUpdatesApi,
 }: ProvidersPageProps) {
   const [results, setResults] = useState<Record<CheckName, CheckResult | null>>(NO_RESULTS);
@@ -203,107 +206,25 @@ export function ProvidersPage({
     const result = results[check];
     const error = errors[check];
     const checkReasonId = `check-reason-${check}`;
-    const providerCase = isProvider && provider !== null ? cliSetupCase(provider) : null;
-
-    return (
-      <section key={check} className="settings-card" aria-labelledby={`check-title-${check}`}>
-        <div className="settings-card-head">
-          <h3 className="settings-card-title" id={`check-title-${check}`}>
-            {isProvider ? <AgentIcon agent="claude" size={20} /> : <GitMark />}
-            {isProvider ? t("workspaces.provider.cli") : "Git"}
-          </h3>
-          {isProvider && provider !== null ? (
-            <span className="settings-pill" data-tone={readinessTone(provider.cli)}>
-              {t(`workspaces.provider.cli.${provider.cli}`)}
-            </span>
-          ) : null}
-          {!isProvider && git !== null ? (
-            <span className="settings-pill" data-tone={readinessTone(git.state)}>
-              {t(`workspaces.git.${git.state}`)}
-            </span>
-          ) : null}
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="btn alt sm"
-              aria-disabled={!state.enabled}
-              aria-describedby={describedBy(checkReasonId, state)}
-              title={reasonTitle(state)}
-              onClick={() => {
-                if (state.enabled) void run(check);
-              }}
-            >
-              {t(`workspaces.check.${check}`)}
-            </button>
-            <ReasonHint id={checkReasonId} state={state} />
-          </div>
-        </div>
-
-        {isProvider && provider !== null ? (
-          <dl className="settings-facts">
-            <div>
-              <dt>{t("workspaces.provider.version")}</dt>
-              <dd className="mono">
-                {provider.version || "—"}
-                {provider.version_status === "older" || provider.version_status === "newer" ? (
-                  <span>
-                    {" · " +
-                      tf(`providers.version.${provider.version_status}`, {
-                        min: provider.tested[0],
-                        max: provider.tested[1],
-                      })}
-                  </span>
-                ) : null}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("providers.source")}</dt>
-              <dd>{provider.source !== "" ? t(`providers.source.${provider.source}`) : "—"}</dd>
-            </div>
-            <div>
-              <dt>{t("workspaces.provider.login")}</dt>
-              <dd>{t(`workspaces.provider.login.${provider.login}`)}</dd>
-            </div>
-            <div>
-              <dt>{t("workspaces.provider.billing")}</dt>
-              <dd>{t(`workspaces.provider.billing.${provider.billing}`)}</dd>
-            </div>
-            <div>
-              <dt>{t("workspaces.provider.last_checked_at")}</dt>
-              <dd>
-                {provider.last_checked_at !== null ? (
-                  <time dateTime={provider.last_checked_at}>
-                    {localTime(provider.last_checked_at)}
-                  </time>
-                ) : (
-                  "—"
-                )}
-              </dd>
-            </div>
-            {provider.problems.length > 0 ? (
-              <div>
-                <dt>{t("workspaces.provider.problems")}</dt>
-                <dd>
-                  <ul>
-                    {provider.problems.map((problem) => (
-                      <li key={problem}>{t(`providers.problem.${problem}` as Key)}</li>
-                    ))}
-                  </ul>
-                </dd>
-              </div>
-            ) : null}
-          </dl>
-        ) : null}
-
-        {!isProvider && git !== null ? (
-          <dl className="settings-facts">
-            <div>
-              <dt>{t("workspaces.provider.version")}</dt>
-              <dd className="mono">{git.version || "—"}</dd>
-            </div>
-          </dl>
-        ) : null}
-
+    const checkButton = (
+      <>
+        <button
+          type="button"
+          className="btn alt sm"
+          aria-disabled={!state.enabled}
+          aria-describedby={describedBy(checkReasonId, state)}
+          title={reasonTitle(state)}
+          onClick={() => {
+            if (state.enabled) void run(check);
+          }}
+        >
+          {t(`workspaces.check.${check}`)}
+        </button>
+        <ReasonHint id={checkReasonId} state={state} />
+      </>
+    );
+    const outcome = (
+      <>
         {result !== null ? (
           <dl className="settings-facts">
             <div>
@@ -326,33 +247,131 @@ export function ProvidersPage({
             </div>
           </dl>
         ) : null}
-
         {error !== null ? (
           <p className="settings-error" role="alert">
             {errorText(error)}
           </p>
         ) : null}
-
-        {isProvider &&
-        provider !== null &&
-        (providerCase !== null ||
-          provider.billing === "blocked" ||
-          provider.version_status === "older") ? (
-          <section aria-labelledby="provider-setup-title">
-            <h3 id="provider-setup-title">{t("cmd.provider.setup")}</h3>
-            {providerCase === "missing" ? <MissingSetup onOpenUrl={onOpenUrl} /> : null}
-            {providerCase === "unusable" ? <p>{t("workspaces.setup.unusable")}</p> : null}
-            {providerCase === "config_dir" ? <p>{t("workspaces.setup.config_dir")}</p> : null}
-            {providerCase === "login" ? <p>{t("workspaces.setup.login")}</p> : null}
-            {provider.version_status === "older" ? (
-              <OlderSetup provider={provider} oneClick={oneClick} onOpenUrl={onOpenUrl} />
-            ) : null}
-            {provider.billing === "blocked" ? <p>{t("workspaces.setup.billing")}</p> : null}
-            {oneClick && providerCase === null && provider.billing !== "blocked" ? null : (
-              <p>{t("workspaces.setup.terminal_note")}</p>
-            )}
-          </section>
+      </>
+    );
+    if (isProvider) {
+      const providerCase = provider !== null ? cliSetupCase(provider) : null;
+      return (
+        <AccountCard
+          agent="claude"
+          pill={
+            provider !== null ? (
+              <span className="settings-pill" data-tone={readinessTone(provider.cli)}>
+                {t(`workspaces.provider.cli.${provider.cli}`)}
+              </span>
+            ) : null
+          }
+          check={checkButton}
+          facts={
+            provider !== null ? (
+              <>
+                <div>
+                  <dt>{t("workspaces.provider.version")}</dt>
+                  <dd className="mono">
+                    {provider.version || "—"}
+                    {provider.version_status === "older" || provider.version_status === "newer" ? (
+                      <span>
+                        {" · " +
+                          tf(`providers.version.${provider.version_status}`, {
+                            min: provider.tested[0],
+                            max: provider.tested[1],
+                          })}
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{t("providers.source")}</dt>
+                  <dd>{provider.source !== "" ? t(`providers.source.${provider.source}`) : "—"}</dd>
+                </div>
+                <div>
+                  <dt>{t("workspaces.provider.login")}</dt>
+                  <dd>{t(`workspaces.provider.login.${provider.login}`)}</dd>
+                </div>
+                <div>
+                  <dt>{t("workspaces.provider.billing")}</dt>
+                  <dd>{t(`workspaces.provider.billing.${provider.billing}`)}</dd>
+                </div>
+                <div>
+                  <dt>{t("workspaces.provider.last_checked_at")}</dt>
+                  <dd>
+                    {provider.last_checked_at !== null ? (
+                      <time dateTime={provider.last_checked_at}>
+                        {localTime(provider.last_checked_at)}
+                      </time>
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
+                </div>
+                {provider.problems.length > 0 ? (
+                  <div>
+                    <dt>{t("workspaces.provider.problems")}</dt>
+                    <dd>
+                      <ul>
+                        {provider.problems.map((problem) => (
+                          <li key={problem}>{t(`providers.problem.${problem}` as Key)}</li>
+                        ))}
+                      </ul>
+                    </dd>
+                  </div>
+                ) : null}
+              </>
+            ) : null
+          }
+        >
+          {outcome}
+          {provider !== null &&
+          (providerCase !== null ||
+            provider.billing === "blocked" ||
+            provider.version_status === "older") ? (
+            <section aria-labelledby="provider-setup-title">
+              <h3 id="provider-setup-title">{t("cmd.provider.setup")}</h3>
+              {providerCase === "missing" ? <MissingSetup onOpenUrl={onOpenUrl} /> : null}
+              {providerCase === "unusable" ? <p>{t("workspaces.setup.unusable")}</p> : null}
+              {providerCase === "config_dir" ? <p>{t("workspaces.setup.config_dir")}</p> : null}
+              {providerCase === "login" ? <p>{t("workspaces.setup.login")}</p> : null}
+              {provider.version_status === "older" ? (
+                <OlderSetup provider={provider} oneClick={oneClick} onOpenUrl={onOpenUrl} />
+              ) : null}
+              {provider.billing === "blocked" ? <p>{t("workspaces.setup.billing")}</p> : null}
+              {oneClick && providerCase === null && provider.billing !== "blocked" ? null : (
+                <p>{t("workspaces.setup.terminal_note")}</p>
+              )}
+            </section>
+          ) : null}
+        </AccountCard>
+      );
+    }
+    return (
+      <section key={check} className="settings-card" aria-labelledby="check-title-git">
+        <div className="settings-card-head">
+          <h3 className="settings-card-title" id="check-title-git">
+            <GitMark />
+            Git
+          </h3>
+          {git !== null ? (
+            <span className="settings-pill" data-tone={readinessTone(git.state)}>
+              {t(`workspaces.git.${git.state}`)}
+            </span>
+          ) : null}
+          <div className="settings-actions">{checkButton}</div>
+        </div>
+        {git !== null ? (
+          <dl className="settings-facts">
+            <div>
+              <dt>{t("workspaces.provider.version")}</dt>
+              <dd className="mono">{git.version || "—"}</dd>
+            </div>
+          </dl>
         ) : null}
+
+        {outcome}
       </section>
     );
   }
@@ -392,15 +411,17 @@ export function ProvidersPage({
       )}
       <div className="provider-pair">
         {checkCard("provider_cli")}
-        {codexAccount && <CodexAccountCard account={codexAccount} onOpenUrl={onOpenUrl} />}
+        {ACCOUNT_AGENTS.map((agent) => {
+          const account = accounts?.[agent];
+          return (
+            account && (
+              <AgentAccountCard key={agent} agent={agent} account={account} onOpenUrl={onOpenUrl} />
+            )
+          );
+        })}
       </div>
       {cliUpdatesApi && (
-        <CliUpdatesCard
-          api={cliUpdatesApi}
-          store={store}
-          provider={provider}
-          codexAccount={codexAccount}
-        />
+        <CliUpdatesCard api={cliUpdatesApi} store={store} provider={provider} accounts={accounts} />
       )}
       <ModelConnectionsPanel store={store} snapshot={snapshot} />
       {checkCard("git")}

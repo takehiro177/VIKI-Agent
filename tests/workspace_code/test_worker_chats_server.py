@@ -39,18 +39,19 @@ from tests.workspace_code.test_roots_server import (
 )
 from tests.workspace_code.test_worktree_card_server import READING, _vault_active
 from viki_agent import server
-from viki_agent.app import codex_login
 from viki_agent.app.agent_grants import ENV_KEY
-from viki_agent.app.codex_login import CodexLogin
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.app.settings import SettingsService
 from viki_agent.catalog import Catalog
 from viki_agent.code.projects import slug_candidates
 from viki_agent.config import Config
 from viki_agent.conversations import codex
+from viki_agent.drivers.account import AccountStatus
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import DriverConfig
+from viki_agent.drivers.codex import account as codex_account
 from viki_agent.drivers.codex import chats
+from viki_agent.drivers.codex.account import CodexAccount
 from viki_agent.drivers.codex.transport import CodexRPC
 from viki_agent.events import Event
 from viki_agent.messaging.bot_fence import GUARD_MATCHER, MCP_MATCHER, WRITE_MATCHER, WriteFence
@@ -126,7 +127,7 @@ def _build(folders: Folders, *, enable_codex: bool = False) -> Built:
         catalog=Catalog(folders.home, cwd),
         static_dir=None,
         workspaces=spaces,
-        codex_login=CodexLogin(data) if enable_codex else None,
+        provider_accounts={"codex": CodexAccount(data)} if enable_codex else None,
         agent_cli=folders.tmp_path / "viki-agent",
         readiness=Readiness(
             config=config, launch_id=str(uuid.uuid4()), git_available=lambda: folders.git
@@ -214,11 +215,11 @@ def _start_worker(
     request = {"worktree": tree["worktree_id"], "message": "hello"}
     if signed_out is not None:
 
-        async def unavailable(_login: CodexLogin) -> codex_login.CodexStatus:
-            return codex_login.CodexStatus("signed_out")
+        async def unavailable(_login: CodexAccount) -> AccountStatus:
+            return AccountStatus("signed_out")
 
         with signed_out.context() as patch:
-            patch.setattr(CodexLogin, "status", unavailable)
+            patch.setattr(CodexAccount, "status", unavailable)
             refused = client.post(url, headers=headers, json=request)
         assert refused.status_code == 409, refused.text
         assert refused.json()["error"]["code"] == "codex_unavailable"
@@ -498,7 +499,7 @@ def test_codex_worker_stays_in_its_tree_on_read_reopen_and_stop(
 
     monkeypatch.setattr(chats, "find_codex_cli", lambda: Path("fake"))
     monkeypatch.setattr(codex, "find_cli", lambda: Path("fake"))
-    monkeypatch.setattr(codex_login, "find_cli", lambda: Path("fake"))
+    monkeypatch.setattr(codex_account, "find_cli", lambda: Path("fake"))
     monkeypatch.setattr(CodexRPC, "open", fake_open)
     monkeypatch.setattr(CodexRPC, "active", property(lambda _rpc: True))
     monkeypatch.setattr(CodexRPC, "call", call)

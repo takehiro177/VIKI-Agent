@@ -639,11 +639,13 @@ test("the work stays with a chat that goes on with another agent, once and as it
 
 /** Both agents are ready, so the message box has the agent menu. */
 const bothAgents = (): Partial<AppProps> => ({
-  codexProviderApi: {
-    status: async () => ({ state: "ready", models: [], login_pending: false }),
-    limits: async () => ({ five_hour_limit: null, weekly_limit: null }),
-    startLogin: vi.fn(),
-    cancelLogin: vi.fn(),
+  accountApis: {
+    codex: {
+      status: async () => ({ state: "ready", models: [], login_pending: false }),
+      limits: async () => null,
+      startLogin: vi.fn(),
+      cancelLogin: vi.fn(),
+    },
   },
   profileLaunchApi: {
     capabilities: vi.fn(),

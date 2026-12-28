@@ -9,18 +9,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
-from dataclasses import asdict, dataclass, field, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, TypeGuard
 from urllib.parse import parse_qs, urlsplit
 
-from starlette.requests import Request
-from starlette.responses import Response
-from starlette.routing import Route
-
 from viki_agent import protection, winproc
-from viki_agent.api_json import failure, json_response
+from viki_agent.drivers.account import AccountStatus, AccountUsage, AccountWindow
 from viki_agent.drivers.codex.transport import (
     MIN_VERSION,
     CodexRPC,
@@ -29,7 +25,6 @@ from viki_agent.drivers.codex.transport import (
     list_models,
     read_account,
 )
-from viki_agent.events import ModelOption
 
 _SETUP_TIMEOUT_S = 20.0
 _LIMITS_TIMEOUT_S = 12.0
@@ -38,49 +33,16 @@ _CANCEL_TIMEOUT_S = 3.0
 _FIVE_HOURS = 5 * 60
 _WEEK_MINUTES = 7 * 24 * 60
 _MAX_RESET_S = 253402300799
-_ACCOUNT_PATH = "/api/v2/provider/codex"
 _LOG = logging.getLogger(__name__)
-
-_REFUSALS = {
-    "unauthorized": (401, "Can't authenticate. Open VIKI Agent again."),
-    "forbidden_origin": (403, "This window can't do that."),
-    "invalid_query": (400, "Check what was sent."),
-    "provider_unavailable": (409, "VIKI Agent can't find an installed Codex CLI."),
-    "incompatible": (409, f"Update Codex CLI to {MIN_VERSION} or later."),
-    "overloaded": (429, "A Codex account operation is already running."),
-    "start_failed": (503, "Couldn't start Codex sign-in."),
-    "limits_unread": (503, "Couldn't read Codex usage."),
-}
-
-
-@dataclass(frozen=True)
-class CodexStatus:
-    state: Literal["missing", "outdated", "signed_out", "ready", "unavailable"]
-    models: list[ModelOption] = field(default_factory=list)
-    login_pending: bool = False
-    version: str | None = None
-    login_failed: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
-class _NotifyStatus(CodexStatus):
+class _NotifyStatus(AccountStatus):
     reason: Literal["notify"] = "notify"
     config_path: str
 
 
-@dataclass(frozen=True)
-class CodexWindow:
-    used_percent: int
-    resets_at: int | None
-
-
-@dataclass(frozen=True)
-class CodexLimits:
-    five_hour_limit: CodexWindow | None = None
-    weekly_limit: CodexWindow | None = None
-
-
-def _limits(result: dict[str, Any]) -> CodexLimits | None:
+def _limits(result: dict[str, Any]) -> AccountUsage | None:
     buckets = result.get("rateLimitsByLimitId")
     if isinstance(buckets, dict) and "codex" in buckets:
         bucket = buckets["codex"]
@@ -89,10 +51,20 @@ def _limits(result: dict[str, Any]) -> CodexLimits | None:
     if not isinstance(bucket, dict) or bucket.get("limitId") not in (None, "codex"):
         return None
     # Slot order is not a duration. Some plans report only one window.
-    return CodexLimits(_window(bucket, _FIVE_HOURS), _window(bucket, _WEEK_MINUTES))
+    return {
+        "observed_at": None,
+        "status": None,
+        "limiting": None,
+        "utilization": None,
+        "resets_at": None,
+        "windows": {
+            "five_hour": _window(bucket, _FIVE_HOURS),
+            "seven_day": _window(bucket, _WEEK_MINUTES),
+        },
+    }
 
 
-def _window(bucket: dict[str, Any], minutes: int) -> CodexWindow | None:
+def _window(bucket: dict[str, Any], minutes: int) -> AccountWindow | None:
     for name in ("primary", "secondary"):
         window = bucket.get(name)
         if not isinstance(window, dict):
@@ -104,9 +76,10 @@ def _window(bucket: dict[str, Any], minutes: int) -> CodexWindow | None:
         if type(used) is not int or not 0 <= used <= 100:
             continue
         reset = window.get("resetsAt")
-        return CodexWindow(
-            used, reset if type(reset) is int and 0 < reset <= _MAX_RESET_S else None
-        )
+        return {
+            "utilization": used / 100,
+            "resets_at": reset if type(reset) is int and 0 < reset <= _MAX_RESET_S else None,
+        }
     return None
 
 
@@ -181,25 +154,33 @@ def _browser_url(value: object) -> str | None:
     return value
 
 
-class CodexLogin:
+class CodexAccount:
+    refusals: Mapping[str, tuple[int, str]] = {
+        "provider_unavailable": (409, "VIKI Agent can't find an installed Codex CLI."),
+        "incompatible": (409, f"Update Codex CLI to {MIN_VERSION} or later."),
+        "overloaded": (429, "A Codex account operation is already running."),
+        "start_failed": (503, "Couldn't start Codex sign-in."),
+        "limits_unread": (503, "Couldn't read Codex usage."),
+    }
+
     def __init__(self, data_dir: Path) -> None:
         self._cwd = data_dir.absolute()
-        self._probe: asyncio.Task[CodexStatus] | None = None
-        self._limits_probes: dict[int, asyncio.Task[CodexLimits | Literal["unread"] | None]] = {}
+        self._probe: asyncio.Task[AccountStatus] | None = None
+        self._limits_probes: dict[int, asyncio.Task[AccountUsage | Literal["unread"] | None]] = {}
         self._account_revision = 0
         self._attempt: _SignIn | None = None
         self._login_failed = False
         self._closed = False
         # The last answers, for a caller that cannot wait for a check; None once they may be wrong.
-        self.known: CodexStatus | None = None
-        self.known_limits: CodexLimits | None = None
+        self.known: AccountStatus | None = None
+        self.known_limits: AccountUsage | None = None
 
-    async def status(self) -> CodexStatus:
+    async def status(self) -> AccountStatus:
         if self._closed:
-            return CodexStatus("unavailable")
+            return AccountStatus("unavailable")
         if self._attempt is not None:
             # The callback can change the account any time while it is listening.
-            return CodexStatus("unavailable", login_pending=True)
+            return AccountStatus("unavailable", login_pending=True)
         if self._probe is None or self._probe.done():
             self._probe = asyncio.create_task(self._check())
         # A failed sign-in can leave the previous account ready.
@@ -210,34 +191,36 @@ class CodexLogin:
             self.known = status if status.state in ("ready", "signed_out") else None
         return replace(status, login_failed=failed)
 
-    async def _check(self) -> CodexStatus:
+    async def _check(self) -> AccountStatus:
         rpc: CodexRPC | None = None
         try:
             async with asyncio.timeout(_SETUP_TIMEOUT_S):
                 exe = await asyncio.to_thread(find_cli)
                 if exe is None:
-                    return CodexStatus("missing")
+                    return AccountStatus("missing")
                 await asyncio.to_thread(protection.require_private_directory, self._cwd)
                 rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
                 await rpc.open()
                 ready, _mode = await read_account(rpc)
                 if not ready:
-                    return CodexStatus("signed_out", version=rpc.version)
-                return CodexStatus("ready", await list_models(rpc), version=rpc.version)
+                    return AccountStatus("signed_out", version=rpc.version)
+                return AccountStatus("ready", await list_models(rpc), version=rpc.version)
         except CodexRPCError as exc:
             if exc.reason == "incompatible":
-                return CodexStatus("outdated")
+                return AccountStatus("outdated")
             config = self._cwd / "codex" / "config.toml"
             if exc.notify_path == config:
                 return _NotifyStatus("unavailable", config_path=str(config))
-            return CodexStatus("unavailable")
+            return AccountStatus("unavailable")
         except OSError, protection.ProtectionError, TimeoutError:
-            return CodexStatus("unavailable")
+            return AccountStatus("unavailable")
         finally:
             if rpc is not None:
                 await rpc.close()
 
-    async def limits(self) -> CodexLimits | Literal["unread"] | None:
+    async def limits(
+        self, session_id: str | None = None, bot_id: str | None = None
+    ) -> AccountUsage | Literal["unread"] | None:
         """This account's usage: None when it has none, "unread" when Codex gave no answer."""
         if self._closed or self._attempt is not None:
             return None
@@ -247,7 +230,7 @@ class CodexLogin:
             probe = asyncio.create_task(self._check_limits())
             self._limits_probes[revision] = probe
 
-            def remove(done: asyncio.Task[CodexLimits | Literal["unread"] | None]) -> None:
+            def remove(done: asyncio.Task[AccountUsage | Literal["unread"] | None]) -> None:
                 if self._limits_probes.get(revision) is done:
                     del self._limits_probes[revision]
 
@@ -256,11 +239,11 @@ class CodexLogin:
         # Another VIKI window can start sign-in while the old account's read is in flight.
         if self._closed or revision != self._account_revision:
             return None
-        if isinstance(limit, CodexLimits):
+        if isinstance(limit, dict):
             self.known_limits = limit
         return limit
 
-    async def _check_limits(self) -> CodexLimits | Literal["unread"] | None:
+    async def _check_limits(self) -> AccountUsage | Literal["unread"] | None:
         rpc: CodexRPC | None = None
         changed = False
 
@@ -298,7 +281,9 @@ class CodexLogin:
             if rpc is not None:
                 await rpc.close()
 
-    async def begin(self) -> str | None:
+    async def begin(self, account: str | None = None) -> str | None:
+        if account is not None:
+            return "invalid_query"
         if self._closed:
             return "start_failed"
         if self._attempt is not None or (self._probe is not None and not self._probe.done()):
@@ -391,46 +376,3 @@ class CodexLogin:
         if self._probe is not None and not self._probe.done():
             await asyncio.shield(self._probe)
         await asyncio.gather(*(asyncio.shield(probe) for probe in self._limits_probes.values()))
-
-
-def codex_login_routes(
-    login: CodexLogin,
-    *,
-    authorized: Callable[[Request], bool],
-    origins: frozenset[str],
-) -> list[Route]:
-    async def dispatch(request: Request) -> Response:
-        code = None
-        if not authorized(request):
-            code = "unauthorized"
-        elif request.method != "GET" and request.headers.get("origin") not in origins:
-            code = "forbidden_origin"
-        elif request.url.query:
-            code = "invalid_query"
-        elif request.url.path == f"{_ACCOUNT_PATH}/limits":
-            limits = await login.limits()
-            if limits != "unread":
-                return json_response(asdict(limits or CodexLimits()))
-            code = "limits_unread"
-        elif request.method == "GET":
-            return json_response(asdict(await login.status()))
-        elif request.method == "DELETE":
-            await login.cancel()
-            return json_response({"cancelled": True})
-        else:
-            code = await login.begin()
-            if code is None:
-                return json_response({"opened": True})
-        status, message = _REFUSALS[code]
-        return failure(code, message, status)
-
-    async def handler(request: Request) -> Response:
-        response = await dispatch(request)
-        response.headers["Cache-Control"] = "no-store"
-        return response
-
-    return [
-        Route(_ACCOUNT_PATH, handler, methods=["GET"]),
-        Route(f"{_ACCOUNT_PATH}/limits", handler, methods=["GET"]),
-        Route(f"{_ACCOUNT_PATH}/login", handler, methods=["POST", "DELETE"]),
-    ]

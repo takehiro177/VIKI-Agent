@@ -2,13 +2,13 @@
  * plan's limits while the Home is on screen. Today's use is not read here: its only source runs a
  * full usage capture, which Bots > Usage asks for when opened. */
 import { useEffect, useState } from "react";
-import type { LimitsApi, PlanLimitReading } from "../../clients/conversations/limitsApi";
+import type { AccountApi, PlanLimitReading } from "../../clients/app/accountApi";
 import { t } from "../../i18n/t";
 import { usageLine } from "./botHomeUsage";
 import "./BotHomeUsageLine.css";
 
 export interface BotHomeUsageProps {
-  limitsApi?: LimitsApi;
+  accountApi?: AccountApi;
   botId: string;
   nextRuns: readonly string[];
   /** Reads happen only while the Home is on screen. */
@@ -18,21 +18,28 @@ export interface BotHomeUsageProps {
   nowMs: number;
 }
 
-export function BotHomeUsage({ limitsApi, botId, nextRuns, shown, cue, nowMs }: BotHomeUsageProps) {
+export function BotHomeUsage({
+  accountApi,
+  botId,
+  nextRuns,
+  shown,
+  cue,
+  nowMs,
+}: BotHomeUsageProps) {
   const [reading, setReading] = useState<PlanLimitReading | null | undefined>(undefined);
   // `cue` is a trigger, not a value the effect reads.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new cue reads again
   useEffect(() => {
-    if (!shown || !limitsApi) return;
+    if (!shown || !accountApi) return;
     const ctl = new AbortController();
-    limitsApi.get(ctl.signal, { botId }).then(
+    accountApi.limits(ctl.signal, { botId }).then(
       (r) => {
         if (!ctl.signal.aborted) setReading(r);
       },
       () => {}, // keeps the last reading
     );
     return () => ctl.abort();
-  }, [shown, cue, limitsApi, botId]);
+  }, [shown, cue, accountApi, botId]);
 
   if (!shown) return null;
   const line = usageLine({ reading, nextRuns, nowMs });

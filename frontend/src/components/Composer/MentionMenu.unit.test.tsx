@@ -3,7 +3,12 @@ import { type ComponentProps, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ProviderReadiness } from "../../clients/app/shellApi";
 import { Composer, type ComposerProps } from "./Composer";
-import { claudeBlockedReason, codexBlockedReason, handOverAgents, offersHandOver } from "./mention";
+import {
+  accountBlockedReason,
+  claudeBlockedReason,
+  handOverAgents,
+  offersHandOver,
+} from "./mention";
 
 afterEach(cleanup);
 
@@ -229,10 +234,10 @@ test("who is offered: by the setting, the kind of chat and what each agent can d
   expect(claudeBlockedReason({ ...claude, cli: "missing" })).toBe("Not installed");
   expect(claudeBlockedReason({ ...claude, login: "signed_out" })).toBe("Not signed in");
   expect(claudeBlockedReason({ ...claude, billing: "blocked" })).toContain("Not ready");
-  expect(codexBlockedReason("ready")).toBeUndefined();
-  expect(codexBlockedReason(undefined)).toBeUndefined();
-  expect(codexBlockedReason("missing")).toBe("Not installed");
-  expect(codexBlockedReason("signed_out")).toBe("Not signed in");
+  expect(accountBlockedReason("ready")).toBeUndefined();
+  expect(accountBlockedReason(undefined)).toBeUndefined();
+  expect(accountBlockedReason("missing")).toBe("Not installed");
+  expect(accountBlockedReason("signed_out")).toBe("Not signed in");
 });
 
 test("a row that turns grey hands the highlight to the next one", () => {
