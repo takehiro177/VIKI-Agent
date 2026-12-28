@@ -115,7 +115,7 @@ test("a plan card and a question are not inline, a tool permission is", () => {
   expect(items.map((item) => item.inline)).toEqual([true, false, false]);
   expect(items[1]?.kind).toBe("permission");
   expect(items[2]?.kind).toBe("question");
-  expect(items[2]?.action).toBe("AskUserQuestion");
+  expect(items[2]?.action).toBe("Question");
   expect(items[1]?.resource).toBe("Proceed with this plan?");
   expect(items[2]?.resource).toBe("Which one should I use?");
 });

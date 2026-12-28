@@ -42,7 +42,6 @@ import hashlib
 import ipaddress
 import json
 import logging
-import math
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
@@ -77,6 +76,12 @@ from viki_agent.drivers.base import (
     SendError,
     StartError,
     StartFacts,
+)
+from viki_agent.drivers.cards import (
+    MAX_PENDING_CARDS,
+    MAX_PERMISSION_BYTES,
+    MAX_QUESTION_BYTES,
+    card_json,
 )
 from viki_agent.drivers.claude.app_server import MSG_NOT_OWN, AppServer
 from viki_agent.drivers.claude.app_server import PREFIX as APP_PREFIX
@@ -178,13 +183,6 @@ def _shell_id(value: object) -> str | None:
 # with ordinary output.
 FRAME_QUEUE_ITEMS = 1024
 FRAME_QUEUE_BYTES = 8 * 1024 * 1024
-MAX_PENDING_CARDS = 32
-MAX_PERMISSION_BYTES = 8 << 10
-# A question is posted as readable text, not as this JSON: one Japanese character is six bytes here
-# and three there.
-MAX_QUESTION_BYTES = 6 * MAX_PERMISSION_BYTES
-MAX_PERMISSION_DEPTH = 16
-MAX_PERMISSION_NODES = 2048
 
 # Never offered in the / menu: `clear` leaves the chat's session (`SessionActor` refuses it), the
 # others only work in a terminal, as system/init's terminal_slash_commands says.
@@ -551,69 +549,8 @@ def _keep_newest[V](entries: dict[str, V], key: str, value: V) -> None:
 
 
 def _permission_json(tool: str, tool_input: dict[str, Any]) -> str | None:
-    """Preflight raw JSON without copying or encoding unbounded strings/containers."""
     limit = MAX_QUESTION_BYTES if tool == "AskUserQuestion" else MAX_PERMISSION_BYTES
-    size = nodes = 0
-
-    def inspect(value: Any, depth: int) -> bool:
-        nonlocal size, nodes
-        nodes += 1
-        if depth > MAX_PERMISSION_DEPTH or nodes > MAX_PERMISSION_NODES:
-            return False
-        kind = type(value)
-        if kind is str:
-            if len(value) > limit:
-                return False
-            size += 2
-            for char in value:
-                code = ord(char)
-                size += (
-                    2
-                    if char in '\\"\b\f\n\r\t'
-                    else 6
-                    if code < 32 or 127 <= code <= 0xFFFF
-                    else 12
-                    if code > 0xFFFF
-                    else 1
-                )
-                if size > limit:
-                    return False
-        elif kind is dict or kind is list:
-            if len(value) > MAX_PERMISSION_NODES:
-                return False
-            size += 2 + max(0, len(value) - 1) + (len(value) if kind is dict else 0)
-            if size > limit:
-                return False
-            if kind is dict:
-                for key, item in value.items():
-                    if type(key) is not str or not inspect(key, depth + 1):
-                        return False
-                    if not inspect(item, depth + 1):
-                        return False
-            elif not all(inspect(item, depth + 1) for item in value):
-                return False
-        elif value is None:
-            size += 4
-        elif kind is bool:
-            size += 4 if value else 5
-        elif kind is int:
-            if value.bit_length() > limit * 3:
-                return False
-            size += len(str(value))
-        elif kind is float and math.isfinite(value):
-            size += len(repr(value))
-        else:
-            return False
-        return size <= limit
-
-    value = {"tool": tool, "input": tool_input}
-    try:
-        if type(tool) is not str or type(tool_input) is not dict or not inspect(value, 0):
-            return None
-        encoded = json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
-        return encoded if len(encoded) <= limit else None
-    except ValueError, TypeError, RecursionError:
-        return None
+    return card_json(tool, tool_input, limit=limit)
 
 
 class _CardTooLong(Exception):

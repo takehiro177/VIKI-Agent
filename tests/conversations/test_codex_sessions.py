@@ -32,6 +32,7 @@ from tests.test_codex_driver import (
     _command_request,
     _hello,
     _notify,
+    _question,
     _reply,
     _setup,
     _spawn,
@@ -387,6 +388,52 @@ def test_full_access_launch_is_native_in_every_chat_location(
         assert "mcp_servers" not in seen[4]["params"]["config"]
         assert seen[5]["params"]["sandboxPolicy"] == {"type": "dangerFullAccess"}
         assert seen[5]["params"]["approvalPolicy"] == "never"
+
+
+def test_window_answers_codex_question_through_native_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    reply = {"id": "ask", "result": {"answers": {"color": {"answers": ["Blue"]}}}}
+    started = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(rig.vault)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=NATIVE_ID, turn={"id": TURN}),
+            _reply(5, {"turn": {"id": TURN}}),
+            _question(),
+            expect(reply),
+            _notify("turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "completed"}),
+        ],
+        tmp_path,
+    )
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, ident(), provider="codex")
+        frames = _mutate(ws, opened, "turn.send", text="Choose a color")
+        assert frames[-1]["data"]["status"] == "applied"
+        card = next((f for f in frames if f["type"] == "question.asked"), None)
+        while card is None or card["type"] == "vault.sessions":
+            card = recv(ws, HANG_GUARD_S)
+        assert card["type"] == "question.asked"
+        question = card["data"]["questions"][0]
+        assert "id" not in question
+        answered = _mutate(
+            ws,
+            opened,
+            "question.answer",
+            tool_use_id=card["data"]["tool_use_id"],
+            native_request=card["native_request"],
+            answers={question["question"]: "Blue"},
+        )
+        assert answered[-1]["data"]["status"] == "applied"
+        while not any(f["type"] == "turn.done" for f in answered):
+            answered.append(recv(ws, HANG_GUARD_S))
+        assert any(f["type"] == "request.answered" for f in answered)
+        assert started.children[0].process.replayer.seen[-1] == reply
 
 
 def test_protected_codex_refuses_a_replaced_vault(
