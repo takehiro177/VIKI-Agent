@@ -24,6 +24,7 @@ from viki_agent.conversations import mcp_api
 from viki_agent.conversations.mcp_api import mcp_routes
 from viki_agent.drivers.base import McpControlCode, McpControlError
 from viki_agent.drivers.claude.control import Launch
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.events import Event
 from viki_agent.state import Prefs
 
@@ -36,7 +37,13 @@ class Actor:
     """A session actor whose set_mcp_server/reconnect_mcp_server record their call, optionally
     hold until `release`, and optionally raise `error` once reached."""
 
-    def __init__(self, error: McpControlError | None = None, release: asyncio.Event | None = None):
+    def __init__(
+        self,
+        error: McpControlError | None = None,
+        release: asyncio.Event | None = None,
+        provider: AgentProvider = "claude",
+    ):
+        self.provider: AgentProvider = provider
         self.error = error
         self.release = release
         self.calls: list[tuple[str, str, bool | None]] = []
@@ -188,15 +195,15 @@ def test_a_padded_body_over_the_cap_is_invalid_input_not_the_text_limit() -> Non
 
 
 _EXPECTED_OUTCOMES: dict[McpControlCode, tuple[int, str]] = {
-    "not_running": (409, "Claude Code is not running for this chat."),
+    "not_running": (409, "{agent} is not running for this chat."),
     "busy": (409, "Available when this reply finishes."),
-    "unknown_server": (409, "This chat's Claude Code does not list that server."),
+    "unknown_server": (409, "This chat's {agent} does not list that server."),
     "managed": (409, "This server comes from a profile. Change it there."),
     "not_approved": (409, "Approve this server with /mcp in a terminal first."),
     "blocked": (409, "Your organization's policy blocks this server."),
-    "refused": (409, "Claude Code did not change this server."),
+    "refused": (409, "{agent} did not change this server."),
     "not_connected": (409, "The server is on but did not connect. Try Retry."),
-    "timeout": (503, "Claude Code did not answer in time. The change may still apply."),
+    "timeout": (503, "{agent} did not answer in time. The change may still apply."),
 }
 
 
@@ -210,6 +217,7 @@ def test_each_control_error_code_reaches_the_browser_as_its_own_status(
 ) -> None:
     caplog.set_level(logging.DEBUG, logger="viki_agent")
     status, message = status_and_message
+    message = message.format(agent="Claude Code")
     session_id = str(uuid.uuid4())
     sessions = Sessions({session_id: Actor(error=McpControlError(code))})
     with TestClient(_app(sessions)) as client:
@@ -220,6 +228,25 @@ def test_each_control_error_code_reaches_the_browser_as_its_own_status(
     assert response.json()["error"] == {"code": code, "message": message}
     assert response.headers["cache-control"] == "no-store"
     assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("not_running", "Codex is not running for this chat."),
+        ("unknown_server", "This chat's Codex does not list that server."),
+        ("refused", "Codex did not change this server."),
+        ("timeout", "Codex did not answer in time. The change may still apply."),
+    ],
+)
+def test_a_codex_chats_mcp_refusal_names_codex(code: McpControlCode, message: str) -> None:
+    session_id = str(uuid.uuid4())
+    actor = Actor(error=McpControlError(code), provider="codex")
+    with TestClient(_app(Sessions({session_id: actor}))) as client:
+        response = client.post(
+            _toggle(session_id), headers=_headers(), content=_raw({"name": "s", "enabled": True})
+        )
+    assert response.json()["error"] == {"code": code, "message": message}
 
 
 def test_reconnect_shares_the_gate_and_the_mapping_with_toggle(

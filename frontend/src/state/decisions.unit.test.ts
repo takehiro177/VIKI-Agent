@@ -147,9 +147,20 @@ test.each(["claude", "codex"] as const)(
 test("a Codex change opens the conversation for review before deciding", () => {
   const card = toolCard("req-1");
   if (card.kind === "permission") card.data.file_change = "- Old\n+ New";
-  const [item] = collectDecisions({ a: view("a", { cards: [card] }) }, null);
+  const [item] = collectDecisions(
+    { a: view("a", { cards: [card] }) },
+    null,
+    undefined,
+    () => "codex",
+  );
   expect(item?.provider).toBe("Codex");
   expect(item?.inline).toBe(false);
+});
+
+test("a card of a chat known only from its row takes the row's agent", () => {
+  const sessions = { a: view("a", { cards: [toolCard("req-1")] }) };
+  const [item] = collectDecisions(sessions, null, undefined, () => "codex");
+  expect(item?.provider).toBe("Codex");
 });
 
 test("a file change cannot be answered from the clipped target list", () => {
@@ -157,7 +168,12 @@ test("a file change cannot be answered from the clipped target list", () => {
   if (card.kind !== "permission") throw new Error("Expected a permission card");
   card.data.file_change = "+private change";
   expect(canAnswerFromSummary(card.data)).toBe(false);
-  const [item] = collectDecisions({ a: view("a", { cards: [card] }) }, null);
+  const [item] = collectDecisions(
+    { a: view("a", { cards: [card] }) },
+    null,
+    undefined,
+    () => "codex",
+  );
   expect(item?.provider).toBe("Codex");
   expect(item?.resource).toBe(`${card.data.summary.slice(0, 199)}…`);
   expect(item?.inline).toBe(false);

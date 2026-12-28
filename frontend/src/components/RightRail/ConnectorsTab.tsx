@@ -35,8 +35,8 @@ import type { RailSubject } from "./railSubject";
 import { SkillsBrowser } from "./SkillsSummary";
 
 // Same words as the Composer's MCP dialog (src/components/Composer/McpServers.tsx).
-const NOT_RUNNING_TEXT =
-  "Claude Code is not running for this chat yet. Its MCP servers show here after you send a message.";
+const notRunningText = (agent: ChatAgent) =>
+  `${agentLabel(agent)} is not running for this chat yet. Its MCP servers show here after you send a message.`;
 
 // A plain chat's own status words, the Composer dialog's STATUS_STATE: a server this chat turned
 // off is simply Off.
@@ -155,7 +155,7 @@ function McpBody({
         <p className="rail-empty">
           {CHAT_CAPABILITIES[agent].mcp === "profile"
             ? `Send a message to see this ${agentLabel(agent)} chat’s servers.`
-            : NOT_RUNNING_TEXT}
+            : notRunningText(agent)}
         </p>
       );
     case "failed":

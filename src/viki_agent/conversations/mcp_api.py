@@ -1,5 +1,5 @@
 """The MCP server control routes: turning one server on or off, and reconnecting it, for one
-chat's live Claude Code process.
+chat's live agent process.
 
 `POST /api/v2/sessions/{session_id}/mcp/toggle` takes exactly `{"name": str, "enabled": bool}`;
 `POST .../mcp/reconnect` takes exactly `{"name": str}`. Each asks the session's actor
@@ -29,6 +29,8 @@ from starlette.routing import Route
 from viki_agent.api_json import failure, json_response, unique_object
 from viki_agent.conversations.inventory_api import _canonical_uuid, _text
 from viki_agent.drivers.base import McpControlCode, McpControlError
+from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import provider
 
 MAX_BODY = 1024
 INTAKE_TIMEOUT_S = 5
@@ -38,19 +40,21 @@ NOT_FOUND = "This chat is not open."
 OVERLOADED = "Too many MCP requests at once."
 
 _OUTCOMES: dict[McpControlCode, tuple[int, str]] = {
-    "not_running": (409, "Claude Code is not running for this chat."),
+    "not_running": (409, "{agent} is not running for this chat."),
     "busy": (409, "Available when this reply finishes."),
-    "unknown_server": (409, "This chat's Claude Code does not list that server."),
+    "unknown_server": (409, "This chat's {agent} does not list that server."),
     "managed": (409, "This server comes from a profile. Change it there."),
     "not_approved": (409, "Approve this server with /mcp in a terminal first."),
     "blocked": (409, "Your organization's policy blocks this server."),
-    "refused": (409, "Claude Code did not change this server."),
+    "refused": (409, "{agent} did not change this server."),
     "not_connected": (409, "The server is on but did not connect. Try Retry."),
-    "timeout": (503, "Claude Code did not answer in time. The change may still apply."),
+    "timeout": (503, "{agent} did not answer in time. The change may still apply."),
 }
 
 
 class _Actor(Protocol):
+    provider: AgentProvider
+
     async def set_mcp_server(self, name: str, enabled: bool) -> None: ...
     async def reconnect_mcp_server(self, name: str) -> None: ...
 
@@ -115,7 +119,7 @@ def mcp_routes(
             await run(actor)
         except McpControlError as exc:
             status, message = _OUTCOMES[exc.code]
-            return failure(exc.code, message, status)
+            return failure(exc.code, message.format(agent=provider(actor.provider).name), status)
         return json_response({"status": "done"})
 
     async def admitted(session_id: str, run: Callable[[_Actor], Awaitable[None]]) -> Response:

@@ -11807,7 +11807,12 @@ export function App({
     );
   }
 
-  const decisionItems = collectDecisions(appSnapshot.sessions, activeWorkspaceId, botNameOf);
+  const decisionItems = collectDecisions(
+    appSnapshot.sessions,
+    activeWorkspaceId,
+    botNameOf,
+    chatAgentOf,
+  );
   const needs = needsYou({
     workspaceId: activeWorkspaceId,
     // Until the hook's effect drops them, a changed workspace still holds the old scope's items.
@@ -13604,6 +13609,7 @@ export function App({
     skillDraft(railChatId) ? (
       <VaultSkillReferences
         key={vaultSkillKey}
+        agent={selectedAgent}
         api={nativeAssetsApi}
         workspaceId={activeVault.workspace_id}
         insert={(request) => {

@@ -4,7 +4,7 @@
  * source of what is still open and what this window knows about it.
  */
 import type { PermissionRequestedData } from "../protocol";
-import { agentLabel, viewAgent } from "./chatAgents";
+import { agentLabel, type ChatAgent, viewAgent } from "./chatAgents";
 import type { VaultProposalItem } from "./decisionsApi";
 import type { Card, SessionView } from "./view";
 
@@ -55,6 +55,7 @@ export function collectDecisions(
   sessions: Readonly<Record<string, SessionView>>,
   workspaceId: string | null,
   botNameOf?: (sessionId: string) => string | null,
+  agentOf?: (sessionId: string) => ChatAgent,
 ): NativeDecision[] {
   const items: NativeDecision[] = [];
   for (const [sessionId, view] of Object.entries(sessions)) {
@@ -67,13 +68,6 @@ export function collectDecisions(
       const action = card.kind === "permission" ? card.data.tool : "Question";
       const resource =
         card.kind === "permission" ? card.data.summary : (card.data.questions[0]?.question ?? "");
-      // Both providers can send file previews. Claude Code omits the provider
-      // on session.started. Keep the older preview hint only until a session is known.
-      const previewHint =
-        view.provider === undefined &&
-        view.info === null &&
-        card.kind === "permission" &&
-        hasRequestPreview(card.data);
       items.push({
         kind: card.kind,
         id: `${sessionId}:${card.data.tool_use_id}`,
@@ -83,7 +77,7 @@ export function collectDecisions(
           turn_id: nativeRequest.turn_id,
         },
         revision: nativeRequest.request_id,
-        provider: agentLabel(previewHint ? "codex" : viewAgent(view)),
+        provider: agentLabel(agentOf?.(sessionId) ?? viewAgent(view)),
         actor,
         action,
         resource: cutResource(

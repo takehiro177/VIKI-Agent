@@ -27,6 +27,7 @@ from viki_agent import osfs
 from viki_agent.app.diagnostics import is_credential_key, redact_secrets
 from viki_agent.app.settings import _FieldError, _validate_change
 from viki_agent.domain import SettingSpec
+from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.llm.connections import KEY as CONNECTIONS_KEY
 from viki_agent.llm.connections import PREFIX
 from viki_agent.vaults.vault import VaultError, _open_directory
@@ -396,10 +397,11 @@ class ExportService:
             try:
                 with self._destination_guard, contextlib.ExitStack() as held:
                     if denied_destination(resolved, self._denied_roots()):
+                        homes = [f"~/{record.home}" for record in PROVIDERS]
                         raise ExportError(
                             "denied_destination",
                             "Exports cannot be written inside a vault, the app data folder, "
-                            "~/.claude or ~/.codex.",
+                            f"{', '.join(homes[:-1])} or {homes[-1]}.",
                         )
                     stage = resolved / f".{name}.{uuid.uuid4().hex[:16]}.part"
                     opener: Callable[[str, int], int] | None = None

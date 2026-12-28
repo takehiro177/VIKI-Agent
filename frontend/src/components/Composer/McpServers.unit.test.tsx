@@ -18,6 +18,7 @@ import {
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import { type McpServersApi, McpServersApiError } from "../../clients/conversations/mcpServersApi";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { McpServersButton } from "./McpServers";
 
 afterEach(cleanup);
@@ -856,4 +857,42 @@ test("a switch cancels the previous inventory and clears its filter while keepin
   expect(screen.queryByText("previous")).toBeNull();
   expect(screen.queryByRole("switch")).toBeNull();
   expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("");
+});
+
+test("another agent's chat names that agent in its refusals", async () => {
+  // Codex with the switches a folder chat has, as a third agent might.
+  const row = CHAT_CAPABILITIES.codex as { mcp: string };
+  const { mcp } = row;
+  row.mcp = "folder";
+  try {
+    const inventoryApi = fakeInventoryApi(async () => inventory({ mcp_servers: [server()] }));
+    const api = fakeMcpApi({
+      setEnabled: vi.fn().mockRejectedValue(new McpServersApiError(409, "refused")),
+    });
+    const button = (sessionId: string | null) => (
+      <McpServersButton
+        agent="codex"
+        inventoryApi={inventoryApi}
+        api={api}
+        sessionId={sessionId}
+        running={false}
+      />
+    );
+    const view = render(button(null));
+    openDialog();
+    expect(
+      await screen.findByText(
+        "Codex is not running for this chat yet. Its MCP servers show here after you send a message.",
+      ),
+    ).toBeTruthy();
+    view.unmount();
+    render(button("s1"));
+    openDialog();
+    fireEvent.click(await screen.findByRole("switch", { name: "alpha" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Codex did not change this server.",
+    );
+  } finally {
+    row.mcp = mcp;
+  }
 });
