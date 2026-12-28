@@ -116,6 +116,8 @@ interface Read {
   plan: VaultPlan | undefined;
   /** Differing Bots; absent when their text was not read. */
   bots: number | undefined;
+  /** A hand-built vault's base, saved again on Dismiss while the first save may be under way. */
+  base: number | undefined;
 }
 
 export interface VaultUpdates {
@@ -155,6 +157,7 @@ export function useVaultUpdates(input: VaultUpdatesInput): VaultUpdates {
         )
       : Promise.resolve(null);
 
+    let used: number | undefined;
     async function readFiles(): Promise<VaultPlan | undefined> {
       if (!starterPlan || !vaultId) return undefined;
       const plan = await starterPlan(vaultId);
@@ -168,6 +171,7 @@ export function useVaultUpdates(input: VaultUpdatesInput): VaultUpdates {
         base = plan.to_version;
         save(vaultId, { base });
       }
+      used = base;
       // The server compares from an older review record when the vault has one.
       const compared = await starterPlan(vaultId, base);
       return compared.state === "none" ? undefined : compared;
@@ -183,7 +187,7 @@ export function useVaultUpdates(input: VaultUpdatesInput): VaultUpdates {
 
     const failed = () => undefined;
     Promise.all([readFiles().catch(failed), readBots().catch(failed)]).then(([plan, bots]) => {
-      if (live) setRead({ vaultId, plan, bots });
+      if (live) setRead({ vaultId, plan, bots, base: used });
     });
     return () => {
       live = false;
@@ -208,9 +212,13 @@ export function useVaultUpdates(input: VaultUpdatesInput): VaultUpdates {
     bots,
     dismiss() {
       if (!current) return;
+      // A part a review button hid was not dismissed: it returns until it is taken or declined.
       const change: Seen = {
-        ...(isVersion(current.plan?.to_version) ? { starter: current.plan.to_version } : {}),
-        ...(current.bots === undefined ? {} : { team: TEAM_TEXT_HASH }),
+        ...(current.base === undefined ? {} : { base: current.base }),
+        ...(shown("files") && isVersion(current.plan?.to_version)
+          ? { starter: current.plan.to_version }
+          : {}),
+        ...(shown("bots") && current.bots !== undefined ? { team: TEAM_TEXT_HASH } : {}),
       };
       hideParts("files", "bots");
       if (Object.keys(change).length > 0) save(current.vaultId, change);

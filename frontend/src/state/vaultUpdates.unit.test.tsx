@@ -169,6 +169,24 @@ test("an older review record counts on the first read of a hand-built vault", as
   expect(patched(props)).toEqual({ [A]: { base: 33 } });
 });
 
+test("Dismiss leaves a part that a review button already hid", async () => {
+  const props = input();
+  const { result } = run(props);
+  await waitFor(() => expect(result.current.bots).toBe(1));
+  act(() => result.current.hide("files"));
+  act(() => result.current.dismiss());
+  expect(patched(props)).toEqual({ [A]: { team: TEAM_TEXT_HASH } });
+});
+
+test("Dismiss keeps a base that is still being saved", async () => {
+  const hand = { ...plan(), hand_built: true as const };
+  const props = input({ plan: async (_id, base) => (base === undefined ? none : hand) });
+  const { result } = run(props);
+  await waitFor(() => expect(result.current.files).toEqual(hand));
+  act(() => result.current.dismiss());
+  expect(patched(props)[A]).toMatchObject({ base: 33, starter: 33 });
+});
+
 test("a new refresh key reads again, so updated Bot text leaves the notice", async () => {
   const props = input();
   const hook = run(props);

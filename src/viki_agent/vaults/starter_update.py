@@ -145,6 +145,17 @@ def plan_hand_built(
         for item in cast(list[dict[str, object]], result["items"])
         if _changed_since(history, reviewed, item, resources)
     ]
+    # `plan` reads a missing file the base shipped as deleted by the owner. A hand-built vault
+    # never received it, so a change to it is offered as new.
+    listed = {item["path"] for item in items}
+    for target in starter.MANAGED:
+        if target == "AGENTS.md" or target in listed or _read(root, target)[0] != _ABSENT:
+            continue
+        missing: dict[str, object] = {"path": target, "action": "add", "diff": None}
+        if history.text_at(reviewed, target) is not None and _changed_since(
+            history, reviewed, missing, resources
+        ):
+            items.append({**missing, "text": _current_text(resources, target, vault_id)})
     if not any(item["path"] == "AGENTS.md" for item in items):
         result["agents"] = None
     available = reviewed < starter.STARTER_VERSION and any(

@@ -1164,8 +1164,9 @@ before changing anything. Its last step, with your OK, notes the review in
 The notice is about the active vault. It also counts team Bots whose text differs from this
 version's, with **Review Bot text** (see [Seat starters](bots.md#seat-starters)). Choosing a review
 button hides that part of the notice until you open the window again. **Dismiss until the next
-version** hides both parts for this vault, across restarts, until a newer files version or newer
-seat text ships. The line in Settings › Vault stays. The notice does not show in **Chat only**, in a
+version** dismisses what the notice still shows for this vault, across restarts, until a newer files
+version or newer seat text ships. A part you opened with its review button is not dismissed: it
+returns at the next launch until you take it or decline it. The line in Settings › Vault stays. The notice does not show in **Chat only**, in a
 code folder, during setup or in recovery.
 
 **Weekly check.** Run `/weekly` with the starter skill from version 25 or later. In a chat

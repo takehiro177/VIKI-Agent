@@ -916,7 +916,7 @@ BASE_HISTORY = starter.History(
         for text in (GONE_TEXT, NOTE_TEXT, NOTE_OLD, AGENTS_VERSION_ONLY)
     },
     versions={
-        5: {GONE: (starter.text_sha(GONE_TEXT),)},
+        5: {GONE: (starter.text_sha(GONE_TEXT),), NOTE: (starter.text_sha(NOTE_OLD),)},
         6: {
             NOTE: (starter.text_sha(NOTE_OLD), starter.text_sha(NOTE_TEXT)),
             "AGENTS.md": (starter.text_sha(AGENTS_VERSION_ONLY),),
@@ -948,6 +948,12 @@ def test_hand_built_drops_a_file_whose_text_did_not_change_since_the_base(
     assert NOTE not in paths
     assert "AGENTS.md" not in paths
     assert "AGENTS.md" in [item["path"] for item in _items(_hand_built(tmp_path, 5))]
+
+
+def test_hand_built_offers_a_changed_file_the_vault_lacks(tmp_path: Path) -> None:
+    [added] = [item for item in _items(_hand_built(tmp_path, 5)) if item["path"] == NOTE]
+    assert (added["action"], added["text"]) == ("add", NOTE_TEXT)
+    assert NOTE not in [item["path"] for item in _items(_hand_built(tmp_path, 6))]
 
 
 def test_hand_built_clears_the_proposal_with_the_agents_item(tmp_path: Path) -> None:
