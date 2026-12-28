@@ -101,6 +101,82 @@ Project Owner's product vision (rule 9, 2026-12-24 and 2026-12-28) and two skill
 documentation: unslop by Damir Sokolovsky (CC BY 4.0) and unslop-ui by Felipe Basurto (MIT), whose writing rules
 adapt Lauren Tan's unslop (MIT).
 
+## Add a chat provider
+
+These steps add a local CLI that keeps its own chats. Use the Codex adapter as an example.
+The server lives in `src/viki_agent/` and the window in `frontend/src/`. Replace `<id>` with
+the same short identifier throughout. The roster is part of the build.
+
+1. Add the id to `AgentProvider` in `drivers/provider.py` and `protocol.ts` in the same order.
+   Run both type checkers as you go. They name the places that need another answer.
+2. In `drivers/<id>/`, put a `Provider` in `record.py`. Give it an `id`, display `name` and
+   private folder name `home`. Keep this module free of imports from the rest of the app
+   apart from `drivers/provider.py`. Implement `cli.py`, `account.py`, `driver.py` and `chats.py`.
+   Pass the record, history and `OwnServices` to `OwnChats`. Override `open` to call
+   `open_own` in `drivers/own_chats.py` with the CLI finder and a driver factory. Read every
+   field of `OwnStart` in the factory. Leave the folder, worker and Bot checks in the shared code.
+   Return the record from `provider` in `drivers/roster.py`. Extend `provider_cli`,
+   `provider_account` and `provider_chats` in `drivers/setup.py`. Set `own_account` to true.
+   For an agent with `own_account`, `provider_chats` must return a chat adapter even if the
+   agent cannot run workers. The app looks up each enabled account's chats when it sets up
+   workers in `server.py` and cannot start if the adapter is missing.
+3. Add an `AgentRow` to `CHAT_CAPABILITIES` in `state/chatAgents.ts`. Match the server's
+   defaults, modes and reach. Add the account hook to `accounts` in `App.tsx`, error wording to
+   `ERROR_COPY` in `components/Cards/ErrorCard.tsx` and setup help to `MCP_GUIDES` in
+   `components/Mcp/McpSetup.tsx`. Add the agent's names and prompts in `i18n/chatAgents.ts`.
+   Register a local logo in `components/AgentMark/agentIcons.ts` or use the letter tile.
+   In `i18n/settings.ts`, add `settings.value.chat_default_agent.<id>` and
+   `settings.value.chat_worker_agent.<id>`. Label and describe each new setting.
+   Check `components/Settings/pages.unit.test.ts` and fix the shared catalog entries named by
+   `i18n/agentWords.unit.test.ts`. Update both npm sentences in `components/Settings/UpdatesCard.tsx`
+   and the product, update and history statements in `productFacts.ts`. Say which CLIs use
+   npm for update checks.
+   Keep the wording in `help/topics/welcome.md` and `help/topics/data.md` in sync.
+   `productFacts.unit.test.ts` checks those copies. `tests/test_product_statements.py` checks
+   the network paths against the data flow labels.
+4. Add `home` to `EXCLUDED_DIRS` in `state/vaultApi.ts` and `private_directories` in
+   `scripts/private-files.json`. Include it in `error.denied_destination` and
+   `error.backup.denied_destination` in `i18n/errors.data.ts`. In `tests/conftest.py` follow
+   `no_real_codex` so tests cannot discover an installed CLI.
+5. In `tests/drivers/agents.py` add an `Agent` subclass to `AGENTS` in roster order. Script
+   the process behind the real driver and account. List optional protocols in `offers` and
+   explain each gap in `gaps`. Extend the failed-save check in `tests/drivers/test_contract.py`
+   beyond `CodexAgent` if your driver saves a thread. The server tests need no edits in
+   `tests/providers/`. `test_a_third_agent_passes_the_same_tests` reruns them in a child
+   process with two extra agents, one with optional features enabled and one without.
+   The window sample takes Codex's place in the table.
+6. From the repository root run `uv run pyright`, `npm --prefix frontend run typecheck`,
+   `uv run pytest -q tests/drivers tests/providers tests/test_provider_seams.py tests/test_provider_guide.py tests/test_product_statements.py`
+   and `npm --prefix frontend run test -- --maxWorkers=2 src/app-tests/chat src/components/Settings src/components/Onboarding src/i18n src/productFacts.unit.test.ts`.
+   Follow [Before submitting](#before-submitting) for the full checks.
+7. Get the Project Owner's approval for the provider's sign-in, storage and permission rules
+   in `AGENTS.md`. Document setup, permissions and limits in the manual and rebuild it.
+
+For each new chat feature, add its table answer, a row here and a test in the same pull request.
+Use the table answer wherever the app chooses what to offer. Keep provider-specific code in
+the provider's folder.
+
+| Feature | What to connect | If unavailable | Check |
+| --- | --- | --- | --- |
+| Find, update and set up the CLI | Implement `ProviderCli`. Set `cli` with `program` and `installers` for Windows then macOS and Linux. Add `setupUrl` and `onboarding.guide.<id>.*` in `i18n/onboarding.ts`. | Set `npm` or `winget` to `None` for each missing package. | `test_its_cli_is_found_and_updated`, `test_no_test_finds_a_real_cli` |
+| Account and plan usage | Implement `AskedAccount` from `drivers/account.py`. Set `ownAccount` to true and add `chat.agent.account.*.<id>`. Start sign-in through `begin` only on a click. Support cancellation and report five-hour and seven-day usage when known. | Return `None` from `limits` for no reading. Unknown window resets use `None`. | `test_an_account_says_whether_it_can_run`, `test_a_sign_in_starts_on_a_click_and_can_be_left`, `test_usage_windows_are_read_or_none` |
+| Start, list, reopen and read history | Implement `OwnHistory`. Pass the `cli` path to the driver. Resume `thread_id` or call `save_thread` for a new thread before sending. Stop if the save fails. | Return a history page marked `missing` for a lost transcript. | `test_a_chat_starts_replies_and_opens_again`, `test_nothing_is_sent_when_the_chats_record_cannot_be_written` |
+| Reply, stop, fail or crash | Implement `AgentDriver` from `drivers/base.py`. Send events through `emit`. End each turn once with `TurnDone` and release the process on close. | Required. | `test_a_prompt_gets_one_reply_and_one_end`, `test_stop_ends_the_turn`, `test_a_failed_turn_says_why_and_the_chat_goes_on`, `test_a_crash_ends_the_turn_and_the_chat` |
+| Tool rows and outside text | Map `ToolStarted` names to `components/Conversation/toolKinds.ts`. Use the command and edit names in `decision_loop/chat_watch.py`. The names in `messaging/bot_taint.py` mark Bot chats that read outside text through web or MCP tools. | Required for the app to recognize the action. | `test_a_tool_has_a_name_the_app_acts_on` |
+| Approvals | Provide a mode that asks. Emit `PermissionRequested`, list the request in `pending` and accept one answer through `respond`. | Required. | `test_a_request_waits_for_one_answer_and_the_agent_hears_it`, `test_a_request_is_answered_from_the_window` |
+| Questions | Emit `QuestionAsked` and implement `PermissionDetailsDriver`. | Explain the `question` gap and ask in the reply. | `test_a_question_waits_for_one_answer_and_the_agent_hears_it`, `test_a_question_is_answered_from_the_window` |
+| Message during a reply | Implement `SteerDriver`. Match `steers_by_turn` and `steersByTurn` to whether the message targets a particular turn. | The server refuses a busy send without the protocol. The driver test still requires both acceptance and refusal. | `test_a_message_to_a_working_agent_joins_its_turn_or_is_refused` |
+| Permissions, model and thinking level | In `modes`, map each permission mode to its reach on the server. Match that reach and add menu text in the window. Set `mode_restarts` and `modeRestarts` to true and omit `ModeDriver`. Set `defaults` with `ChatDefaults` keys for `mode`, `model` and `effort`. Choose `mode_unset` and `mode_unread` from those modes and copy them to `modeUnset` and `modeUnread`. Use `TurnChoiceDriver`, `CodexModelOption` and `settings.key.chat_<id>_*`. | If settings cannot be read, allow at most the ask level. Leave `reasoning_efforts` empty for no levels. | `test_every_permission_mode_has_a_reach`, `test_mode_model_and_level_follow_the_table`, `test_a_new_chat_starts_from_its_settings` |
+| Usage limit card | Emit `RateLimit` before the turn ends. Use `usage_limit` for the `Error` code. | Set `resets_at` to `0` for an unknown reset, otherwise use epoch seconds. | `test_a_usage_limit_is_told_apart_with_its_reset_time`, `test_a_usage_limit_names_its_reset` |
+| Folders and shared projects | Set `pins_folders` to true. Pin `cwd` and `additional_roots`. Call `check_roots` at launch and before sending. | Refuse to send if the folders change. | `test_nothing_is_sent_once_the_folders_have_changed`, `test_a_start_uses_everything_it_is_given` |
+| Hand over work, collect results and message chats | Enable `app_tools` on the record and pass the supplied tools to the driver. | Set the flag to false to disable calling these tools. | `test_an_app_tool_call_reaches_the_app_and_asks_on_a_card`, `test_it_hands_work_over_and_takes_it`, `test_its_chats_get_messages` |
+| Workers and reviews | For a `worker`, map ask and auto in `worker_modes` to modes within those limits. Give `reader_mode` at most ask permissions and enforce read-only access for a `reader`. | Use `None` for each unsupported role. | `test_it_works_as_a_worker`, `test_it_checks_work_and_changes_nothing` |
+| Bots | Set `bots` to a `BotLaunch` with starting `mode`, `checked` modes and instruction file `rules`. Match `botMode`. Honor `bot_prompt` and `guard`. Add a Bot class to `KINDS`. Extend `keeps_promises` and the stop check beyond `CodexBotAgent`. Every `AccountAgent` needs `chat.agent.bot.*.<id>` and `bots.thread.text_only.<id>` even with Bots off. Update the Codex note in `i18n/bots.ts` to say which Bot can go first when a thread starts with images. | Set `bots` to `None` and `botMode` to `null`. | `test_a_bots_checks_stop_a_turn_and_the_chat_goes_on`, `test_a_bot_runs_on_it` |
+| Switch agents and surface waiting cards | Implement `whole_history` and add `chat.agent.continue.<id>`. VIKI finds waiting cards from chat events. | Required. | `test_a_chat_goes_on_with_it_and_back`, `test_its_waiting_card_reaches_the_look` |
+| Images, skills and MCP | Pair `images` with `TurnInputDriver`. Add provider-specific limits alongside Claude Code's in `clients/media/assetsApi.ts` and `conversations/commands.py`. For `skills` use `text` with `SkillsDriver` and `preview_skills`, or `commands` for native commands. Use `InventoryDriver` to list tools and `McpControlDriver` for `mcp` set to `folder`. Update the Claude Code footer in `components/Composer/McpServers.tsx` for folder controls. | Disable images, return `None` from the preview without skills and set `mcp` to `profile` without folder controls. | `test_the_window_claims_what_the_driver_offers` |
+| Context, runs, reply times, drafts, errors and logo | Pair `ContextDriver` with `detailedContext`. Use `RunsDriver` for background runs, `replyTimes` for duration and `notes` for drafts. Supply `ERROR_COPY` and register the logo in `components/AgentMark/agentIcons.ts`. | Omit unsupported protocols, turn off their features and use an empty error map. A missing logo gives a letter tile. | `app-tests/chat/sampleAgent.unit.test.tsx`, `test_the_window_claims_what_the_driver_offers` |
+| Claude Code only | Leave `forks`, `fork`, `profiles`, `plan_pause`, `watches_bot_chats`, `connectedModels` and `transcriptSearch` false. Omit `StartFactsDriver`. | The in-chat `viki-agent` command, Between chats, subagent transcripts, Bot memory and Usage, Mattermost, Slack and Discord chats, multiple accounts, routines, automatic card runs and chats VIKI starts itself stay with Claude Code. | `test_the_answers_fit_together` |
+
 ## Accept the agreement
 
 Ask a maintainer in your pull request for the approved canonical repository commit containing CLA

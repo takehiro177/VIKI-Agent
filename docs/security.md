@@ -134,7 +134,7 @@ Set up models and connections in **Settings › Providers**.
 
 ## The viki-agent command in chats
 
-A chat you opened in the VIKI Agent window can run its own `viki-agent` command to read and
+A Claude Code chat you opened in the VIKI Agent window can run its own `viki-agent` command to read and
 change settings, routines, Bots and Bot profiles, to read, start or cancel the dictation install, and to read a
 trusted project's open GitHub issues and its branch's pull request, checks and review comments
 ([GitHub issues and pull requests](#github-issues-and-pull-requests)).

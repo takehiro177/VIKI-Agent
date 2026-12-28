@@ -844,7 +844,7 @@ A Bot's own servers are added and removed in **Bot settings › MCP servers** on
 
 ### Ask a chat to change settings
 
-A chat you opened in the VIKI Agent window can change your settings and manage your routines, Bots
+A Claude Code chat you opened in the VIKI Agent window can change your settings and manage your routines, Bots
 and Bot profiles when you ask it to, by running its own command. It can:
 
 - read status and settings, and change settings;

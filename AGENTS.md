@@ -56,7 +56,8 @@ steps in `CONTRIBUTING.md`. The Project Owner can merge by hand.
   names and explain non-obvious reasons. Keep desktop code in plain ES modules with JSDoc,
   React in function components and plain CSS with `frontend/src/styles/tokens.css`.
   Use Python dataclasses for app models, including in modules exempt from Ruff import checks.
-- Design chat features for every provider. Use `drivers/provider.py` and
+- Design chat features for every provider. Add the table answer, the line in CONTRIBUTING.md
+  under "Add a chat provider" and the test in the same pull request. Use `drivers/provider.py` and
   `frontend/src/state/chatAgents.ts` for capabilities. The server asks
   `ChatProvider` in that provider's `chats.py` for the rest. Keep provider-specific decisions
   inside that provider's folder. A control can claim success only for implemented behavior.
