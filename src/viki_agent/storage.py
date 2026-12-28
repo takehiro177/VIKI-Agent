@@ -3070,8 +3070,7 @@ class SessionStore:
                 if self._reserved_session(connection, session_id):
                     raise StateError("conflict")
             elif connection.execute(
-                "SELECT 1 FROM session_profile_bindings JOIN provider_sessions USING (session_id) "
-                "WHERE session_id=?",
+                "SELECT 1 FROM provider_sessions WHERE session_id=?",
                 (session_id,),
             ).fetchone():
                 raise StateError("conflict")

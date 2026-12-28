@@ -46,10 +46,12 @@ from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
+from viki_agent.drivers import roster
 from viki_agent.drivers.base import Answer, StartError
 from viki_agent.drivers.codex import account as codex_account
 from viki_agent.drivers.codex import chats
 from viki_agent.drivers.codex.account import CodexAccount
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
 from viki_agent.messaging.bot_fence import WriteFence
 from viki_agent.messaging.bot_usage import BotUsage
@@ -58,7 +60,7 @@ from viki_agent.server import create_app
 from viki_agent.storage import ProviderSessionRow, StateError
 from viki_agent.turn_input import TurnInput
 
-from replay import expect
+from replay import FakeSpawner, expect
 
 NATIVE_ID = "018d1234-7777-7999-8aaa-123456789012"
 
@@ -457,11 +459,7 @@ def test_protected_codex_refuses_a_replaced_vault(
         assert any(f["type"] == "error" and "folder" in f["data"]["message"] for f in refused)
 
 
-@pytest.mark.parametrize("worktree", [False, True])
-def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool
-) -> None:
-    rig = Rig(tmp_path)
+def _ask_project(rig: Rig, tmp_path: Path, *, worktree: bool) -> tuple[str, Path]:
     rig.settings.patch(ident(), 0, {"chat.codex_mode": "ask"})
     project = tmp_path / "project"
     project.mkdir()
@@ -481,42 +479,88 @@ def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
             "created_at": session.now_iso(),
         }
     )
+    return sid, project
+
+
+def _pending_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    project: Path,
+    ws: WebSocketTestSession,
+    opened: dict[str, Any],
+) -> tuple[FakeSpawner, dict[str, Any]]:
+    started = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(
+                4,
+                {
+                    **_start_result(project, WORKSPACE),
+                    "approvalPolicy": "on-request",
+                    "approvalsReviewer": "user",
+                },
+            ),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=NATIVE_ID, turn={"id": TURN}),
+            _reply(5, {"turn": {"id": TURN}}),
+            _command_request(project),
+            _call(6, "turn/interrupt"),
+            _reply(6, {}),
+            _notify(
+                "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "interrupted"}
+            ),
+        ],
+        tmp_path,
+    )
+    sent = _mutate(ws, opened, "turn.send", text="Inspect Docker")
+    assert sent[-1]["data"]["status"] == "applied"
+    card = next((f for f in sent if f["type"] == "permission.requested"), None)
+    while card is None or card["type"] == "vault.sessions":
+        card = recv(ws, HANG_GUARD_S)
+    assert card["type"] == "permission.requested"
+    assert card["data"]["host_command"] == "docker version"
+    return started, card
+
+
+def test_an_open_codex_request_is_in_the_requests_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    sid, project = _ask_project(rig, tmp_path, worktree=False)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    path = f"/api/v2/sessions/{sid}/requests"
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        raised = "2026-10-09T00:00:00.000Z"
+        monkeypatch.setattr(session, "now_iso", lambda: raised)
+        _, card = _pending_command(tmp_path, monkeypatch, project, ws, opened)
+        monkeypatch.setattr(session, "now_iso", lambda: "2026-10-09T00:06:00.000Z")
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        assert response.json() == {
+            "requests": [
+                {"tool_use_id": card["data"]["tool_use_id"], "run": None, "raised_at": raised}
+            ]
+        }
+        stopped = _mutate(ws, opened, "turn.interrupt")
+        assert any(f["type"] == "request.cancelled" for f in stopped)
+        assert client.get(path, headers=headers).json() == {"requests": []}
+
+
+@pytest.mark.parametrize("worktree", [False, True])
+def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool
+) -> None:
+    rig = Rig(tmp_path)
+    sid, project = _ask_project(rig, tmp_path, worktree=worktree)
     monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
         assert opened["data"]["mode"] == "ask"
-        started = _spawn(
-            monkeypatch,
-            [
-                *_setup(tmp_path),
-                _call(4, "thread/start"),
-                _reply(
-                    4,
-                    {
-                        **_start_result(project, WORKSPACE),
-                        "approvalPolicy": "on-request",
-                        "approvalsReviewer": "user",
-                    },
-                ),
-                _call(5, "turn/start"),
-                _notify("turn/started", threadId=NATIVE_ID, turn={"id": TURN}),
-                _reply(5, {"turn": {"id": TURN}}),
-                _command_request(project),
-                _call(6, "turn/interrupt"),
-                _reply(6, {}),
-                _notify(
-                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "interrupted"}
-                ),
-            ],
-            tmp_path,
-        )
-        sent = _mutate(ws, opened, "turn.send", text="Inspect Docker")
-        assert sent[-1]["data"]["status"] == "applied"
-        card = next((f for f in sent if f["type"] == "permission.requested"), None)
-        while card is None or card["type"] == "vault.sessions":
-            card = recv(ws, HANG_GUARD_S)
-        assert card["type"] == "permission.requested"
-        assert card["data"]["host_command"] == "docker version"
+        started, card = _pending_command(tmp_path, monkeypatch, project, ws, opened)
         denied = _mutate(ws, opened, "session.set_mode", mode="full_access")
         assert denied[-1]["data"] == {"status": "rejected", "reason": "turn_running"}
         stopped = _mutate(ws, opened, "turn.interrupt")
@@ -1374,9 +1418,8 @@ def test_a_bound_draft_reopens_without_a_native_thread(tmp_path: Path) -> None:
         "codex", sid, draft_scope(rig.vault), "gpt-example", "2000-01-01", mode="full_access"
     )
     # A format-52 binding created by the original release has a hard-coded "high" placeholder.
-    rig.state.store.update(
-        sid, lambda _row: {"mode": "default", "model": "gpt-example", "effort": "high"}
-    )
+    with rig.state.store._connection(write=True) as db:
+        db.execute("UPDATE sessions SET mode='default', effort='high' WHERE session_id=?", (sid,))
     with _client(rig) as client, authed(client) as ws:
         response = client.patch(
             f"/api/v2/sessions/{sid}/prefs",
@@ -1780,6 +1823,18 @@ def test_a_vault_chat_starts_without_a_shared_project_that_is_gone(
         assert sent[-1]["data"]["status"] == "applied"
         assert [f for f in sent if f["type"] == "error"] == []
     assert roots == [(str(project),) if state == "present" else ()]
+
+
+def test_a_failed_open_without_an_own_account_requires_model_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    with _client(rig) as client, authed(client) as ws:
+        monkeypatch.setattr(roster, "CODEX", replace(CODEX, own_account=False))
+        monkeypatch.setattr(rig.state.store, "session_origin", Mock(side_effect=StateError("busy")))
+        answer = _open(ws, ident(), provider="codex", existing_only=True, expected_model="gpt-x")
+        assert answer["type"] == "session.open.refused"
+        assert answer["data"] == {"reason": "model_review_required"}
 
 
 def test_a_new_chat_is_refused_with_an_answer_when_the_store_is_busy(

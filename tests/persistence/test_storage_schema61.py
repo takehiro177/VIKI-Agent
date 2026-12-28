@@ -138,6 +138,16 @@ def test_the_table_refuses_a_bad_row(tmp_path: Path) -> None:
     assert store.reserved_session(OTHER)
 
 
+def test_update_refuses_a_provider_chat_without_a_profile_binding(tmp_path: Path) -> None:
+    store = AppState(tmp_path / "state.json", Prefs()).store
+    store.create_provider_session("codex", SID, _SCOPE, "gpt-example", _STAMP, mode="ask")
+    before = store.get(SID)
+    with pytest.raises(storage.StateError) as failure:
+        store.update(SID, lambda _row: {"mode": "auto", "model": None, "effort": "low"})
+    assert failure.value.code == "conflict"
+    assert store.get(SID) == before
+
+
 def test_a_chat_of_an_agent_this_app_does_not_have_is_refused(tmp_path: Path) -> None:
     store = AppState(tmp_path / "state.json", Prefs()).store
     store.create_provider_session("codex", SID, _SCOPE, None, _STAMP, mode="full_access")
@@ -145,6 +155,9 @@ def test_a_chat_of_an_agent_this_app_does_not_have_is_refused(tmp_path: Path) ->
         db.execute("UPDATE provider_sessions SET provider='unknown'")
     with pytest.raises(storage.StateError) as failure:
         store.provider_of(SID)
+    assert failure.value.code == "corrupt"
+    with pytest.raises(storage.StateError) as failure:
+        store.session_origin(SID)
     assert failure.value.code == "corrupt"
     with store._connection() as db, pytest.raises(storage.StateError) as failure:
         _alone(db, SID)

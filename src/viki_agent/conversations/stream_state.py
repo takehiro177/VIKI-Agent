@@ -13,6 +13,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from viki_agent.drivers.roster import lookup
+
 MAX_REPLAY_EVENTS = 2_000
 MAX_REPLAY_BYTES = 8 << 20
 MAX_CONTENT_BYTES = 1 << 20
@@ -239,17 +241,16 @@ class StreamState:
             if data["mode"]:
                 self.state["mode"] = data["mode"]
             info = self.state["info"]
-            if info is not None and info.get("provider") == "codex":
+            if info is not None:
+                record = lookup(info.get("provider", "claude"))
                 self.state["info"] = (
                     None
-                    if data["mode"]
+                    if data["mode"] and record is not None and record.mode_restarts
                     else {
                         **info,
                         **{key: data[key] for key in ("model", "effort") if key in data},
                     }
                 )
-            elif info is not None and "model" in data:
-                self.state["info"] = {**info, "model": data["model"]}
             self.state["compacting"] = data["state"] == "compacting"
             if "next_effort" in data:
                 self.state["next_effort"] = data["next_effort"]

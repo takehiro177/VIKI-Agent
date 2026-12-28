@@ -609,7 +609,7 @@
         "kind": "ask",
         "level": "list",
         "what": "A chat has waited over an hour for your OK.",
-        "why": "Claude Code pauses that chat until you answer.",
+        "why": "That chat is paused until you answer.",
         "evidence": [],
         "actions": [
           {

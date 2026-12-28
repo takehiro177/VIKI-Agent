@@ -2451,8 +2451,8 @@ def create_app(
                     raise SessionTargetUnavailable
                 return await attach(functools.partial(chats_of(owner).attach, session_id))
         chats = chats_of(provider or "claude")
-        # Only Claude Code keeps a chat this app holds no binding for.
-        unbound = provider in (None, "claude")
+        # An agent with its own account needs a binding to reopen a chat.
+        unbound = provider is None or not provider_record(provider).own_account
         if existing_only and not unbound:
             raise SessionTargetUnavailable
         if existing_only:
@@ -2672,7 +2672,8 @@ def create_app(
                 if exc.code == "conflict":
                     refuse("unavailable")
                     return
-                if msg.get("provider") == "codex":
+                named = msg.get("provider")
+                if named is not None and provider_record(named).own_account:
                     refuse("storage_unavailable")
                     return
                 if expected_model is not MODEL_UNSPECIFIED:
