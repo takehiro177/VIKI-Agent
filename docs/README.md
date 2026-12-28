@@ -28,7 +28,7 @@ workflow questions, see:
 | Guide | What it covers |
 |---|---|
 | [Getting started](getting-started.md) | Source installation, the browser window, VIKI Agent’s own desktop window, voice and optional local builds |
-| [Using VIKI Agent](using-the-app.md) | Chats, Claude Code and Codex together, permissions, vaults, notes, projects with worktrees and pull requests, terminals, Bots, routines and Decision |
+| [Using VIKI Agent](using-the-app.md) | Chats, permissions, vaults, notes, projects with worktrees and pull requests, terminals, Bots, routines, Decision, and Claude Code with Codex |
 | [Decision](decision-engine.md) | The Decision Engine: what it watches, goals, proactive examples, the launcher, grants, sharing and learning |
 | [Configuration](configuration.md) | Launch settings, app data, saved messaging setup and CLI discovery |
 
