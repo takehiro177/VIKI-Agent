@@ -7,13 +7,14 @@ from pathlib import Path
 
 import pytest
 
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.messaging.bot_memory_rule import (
     BOT_MEMORY_RULE,
     BOT_RULES,
     KANBAN_RULE,
     bot_system_prompt,
-    codex_bot_prompt,
     kanban_skill_present,
+    own_bot_prompt,
 )
 
 PINNED = "\n".join(
@@ -89,7 +90,7 @@ def test_the_bot_rules_stay_small_and_plain() -> None:
     assert all(line and line == line.strip() for line in lines)
 
 
-@pytest.mark.parametrize("rules", [BOT_RULES, codex_bot_prompt("")], ids=["claude", "codex"])
+@pytest.mark.parametrize("rules", [BOT_RULES, own_bot_prompt("", CODEX)], ids=["claude", "codex"])
 def test_every_bot_looks_for_a_decision_first_and_keeps_the_boundaries(rules: str) -> None:
     """A Bot skips the vault's `AGENTS.md`, so these two lines are how a decision and a
     project's Boundaries reach one that is not working a card. A decision answers a question and

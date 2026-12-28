@@ -9,6 +9,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -32,6 +33,8 @@ from viki_agent.automation.tasks import Attempt, TaskStore
 from viki_agent.code import card_landing
 from viki_agent.code.card_line import CardLine, keyed_session
 from viki_agent.code.code_files import CodeError
+from viki_agent.drivers import roster
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.messaging import bots, bots_api, card_claims, card_runs
 from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.messaging.bot_fence import MSG_TAINTED
@@ -1733,6 +1736,35 @@ def test_a_new_verifier_can_check_again_after_the_old_one_is_removed(
         assert [row[0] for row in kept] == [None]
 
 
+def test_a_bot_chat_of_an_unknown_agent_holds_back_landing(service: bots.BotService) -> None:
+    bot = _bot(service)
+    session = _owned_chat(service, bot)
+    with service.store._connection(write=True) as db:
+        db.execute("UPDATE sessions SET mode='ask' WHERE session_id=?", (session,))
+        db.execute(
+            "UPDATE session_profile_bindings SET runtime='unknown' WHERE session_id=?", (session,)
+        )
+        assert bots.unchecked_bots(db, bot["workspace_id"])
+
+
+def test_landing_uses_the_agents_checked_modes(
+    service: bots.BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot = _bot(service)
+    session = _owned_chat(service, bot)
+    with service.store._connection(write=True) as db:
+        db.execute("UPDATE sessions SET mode='ask' WHERE session_id=?", (session,))
+        db.execute(
+            "UPDATE session_profile_bindings SET runtime='codex' WHERE session_id=?", (session,)
+        )
+        assert CODEX.bots is not None
+        launch = replace(CODEX.bots, checked=frozenset({"full_access"}))
+        monkeypatch.setattr(roster, "CODEX", replace(CODEX, bots=launch))
+        assert bots.unchecked_bots(db, bot["workspace_id"])
+        db.execute("DELETE FROM sessions WHERE session_id=?", (session,))
+        assert bots.unchecked_bots(db, bot["workspace_id"])
+
+
 def test_only_an_unchecked_codex_chat_of_the_vaults_bots_counts(service: bots.BotService) -> None:
     bot = _bot(service)
     workspace = bot["workspace_id"]
@@ -1746,7 +1778,7 @@ def test_only_an_unchecked_codex_chat_of_the_vaults_bots_counts(service: bots.Bo
                 (runtime, session),
             )
         with service.store._connection() as db:
-            return bots.unchecked_codex(db, workspace)
+            return bots.unchecked_bots(db, workspace)
 
     assert not unchecked("auto", "claude")
     assert not unchecked("full_access")
@@ -1754,10 +1786,10 @@ def test_only_an_unchecked_codex_chat_of_the_vaults_bots_counts(service: bots.Bo
     assert unchecked("auto_review")
     assert unchecked("something else")
     with service.store._connection() as db:
-        assert not bots.unchecked_codex(db, _vault(service))
+        assert not bots.unchecked_bots(db, _vault(service))
     service.remove(bot["bot_id"], 1)
     with service.store._connection() as db:
-        assert not bots.unchecked_codex(db, workspace)
+        assert not bots.unchecked_bots(db, workspace)
 
 
 @pytest.mark.parametrize("landing", [None, "merged"], ids=["plain", "code"])

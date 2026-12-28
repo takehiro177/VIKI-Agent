@@ -284,7 +284,7 @@ from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.messaging.bot_usage import BotUsage
 from viki_agent.messaging.bot_usage_api import UsageViews, bot_usage_routes, turn_end_capture
 from viki_agent.messaging.bot_usage_report import Names
-from viki_agent.messaging.bots import BotError, BotService, unchecked_codex
+from viki_agent.messaging.bots import BotError, BotService, unchecked_bots
 from viki_agent.messaging.bots_api import bot_routes
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.messaging.discord_channel import DiscordChannel
@@ -4360,7 +4360,7 @@ def create_app(
                         raise CodeError("auto_off")
                     picks = codex_bots(document.effective["bots.codex"])
                     with manager.app_state.store._connection() as connection:
-                        if picks is None or unchecked_codex(connection, vault_id):
+                        if picks is None or unchecked_bots(connection, vault_id):
                             raise CodeError("unguarded")
                     policy = proof_commands(document.effective["bots.proof_commands"]).get(
                         folder_id

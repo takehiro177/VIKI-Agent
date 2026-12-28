@@ -39,6 +39,7 @@ export const CHAT_CAPABILITIES = {
     connectedModels: true,
     fork: true,
     profiles: true,
+    botMode: null,
     detailedContext: true,
     mcp: "folder",
     modes: {
@@ -88,6 +89,7 @@ export const CHAT_CAPABILITIES = {
     connectedModels: false,
     fork: false,
     profiles: false,
+    botMode: "full_access",
     detailedContext: false,
     mcp: "profile",
     modes: {
@@ -128,6 +130,7 @@ export const CHAT_CAPABILITIES = {
     connectedModels: boolean;
     fork: boolean;
     profiles: boolean;
+    botMode: string | null;
     detailedContext: boolean;
     mcp: "folder" | "profile";
     modes: Record<string, ChatMode>;

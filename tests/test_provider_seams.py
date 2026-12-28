@@ -68,8 +68,6 @@ HELD = {
     "src/viki_agent/llm/api.py": 1,
     "src/viki_agent/profiles/mcp_config.py": 1,
     "src/viki_agent/profiles/native_assets_api.py": 1,
-    "src/viki_agent/profiles/profile_document.py": 2,
-    "src/viki_agent/profiles/profile_launch.py": 14,
     "src/viki_agent/server.py": 5,
     "src/viki_agent/session.py": 1,
 }
@@ -102,6 +100,9 @@ SAMPLE = Provider(
     steers_by_turn=False,
     forks=False,
     own_account=True,
+    profiles=False,
+    bots=None,
+    mode_restarts=False,
 )
 
 
@@ -193,6 +194,10 @@ def test_the_table_holds_every_provider_once() -> None:
 def test_every_permission_mode_has_a_reach() -> None:
     assert set(CLAUDE.modes) == PERMISSION_MODES
     assert set(CODEX.modes) == set(CODEX_MODES)
+    for record in roster.PROVIDERS:
+        if record.bots is not None:
+            assert record.bots.mode in record.bots.checked
+            assert record.bots.checked <= record.modes.keys()
 
 
 def test_an_unknown_provider_is_refused_never_run_as_claude() -> None:
@@ -214,6 +219,9 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
     assert row
     for key, expected in {
         "ownAccount": record.own_account,
+        "profiles": record.profiles,
+        "botMode": record.bots.mode if record.bots else None,
+        "modeRestarts": record.mode_restarts,
         "modeUnset": record.defaults.mode_unset,
         "modeUnread": record.defaults.mode_unread,
         "steersByTurn": record.steers_by_turn,

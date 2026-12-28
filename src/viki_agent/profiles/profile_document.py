@@ -16,6 +16,7 @@ from types import MappingProxyType
 from typing import cast
 
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
+from viki_agent.drivers.roster import lookup
 from viki_agent.llm.connections import PREFIX
 from viki_agent.profiles.mcp_config import McpConfigError, check_configuration
 
@@ -259,7 +260,9 @@ def evaluate_profile(
 
     runtime = cast(Mapping[str, object], value["runtime"])
     provider = runtime["provider"]
-    if provider == "claude":
+    record = lookup(provider)
+    supported = record is not None and record.profiles
+    if supported:
         add("runtime.provider", "native_effective", "supported", provider, "profile")
     else:
         add(
@@ -271,9 +274,7 @@ def evaluate_profile(
             "provider_unsupported",
         )
 
-    applicable = (
-        catalog if provider == "claude" and catalog and catalog.provider == provider else None
-    )
+    applicable = catalog if supported and catalog and catalog.provider == provider else None
     model = runtime["model"]
     model_capability = catalog_capability(applicable, "model_selection") if applicable else None
     if model is None:

@@ -473,7 +473,9 @@ class CodexChats:
             if profile:
                 assert profile_launch is not None
                 try:
-                    owner = profile_launch.codex_bot_owner(session_id, registered.workspace_id)
+                    owner = profile_launch.own_bot_owner(
+                        "codex", session_id, registered.workspace_id
+                    )
                 except ProfileError, ProtectionError:
                     raise StartError("bad_request", "This Codex Bot is unavailable.") from None
                 pins.append((owner,))

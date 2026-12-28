@@ -7,7 +7,7 @@ run has read it. It holds no text: the turn itself stays in Claude Code's transc
 learning run reads, bounded, only while it runs (`bot_excerpts`).
 
 `EpisodeRecorder` watches Claude Code Bot sessions from spawn (`BotLearning.fence`) and writes
-a row when a turn ends, in a worker thread. For Codex Bots it records only web and MCP marks.
+a row when a turn ends, in a worker thread. For unwatched Bots it records only web and MCP marks.
 A turn the owner cuts by closing its session (`session.closed` with reason `requested`) is written
 as `cancelled`, since its `turn.done` may never arrive. `EpisodeStore` is the SQL; its methods
 block. `owner_stopped` reads from those rows which card-run sessions the owner stopped.
@@ -28,6 +28,8 @@ from typing import Any, Literal
 from anyio.to_thread import run_sync
 
 from viki_agent.automation.routines import parse_stamp, stamp
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
+from viki_agent.drivers.roster import provider
 from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_taint import SOURCES, join_sources, taint_source
 from viki_agent.storage import BOT_SESSION as _SESSION
@@ -97,11 +99,14 @@ class EpisodeStore:
     def __init__(self, store: SessionStore) -> None:
         self.store = store
 
-    def session(self, session_id: str, *, codex_only: bool = False) -> SessionInfo | None:
-        query = _SESSION + (" AND b.runtime='codex'" if codex_only else "")
+    def session(
+        self, session_id: str, *, unwatched_only: tuple[AgentProvider, ...] | None = None
+    ) -> SessionInfo | None:
         with self.store._connection() as connection:
-            row = connection.execute(query, (session_id,)).fetchone()
-        return None if row is None else SessionInfo(row[0], row[1], row[2], row[3])
+            row = connection.execute(_SESSION, (session_id,)).fetchone()
+        if row is None or (unwatched_only is not None and row[3] not in unwatched_only):
+            return None
+        return SessionInfo(row[0], row[1], row[2], row[3])
 
     def tainted(self, session_id: str, *, for_write: bool = False) -> bool:
         query = _TAINTED
@@ -340,7 +345,7 @@ class EpisodeRecorder:
         self._tasks = tasks
         self._now = now
         self._live: dict[str, _Live] = {}
-        self._codex: dict[str, asyncio.Task[SessionInfo | None]] = {}
+        self._unwatched: dict[str, asyncio.Task[SessionInfo | None]] = {}
         self._lock = threading.Lock()
 
     def watch(self, session_id: str, info: SessionInfo, lessons: tuple[str, ...]) -> None:
@@ -365,7 +370,7 @@ class EpisodeRecorder:
                 live.tainted, live.sources = False, set()
 
     def mark(self, session_id: str, info: SessionInfo, source: str) -> None:
-        """Blocks. Store a source seen by the Claude Code hooks or a Codex Bot."""
+        """Blocks. Store a source seen by the Claude Code hooks or an unwatched Bot."""
         self._store.mark_tainted(session_id, info, source, stamp(self._now()))
 
     def _track[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
@@ -374,26 +379,29 @@ class EpisodeRecorder:
         task.add_done_callback(self._tasks.discard)
         return task
 
-    async def _codex_session(self, session_id: str) -> SessionInfo | None:
+    async def _unwatched_session(self, session_id: str) -> SessionInfo | None:
         try:
-            return await run_sync(lambda: self._store.session(session_id, codex_only=True))
+            agents: tuple[AgentProvider, ...] = tuple(
+                agent for agent in CHAT_AGENTS if not provider(agent).watches_bot_chats
+            )
+            return await run_sync(lambda: self._store.session(session_id, unwatched_only=agents))
         except Exception as error:
             log.warning("Bot session lookup failed: %s", type(error).__name__)
             # A failed lookup can be tried again next turn.
-            if self._codex.get(session_id) is asyncio.current_task():
-                del self._codex[session_id]
+            if self._unwatched.get(session_id) is asyncio.current_task():
+                del self._unwatched[session_id]
             return None
 
-    def _observe_codex(self, session_id: str, kind: object, tool: object) -> None:
+    def _observe_unwatched(self, session_id: str, kind: object, tool: object) -> None:
         """Look up an unwatched session once, off the loop. Keep the lookup until close, even
         for ordinary chats. A tool can arrive before it finishes or just before a close."""
         if kind == "session.closed":
-            self._codex.pop(session_id, None)
+            self._unwatched.pop(session_id, None)
             return
-        lookup = self._codex.get(session_id)
+        lookup = self._unwatched.get(session_id)
         if lookup is None:
             if kind == "turn.started":
-                self._codex[session_id] = self._track(self._codex_session(session_id))
+                self._unwatched[session_id] = self._track(self._unwatched_session(session_id))
             return
         if kind != "tool.started":
             return
@@ -423,7 +431,7 @@ class EpisodeRecorder:
         with self._lock:
             live = self._live.get(session_id)
             if live is None:
-                self._observe_codex(session_id, kind, data.get("tool"))
+                self._observe_unwatched(session_id, kind, data.get("tool"))
                 return
             if kind == "session.closed":
                 del self._live[session_id]

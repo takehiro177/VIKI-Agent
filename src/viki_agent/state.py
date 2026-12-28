@@ -19,6 +19,8 @@ from typing import Any
 from viki_agent import osfs
 from viki_agent.config import _READ_WHOLE_LIMIT, _settings_source_allowed
 from viki_agent.drivers.claude.control import EFFORTS, PERMISSION_MODES
+from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import provider
 from viki_agent.storage import SessionRecord, SessionStore, StateError, check_file
 
 log = logging.getLogger(__name__)
@@ -36,8 +38,12 @@ class Prefs:
     model: str | None = None
 
 
-# A new Codex Bot chat starts independently of Claude and ordinary chat defaults.
-CODEX_BOT_PREFS = Prefs(mode="full_access", effort="default")
+def bot_prefs(agent: AgentProvider) -> Prefs:
+    """A new Bot chat on its own agent starts independently of ordinary chat defaults."""
+    launch = provider(agent).bots
+    if launch is None:
+        raise ValueError("Agent has no Bot launch")
+    return Prefs(mode=launch.mode, effort="default")
 
 
 def _valid(raw: Mapping[str, Any], base: Prefs) -> Prefs:
