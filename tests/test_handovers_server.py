@@ -137,7 +137,7 @@ class Stage:
         monkeypatch.setenv("VIKI_CODEX_CLI", sys.executable)
         # Keep both scripted processes. Other workers use their real chat adapter over
         # the same synthetic process and account as the provider tests.
-        self.extra = {
+        self.extra: dict[AgentProvider, SampleHistory] = {
             a: SampleHistory() for a in WORKERS if provider(a).own_account and a != CODEX.id
         }
         open_own = own_chats.open_own
