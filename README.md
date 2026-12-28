@@ -32,7 +32,8 @@ VIKI Agent gives people, chats and Bots one shared **vault** of what your organi
 what it decided and why. Its **Decision Engine** works out what needs to happen next, then
 suggests it, plans it or starts it within the limits you set. **Bots** carry the work to a
 checked result and bring you the calls that need human judgment. It runs on your computer and
-works through **Claude Code** and **Codex**.
+puts **Claude Code** and **Codex** to work together: in one chat, either can hand the other a part
+of the job or check its change.
 
 ## How it works
 
@@ -49,6 +50,98 @@ does for each today.
 These scripted examples use sample data.
 
 <table>
+<tr>
+<td colspan="2">
+
+<h3>Claude Code and Codex together</h3>
+
+Hand work from one agent to the other, have one check what the other wrote, or change agents in
+the middle of a chat.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Hand work to the other agent
+
+Ask a Claude Code chat to have Codex write the tests, or ask a Codex chat to bring in Claude
+Code. Your chat's agent hands that part over, goes on with its own part and uses the result. A
+card with both logos shows the other agent's newest step. Answer its questions there, or open its
+chat beside yours.
+
+[Hand work to another agent](docs/using-the-app.md#hand-work-to-another-agent)
+
+</td>
+<td width="50%">
+  <a href="docs/using-the-app.md#hand-work-to-another-agent"><img src="docs/assets/readme-features/handover.poster.jpg" alt="A Claude Code chat is asked to fix a retry and have Codex write the timeout test. A finished card with both logos shows Codex's result, and Claude Code's answer uses it." width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### A check by the other agent
+
+Ask your chat to have its change checked, for example "Have Codex check my change". The agent
+that did not write it reads a copy of the folder, with the change as one diff, reports what it
+finds and can change nothing.
+
+[Have a change checked](docs/using-the-app.md#have-a-change-checked)
+
+</td>
+<td width="50%">
+  <a href="docs/using-the-app.md#have-a-change-checked"><img src="docs/assets/readme-features/second-look.poster.jpg" alt="A user asks to have Codex check a change to the loader. The card says Reads a copy, and the reply reports one problem Codex found in ingest/loader.py." width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### One chat, two agents
+
+Change between Claude Code and Codex without starting over. It stays one chat, a line shows
+where the agent changed, and the next agent gets what it has not seen. When an agent stops at its
+usage limit, one button moves the chat to the other.
+
+[Choose an agent](docs/using-the-app.md#choose-an-agent)
+
+</td>
+<td width="50%">
+  <a href="docs/using-the-app.md#choose-an-agent"><img src="docs/assets/readme-features/one-chat.poster.jpg" alt="One chat answered by Claude Code and then by Codex. A line shows where the agent changed, each reply names its agent, and the sidebar row carries both logos." width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Worker chats
+
+An ordinary Claude Code chat can split a change across up to three workers at once, each in
+its own worktree, then read their results. In **Settings › Chat › Worker chats**, choose
+**Claude Code** or **Codex** for new workers. **Hand work to other agents** sets whether their
+requests come to you or go through auto mode.
+
+[Worker chats](docs/decision-engine.md#chats-viki-starts)
+
+</td>
+<td width="50%">
+  <a href="docs/decision-engine.md#chats-viki-starts"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/workers.poster.jpg"><source srcset="docs/assets/readme-features/workers.webp" type="image/webp"><img src="docs/assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Between chats
+
+Tell a chat what another one should do, for example "Tell the release chat to rebase on main".
+A card shows the whole message, and one click sends it. **Between chats**, in the right sidebar's
+**Home** tab, lists the newest messages your chats received from other Claude Code sessions.
+
+[Send another chat a message](docs/using-the-app.md#send-another-chat-a-message) · [Between chats](docs/using-the-app.md#between-chats)
+
+</td>
+<td width="50%">
+  <a href="docs/using-the-app.md#between-chats"><img src="docs/assets/readme-features/between-chats.poster.jpg" alt="Between chats shows three messages about the timeout, the regression test and the cause of duplicate rows." width="100%" /></a>
+</td>
+</tr>
 <tr>
 <td colspan="2">
 
@@ -246,23 +339,6 @@ settings, choose whether Bots can start work on code cards.
 <tr>
 <td width="50%" valign="middle">
 
-### Worker chats
-
-An ordinary Claude Code chat can split a change across up to three workers at once, each in
-its own worktree, then read their results. In **Settings › Chat › Worker chats**, choose
-**Claude Code** or **Codex** for new workers. **Hand work to other agents** sets whether their
-requests come to you or go through auto mode.
-
-[Worker chats](docs/decision-engine.md#chats-viki-starts)
-
-</td>
-<td width="50%">
-  <a href="docs/decision-engine.md#chats-viki-starts"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/workers.poster.jpg"><source srcset="docs/assets/readme-features/workers.webp" type="image/webp"><img src="docs/assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="100%" /></picture></a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
 ### Routines
 
 Save a prompt as a routine, test it, then put it on a schedule. Routines run while VIKI
@@ -333,22 +409,6 @@ dragging a tab to a pane's edge splits the window.
   <a href="docs/using-the-app.md#tabs-and-panes"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-features/panes.poster.jpg"><source srcset="docs/assets/readme-features/panes.webp" type="image/webp"><img src="docs/assets/readme-features/panes.poster.jpg" alt="Two chats appear side by side, one checking the retry fix and the other drafting the release notes." width="100%" /></picture></a>
 </td>
 </tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Between chats
-
-**Between chats**, in the right sidebar's **Home** tab, lists the newest messages your chats
-received from other Claude Code sessions: who sent each one, which chat it went to, and its
-first line. Select one to open that chat.
-
-[Between chats](docs/using-the-app.md#between-chats)
-
-</td>
-<td width="50%">
-  <a href="docs/using-the-app.md#between-chats"><img src="docs/assets/readme-features/between-chats.poster.jpg" alt="Between chats shows three messages about the timeout, the regression test and the cause of duplicate rows." width="100%" /></a>
-</td>
-</tr>
 </table>
 
 **Also in the box:**
@@ -376,10 +436,8 @@ first line. Select one to open that chat.
 ## Supported agents
 
 Choose **Claude Code** or **Codex** beside the message box in a new chat. Both use the same
-conversation view, vault and project controls, and tool activity. To change agents in a chat, open
-the agent menu and choose **Continue with Codex** or **Continue with Claude Code**. It stays one
-chat: each reply shows which agent wrote it, and the next agent gets what it has not seen. Your
-draft stays unchanged.
+conversation view, vault and project controls, and tool activity.
+[Choose an agent](docs/using-the-app.md#choose-an-agent) says what carries over when you change.
 
 In a terminal tab, you can start your shell or any of these 19 installed coding agents.
 
@@ -463,7 +521,8 @@ uv run viki-agent
 
 You need Python 3.14 or newer, uv, Node.js 24 with npm and a Chromium-family browser, on Windows 11,
 Apple-silicon macOS or Linux (x86_64 or aarch64, glibc 2.28 or later). A source checkout runs the
-Claude Code that `uv sync` installs. To use Codex, install Codex CLI 0.166.0 or later. For
+Claude Code that `uv sync` installs. To use Codex, install Codex CLI 0.166.0 or later. Sign in
+to both agents to let them work together. For
 Magpie, run `uv run python scripts/prepare_magpie.py` once.
 [Full setup](docs/getting-started.md) covers the optional Electron window and the drives that note
 saves, worktrees and Git actions need.
@@ -498,23 +557,8 @@ holder is liable for damages arising from its use, as far as the law allows.
 
 Copyright (C) 2026 VIKI Agent contributors.
 
-### Third-party software and trademarks
-
-Third-party components keep their own licenses and notices. Claude Code is Anthropic's software,
-not part of VIKI Agent, and Anthropic's terms govern its use: a source checkout runs the copy the
-Claude Agent SDK installs, and other builds run the Claude Code you install. Your model
-providers' terms govern your model usage, including Anthropic's terms for using a Claude plan
-with other applications, and the providers can change those terms. VIKI Agent is an independent
-project and is not affiliated with, endorsed by or sponsored by Anthropic. Claude and
-Claude Code are trademarks of Anthropic, PBC. The other agent names, logos and icons under
-[Supported agents](#supported-agents) are trademarks of their respective owners. VIKI Agent shows
-them only to identify those agents and starts an agent only when you have installed it; it is not
-affiliated with, endorsed by or sponsored by their owners. [Where each icon comes
-from](docs/agent-logos.md). The Windows, Apple and Linux marks in the guide belong to their owners
-and only identify those platforms. [Where each mark comes from](docs/platform-logos.md).
-
-The workflow diagram uses the [Git logo](https://git-scm.com/community/logos) by Jason Long
-under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+Third-party components keep their own licenses.
+[Third-party software and trademarks](docs/third-party.md) has the notices.
 
 ## Contributing
 
