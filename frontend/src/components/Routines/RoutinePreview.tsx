@@ -12,7 +12,7 @@ import "./RoutinePreview.css";
 
 export interface RoutinePreviewProps {
   preview: RoutinePreviewData;
-  kind: "manual" | "daily" | "weekly";
+  kind: "manual" | "daily" | "weekly" | "monthly";
   stale?: boolean;
   collapsePrompt?: boolean;
   /** A saved routine's state. Only an enabled one is planned, and an archived one never again. */
@@ -203,7 +203,14 @@ export function RoutinePreview({
           </>
         )}
       </section>
-      <Issues title={t("routines.preview.blockers")} codes={readiness.blockers} text={reasonText} />
+      {/* What stops Enable; a manual routine has no Enable. */}
+      {kind === "manual" ? null : (
+        <Issues
+          title={t("routines.preview.blockers")}
+          codes={readiness.blockers}
+          text={reasonText}
+        />
+      )}
       <Issues
         title={t("routines.preview.run_blockers")}
         codes={readiness.run_blockers}

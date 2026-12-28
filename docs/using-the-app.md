@@ -2622,7 +2622,7 @@ ones only while it holds fewer than 64 in all.
 
 Run options:
 
-- **Only when a card is waiting:** a daily or weekly routine looks for cards
+- **Only when a card is waiting:** a scheduled routine looks for cards
   waiting for its seat on Kanban. A complete check with none waiting reads **Skipped** in
   the run history. An incomplete check can start one run without a named card.
 - **Stop at a draft:** ends a run with a draft instead of waiting for your OK. Its run history

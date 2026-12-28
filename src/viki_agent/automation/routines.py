@@ -118,14 +118,16 @@ def _times(value: object, kind: str) -> list[str]:
 
 
 def _days(value: object, kind: str) -> list[int]:
-    if kind != "weekly":
+    """Weekly: ISO weekdays. Monthly: days of the month."""
+    highest = {"weekly": 7, "monthly": 31}.get(kind)
+    if highest is None:
         if value != []:
             raise RoutineError("invalid_schedule")
         return []
-    if not isinstance(value, list) or not 1 <= len(value) <= 7:
+    if not isinstance(value, list) or not 1 <= len(value) <= highest:
         raise RoutineError("invalid_schedule")
     for item in value:
-        if type(item) is not int or not 1 <= item <= 7:
+        if type(item) is not int or not 1 <= item <= highest:
             raise RoutineError("invalid_schedule")
     if len(set(value)) != len(value) or value != sorted(value):
         raise RoutineError("invalid_schedule")
@@ -170,7 +172,7 @@ def parse_schedule(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict) or raw.keys() != _SCHEDULE_KEYS:
         raise RoutineError("invalid_input")
     kind = raw["kind"]
-    if kind not in ("manual", "daily", "weekly"):
+    if kind not in ("manual", "daily", "weekly", "monthly"):
         raise RoutineError("invalid_schedule")
     times = _times(raw["times"], kind)
     days = _days(raw["days"], kind)
