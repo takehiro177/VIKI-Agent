@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Codex chats that wait.** VIKI suggests a Codex chat whose card has waited five minutes, and its time under **Needs you** stays right after a reload.
 - **Codex questions.** Pick an option or write your own answer on the same question card you use with Claude Code.
 - **Vault updates.** When a new version changes its vault files or your team Bots' text, a notice says so in a vault made with **Start with VIKI** or one with team Bots. Review the changes, or dismiss it until the next version. In a vault you built yourself, **Review in a chat** compares and asks before changing anything.
 - **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. It can change what your chat can, shared projects included, or just the one project or worktree your chat gives it. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else.

@@ -2058,8 +2058,9 @@ project list` shows them.
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
   actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
   cards with recorded runs approved. Version 57 records work a chat hands to another agent, 58
-  the parts of a chat whose agent changed, 59 which handed-over chats only read a copy, and 60 card
-  proof. Checks made before version 60 have no recorded proof, so review those cards yourself. An
+  the parts of a chat whose agent changed, 59 which handed-over chats only read a copy, 60 card
+  proof, and 61 one table for the chats of every agent with its own sign-in.
+  Checks made before version 60 have no recorded proof, so review those cards yourself. An
   upgrade from 57 leaves `app.sqlite3.v57-backup-<id>.sqlite3`. An older VIKI Agent refuses a
   newer database. Restoring the backup loses changes made since the upgrade.
 - Going back to a version before schema 49 also drops every worker's record. Don't reopen worker
