@@ -99,7 +99,7 @@ test("browses only returned skills with exact identities and local detail select
   expect(rows).toHaveLength(2);
   expect(rows[0]?.textContent).toContain("Ref: skills/one/SKILL.md");
   expect(rows[1]?.textContent).toContain("Ref: skills/two/SKILL.md");
-  expect(rows.every((row) => row.textContent?.includes("Source: workspace:a"))).toBe(true);
+  expect(rows.some((row) => row.textContent?.includes("workspace:a"))).toBe(false);
   expect(screen.queryByText("Hidden agent")).toBeNull();
   expect(view.container.querySelector("b")).toBeNull();
   expect(screen.queryByRole("region", { name: "Selected skill" })).toBeNull();
@@ -187,7 +187,7 @@ test.each([true, false])(
     });
     await read(client);
     const signal = vi.mocked(client.catalog).mock.calls[0]?.[1];
-    fireEvent.change(screen.getByRole("combobox", { name: "Native source" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Source" }), {
       target: { value: user.source_id },
     });
     await act(async () => {});
@@ -210,18 +210,19 @@ test("source refresh preserves exact selection when a source disappears", async 
     sources: vi.fn().mockResolvedValueOnce([workspace, user]).mockResolvedValueOnce([workspace]),
   });
   await read(client);
-  fireEvent.change(screen.getByRole("combobox", { name: "Native source" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "Source" }), {
     target: { value: user.source_id },
   });
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "Refresh sources" }));
   await act(async () => {});
-  expect((screen.getByRole("combobox", { name: "Native source" }) as HTMLSelectElement).value).toBe(
+  expect((screen.getByRole("combobox", { name: "Source" }) as HTMLSelectElement).value).toBe(
     user.source_id,
   );
   expect(screen.getByText("Selected source is unavailable. Choose another source.")).toBeTruthy();
   expect(screen.queryByRole("list")).toBeNull();
   expect(client.catalog).toHaveBeenCalledTimes(2);
+  expect(insideClosedFold(screen.getByText(`Source: ${user.source_id}`))).toBe(true);
 });
 
 test.each(["sources", "catalog"] as const)(
@@ -275,7 +276,7 @@ test("API replacement hides old details and rejects late catalog completion", as
 test("empty sources do not invent a successful zero catalog", async () => {
   const client = api({ sources: vi.fn(async () => []) });
   await read(client);
-  expect(screen.getByText("No native sources are available.")).toBeTruthy();
+  expect(screen.getByText("No sources are available.")).toBeTruthy();
   expect(screen.getByText("Skills shown: unknown")).toBeTruthy();
   expect(client.catalog).not.toHaveBeenCalled();
 });
@@ -292,7 +293,7 @@ test("API replacement aborts source reads and ignores old source arrival", async
   await act(async () => old.resolve([workspace]));
   expect(client.catalog).not.toHaveBeenCalled();
   expect(fresh.catalog).toHaveBeenCalledWith(user.source_id, expect.any(AbortSignal));
-  expect(within(screen.getByRole("list")).getByText("Source: user:a")).toBeTruthy();
+  expect(screen.getByText("Source: user:a")).toBeTruthy();
 });
 
 test("catalog refresh keeps exact selection instead of choosing a different duplicate title", async () => {
@@ -323,4 +324,33 @@ test("the selected native skill is hidden when filtered out", async () => {
   expect(screen.getByRole("region", { name: "Selected skill" })).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "missing" } });
   expect(screen.queryByRole("region", { name: "Selected skill" })).toBeNull();
+});
+
+const insideClosedFold = (node: Element) => node.closest("details:not([open])") !== null;
+const optionLabels = () =>
+  within(screen.getByRole("combobox", { name: "Source" }))
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+
+test("names sources in words and folds ids, refs and digests away", async () => {
+  const view = await read(api());
+  expect(optionLabels()).toEqual(["Your Claude folder", "This vault"]);
+  fireEvent.click(within(screen.getByRole("list")).getByRole("button"));
+  const hidden = [
+    ...view.getAllByText(/workspace:a|skills\/example|a{64}|Supported fields|Observed:/),
+  ];
+  expect(hidden.length).toBeGreaterThanOrEqual(5);
+  expect(hidden.every(insideClosedFold)).toBe(true);
+  const detail = screen.getByRole("region", { name: "Selected skill" });
+  expect(within(detail).getByText("From: This vault")).toBeTruthy();
+});
+
+test("adds the id only to sources that would read the same", async () => {
+  const other: NativeSource = { source_id: "user:b", provider: "claude", scope: "user" };
+  await read(api({ sources: vi.fn(async () => [user, other, workspace]) }));
+  expect(optionLabels()).toEqual([
+    "Your Claude folder · user:a",
+    "Your Claude folder · user:b",
+    "This vault",
+  ]);
 });

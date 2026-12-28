@@ -4,6 +4,7 @@
 
 - **Monthly routines.** Pick days of the month; 31 means the last day.
 - **Run now.** One button replaces **Test run** and **Run now**, which started the same run. A manual routine no longer asks to be enabled.
+- **Capabilities opens on your chat.** Skills, Tools and Plugins show what the chat you were last in can use, without choosing it first, and a notice names a connection that failed or needs sign-in.
 - **Codex chats that wait.** VIKI suggests a Codex chat whose card has waited five minutes, and its time under **Needs you** stays right after a reload.
 - **Codex questions.** Pick an option or write your own answer on the same question card you use with Claude Code.
 - **Vault updates.** When a new version changes its vault files or your team Bots' text, a notice says so in a vault made with **Start with VIKI** or one with team Bots. Review the changes, or dismiss it until the next version. In a vault you built yourself, **Review in a chat** compares and asks before changing anything.
