@@ -33,7 +33,7 @@ from viki_agent.conversations.drafts import (
 from viki_agent.domain import CARD_VAULT_POLICIES, ProviderReadiness, Workspace
 from viki_agent.drivers.base import StartFacts
 from viki_agent.drivers.provider import AgentProvider
-from viki_agent.drivers.roster import lookup, provider
+from viki_agent.drivers.roster import PROVIDERS, lookup, provider
 from viki_agent.llm.connections import PREFIX, ConnectionError, Connections
 from viki_agent.messaging import bot_memory_rule, bot_team
 from viki_agent.messaging.bot_memory import app_memory_directory, memory_ref, write_settings
@@ -84,6 +84,9 @@ MAX_TITLES = MAX_SESSION_METADATA
 # a cap frees, so the next ones need not look again.
 SPENT_AFTER = timedelta(days=30)
 SPENT_BATCH = 64
+# Cleanup deletes, so it takes only runs whose transcript `transcript_gone` can judge: an agent
+# that runs the profile itself. A chat with its own agent's row stays as well.
+_JUDGED = ",".join(f"'{record.id}'" for record in PROVIDERS if record.profiles)
 # The routine runs of one vault that nothing can need again once their transcript is gone. A run
 # that took a card, holds a Bot worktree or sits in a Bot thread keeps its row: the card line reads
 # it as the proof that a session was used.
@@ -91,6 +94,7 @@ _SPENT = (
     "FROM session_profile_bindings b "
     "JOIN session_metadata m ON m.session_id=b.session_id AND m.scope=? "
     "WHERE b.launch_origin='routine' AND b.created_at<? AND m.pinned=0 "
+    f"AND b.runtime IN ({_JUDGED}) "
     "AND NOT EXISTS (SELECT 1 FROM provider_sessions p WHERE p.session_id=b.session_id) "
     "AND NOT EXISTS (SELECT 1 FROM task_attempts t "
     "WHERE t.session_id=b.session_id AND t.state<>'done') "
