@@ -118,7 +118,7 @@ export function AgentAccountCard({
             className="btn txt sm"
             onClick={() => onOpenUrl(CHAT_CAPABILITIES[agent].setupUrl)}
           >
-            {tf("chat.agent.account.guide", { agent: agentLabel(agent) })}
+            {t(`chat.agent.account.guide.${agent}`)}
           </button>
         )}
       </div>

@@ -10,7 +10,7 @@ export const catalog = defineCatalog({
     "chat.agent.account.check": "Check {agent}",
     "chat.agent.account.checking": "Checking {agent}…",
     "chat.agent.account.unknown": "{agent} status is unknown.",
-    "chat.agent.account.guide": "{agent} CLI setup",
+    "chat.agent.account.guide.codex": "Codex CLI setup",
     "chat.agent.account.install": "Install or update the {agent} CLI, then check {agent}.",
     "chat.agent.account.missing": "CLI not found",
     "chat.agent.account.outdated": "Update needed",

@@ -15,7 +15,6 @@ import { type AgentAccount, useAgentAccount } from "../../state/agentAccount";
 import {
   ACCOUNT_AGENTS,
   type AccountAgent,
-  agentLabel,
   CHAT_CAPABILITIES,
   type ChatAgent,
   defaultChatAgent,
@@ -390,7 +389,7 @@ function AccountSetupSteps({
             className="btn alt sm"
             onClick={() => onOpenUrl(CHAT_CAPABILITIES[agent].setupUrl)}
           >
-            {tf("chat.agent.account.guide", { agent: agentLabel(agent) })}
+            {t(`chat.agent.account.guide.${agent}`)}
           </button>
         )}
       </SetupStep>
