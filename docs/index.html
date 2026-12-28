@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="One shared vault for what your organization knows and decides. VIKI’s Decision Engine works out what needs to happen next, and Bots carry it to a checked result.">
+  <meta name="description" content="One shared vault for what your organization knows and decides. VIKI’s Decision Engine works out what needs to happen next, and Bots carry it to a checked result. Claude Code and Codex work together in one chat.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0b0b0b">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'none'">
@@ -33,6 +33,7 @@
       <a href="#execution">Proactive execution</a>
       <a href="#proactive">Your boundaries</a>
       <a href="#agents">Agents and models</a>
+      <a href="#together">Claude Code and Codex</a>
       <a href="#start">Install and launch</a>
       <a href="#privacy">Your data</a>
       <a href="#library">All guides</a>
@@ -43,7 +44,7 @@
         <h1 id="hero-title"><img class="wordmark" src="assets/wordmark.svg" alt="VIKI Agent" width="1113" height="98"> <em>The Decision Engine for an autonomous software factory</em></h1>
         <div class="hero-copy">
           <p class="hero-lead">AI writes code faster than an organization can decide what to build, why, and which trade-offs to accept.</p>
-          <p class="hero-lead">VIKI Agent gives people, chats and Bots one shared <strong>vault</strong> of what your organization knows, what it decided and why. Its <strong>Decision Engine</strong> works out what needs to happen next, then suggests it, plans it or starts it within the limits you set. <strong>Bots</strong> carry the work to a checked result and bring you the calls that need human judgment. It runs on your computer and works through <strong>Claude Code</strong> and <strong>Codex</strong>.</p>
+          <p class="hero-lead">VIKI Agent gives people, chats and Bots one shared <strong>vault</strong> of what your organization knows, what it decided and why. Its <strong>Decision Engine</strong> works out what needs to happen next, then suggests it, plans it or starts it within the limits you set. <strong>Bots</strong> carry the work to a checked result and bring you the calls that need human judgment. It runs on your computer and puts <strong>Claude Code</strong> and <strong>Codex</strong> to work together: in one chat, either can hand the other a part of the job or check its change.</p>
           <div class="hero-actions">
             <a class="button" href="#start">Install and launch</a>
             <a class="button ghost" href="#vision">See how it works</a>
@@ -183,14 +184,6 @@
             </div>
             <figure class="feature-shot"><img class="clip" src="assets/readme-features/projects.webp" alt="The ingest-pipeline project lists the retry-fix worktree. Its Changes tab shows the diff for loader.py." width="960" height="600" loading="lazy"><img class="clip-still" src="assets/readme-features/projects.poster.jpg" alt="The ingest-pipeline project lists the retry-fix worktree. Its Changes tab shows the diff for loader.py." width="960" height="600" loading="lazy"></figure>
           </article>
-          <article class="feature" id="feature-worker-chats">
-            <div class="feature-copy">
-            <h3>Worker chats</h3>
-            <p>An ordinary Claude Code chat can split a change across up to three workers at once, each in its own worktree, then read their results. In <strong>Settings › Chat › Worker chats</strong>, choose <strong>Claude Code</strong> or <strong>Codex</strong> for new workers and set <strong>Hand work to other agents</strong> to <strong>Ask</strong> or <strong>Auto</strong>.</p>
-            <a href="manual/docs/decision-engine.html#chats-viki-starts">Worker chats</a>
-            </div>
-            <figure class="feature-shot"><img class="clip" src="assets/readme-features/workers.webp" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="960" height="600" loading="lazy"><img class="clip-still" src="assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="960" height="600" loading="lazy"></figure>
-          </article>
           <article class="feature" id="feature-routines">
             <div class="feature-copy">
             <h3>Routines</h3>
@@ -254,11 +247,49 @@
             </div>
             <figure class="feature-shot"><img class="clip" src="assets/readme-features/panes.webp" alt="Two chats appear side by side, one checking the retry fix and the other drafting the release notes." width="960" height="600" loading="lazy"><img class="clip-still" src="assets/readme-features/panes.poster.jpg" alt="Two chats appear side by side, one checking the retry fix and the other drafting the release notes." width="960" height="600" loading="lazy"></figure>
           </article>
+        </div>
+      </section>
+
+      <section class="chapter" id="together" aria-labelledby="together-title">
+        <div class="section-heading"><h2 id="together-title">Claude Code and Codex together</h2><p class="lead">Hand work from one agent to the other, have one check what the other wrote, or change agents in the middle of a chat.</p></div>
+        <div class="features">
+          <article class="feature" id="feature-hand-work">
+            <div class="feature-copy">
+            <h3>Hand work to the other agent</h3>
+            <p>Ask a Claude Code chat to have Codex write the tests, or ask a Codex chat to bring in Claude Code. Your chat’s agent hands that part over, goes on with its own part and uses the result. A card with both logos shows the other agent’s newest step. Answer its questions there, or open its chat beside yours.</p>
+            <a href="manual/docs/using-the-app.html#hand-work-to-another-agent">Hand work to another agent</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/handover.poster.jpg" alt="A Claude Code chat is asked to fix a retry and have Codex write the timeout test. A finished card with both logos shows Codex's result, and Claude Code's answer uses it." width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-check-by-the-other-agent">
+            <div class="feature-copy">
+            <h3>A check by the other agent</h3>
+            <p>Ask your chat to have its change checked, for example “Have Codex check my change”. The agent that did not write it reads a copy of the folder, with the change as one diff, reports what it finds and can change nothing.</p>
+            <a href="manual/docs/using-the-app.html#have-a-change-checked">Have a change checked</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/second-look.poster.jpg" alt="A user asks to have Codex check a change to the loader. The card says Reads a copy, and the reply reports one problem Codex found in ingest/loader.py." width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-one-chat-two-agents">
+            <div class="feature-copy">
+            <h3>One chat, two agents</h3>
+            <p>Change between Claude Code and Codex without starting over. It stays one chat, a line shows where the agent changed, and the next agent gets what it has not seen. When an agent stops at its usage limit, one button moves the chat to the other.</p>
+            <a href="manual/docs/using-the-app.html#choose-an-agent">Choose an agent</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/one-chat.poster.jpg" alt="One chat answered by Claude Code and then by Codex. A line shows where the agent changed, each reply names its agent, and the sidebar row carries both logos." width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-worker-chats">
+            <div class="feature-copy">
+            <h3>Worker chats</h3>
+            <p>An ordinary Claude Code chat can split a change across up to three workers at once, each in its own worktree, then read their results. In <strong>Settings › Chat › Worker chats</strong>, choose <strong>Claude Code</strong> or <strong>Codex</strong> for new workers and set <strong>Hand work to other agents</strong> to <strong>Ask</strong> or <strong>Auto</strong>.</p>
+            <a href="manual/docs/decision-engine.html#chats-viki-starts">Worker chats</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/workers.webp" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="960" height="600" loading="lazy"><img class="clip-still" src="assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="960" height="600" loading="lazy"></figure>
+          </article>
           <article class="feature" id="feature-between-chats">
             <div class="feature-copy">
             <h3>Between chats</h3>
-            <p><strong>Between chats</strong>, in the right sidebar’s <strong>Home</strong> tab, lists the newest messages your chats received from other Claude Code sessions: who sent each one, which chat it went to, and its first line. Select one to open that chat.</p>
-            <a href="manual/docs/using-the-app.html#between-chats">Between chats</a>
+            <p>Tell a chat what another one should do, for example “Tell the release chat to rebase on main”. A card shows the whole message, and one click sends it. <strong>Between chats</strong>, in the right sidebar’s <strong>Home</strong> tab, lists the newest messages your chats received from other Claude Code sessions.</p>
+            <a href="manual/docs/using-the-app.html#send-another-chat-a-message">Send another chat a message</a> · <a href="manual/docs/using-the-app.html#between-chats">Between chats</a>
             </div>
             <figure class="feature-shot"><img src="assets/readme-features/between-chats.poster.jpg" alt="Between chats shows three messages about the timeout, the regression test and the cause of duplicate rows." width="960" height="600" loading="lazy"></figure>
           </article>
@@ -280,7 +311,7 @@
             <div><dt>A supported desktop</dt><dd>Windows 11, macOS on Apple silicon, or Linux (x86_64 or aarch64) with glibc 2.28 or later and X11 or Wayland</dd></div>
             <div><dt>Build tools</dt><dd>Python 3.14 or newer, uv, Node.js 24 and npm</dd></div>
             <div><dt>A window to run in</dt><dd>A Chromium-family browser, or VIKI Agent’s own Electron window</dd></div>
-            <div><dt>Claude Code or Codex</dt><dd>Claude Code comes with <code>uv sync</code>. For Codex, install Codex CLI 0.166.0 or later. Sign in to the one you use</dd></div>
+            <div><dt>Claude Code or Codex</dt><dd>Claude Code comes with <code>uv sync</code>. For Codex, install Codex CLI 0.166.0 or later. Sign in to one, or to both so they can work together</dd></div>
           </dl>
           <div class="terminal"><p class="terminal-bar">PowerShell or a shell, from the repository root</p><pre><code><span class="comment"># 1  Install the locked Python dependencies</span>
 uv sync
@@ -295,7 +326,7 @@ uv run viki-agent</code></pre></div>
 
         <h3 class="sub-title">Then</h3>
         <ol class="then-row">
-          <li><span class="then-num">1</span><div><strong>Set up an agent</strong><p>In the setup guide, choose <strong>Claude Code</strong> or <strong>Codex</strong> and sign in to it. For Codex, use <strong>Sign in with ChatGPT</strong>.</p></div></li>
+          <li><span class="then-num">1</span><div><strong>Set up an agent</strong><p>In the setup guide, choose <strong>Claude Code</strong> or <strong>Codex</strong> and sign in to it. For Codex, use <strong>Sign in with ChatGPT</strong>. Sign in to both, here or later in <strong>Settings › Providers</strong>, to let them hand each other work.</p></div></li>
           <li><span class="then-num">2</span><div><strong>Create or open a vault</strong><p>Choose <strong>Start with VIKI</strong> for a vault with templates, skills and a Bot team, or open your clone of an organization’s vault. Then open <strong>New session</strong> and choose your agent beside the message box.</p></div></li>
           <li><span class="then-num">3</span><div><strong>Turn on Proactive VIKI</strong><p>Under <strong>Decision</strong>, choose what VIKI watches and what it may start. The optional <strong>Decision model</strong>, which rates what it notices, has its own saved key.</p></div></li>
         </ol>
