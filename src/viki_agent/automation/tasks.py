@@ -1288,7 +1288,8 @@ class TaskRunner:
                 if (
                     stop_at_draft
                     and envelope["type"] == "permission.requested"
-                    and envelope["data"].get("tool") != "AskUserQuestion"
+                    and envelope["data"].get("tool")
+                    not in ("AskUserQuestion", "request_user_input")
                 ):
                     # Deferred past the actor's subscriber loop, which an answer can re-enter;
                     # it still runs before a browser or bridge can answer.

@@ -22,6 +22,7 @@ from viki_agent import protection, session, winproc
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.drivers.base import (
     PermissionAnswer,
+    QuestionAnswer,
     SendError,
     StartError,
     SteerDriver,
@@ -44,6 +45,9 @@ from viki_agent.events import (
     Error,
     Event,
     PermissionRequested,
+    Question,
+    QuestionAsked,
+    QuestionOption,
     RateLimit,
     RequestAnswered,
     RequestCancelled,
@@ -64,6 +68,10 @@ from viki_agent.turn_input import TurnInput
 from replay import SID, Entry, FakeChild, FakeSpawner, Frame, expect, out
 
 HANG_GUARD_S = 30
+QUESTION_GUIDANCE = (
+    "When you need the owner to choose or to answer before you go on, ask with the "
+    "request_user_input tool; VIKI Agent shows it as a card and waits for the answer."
+)
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
 TURN = "018d1234-7777-7999-8aaa-123456789013"
 WORKSPACE = {
@@ -144,6 +152,295 @@ def _start_result(cwd: Path, sandbox: Frame | None = None) -> Frame:
         "approvalsReviewer": "user",
         "approvalPolicy": "never",
     }
+
+
+_CHOICE = {
+    "id": "color",
+    "header": "Color",
+    "question": "Which color?",
+    "isOther": True,
+    "isSecret": False,
+    "options": [{"label": "Blue", "description": "Cool"}, {"label": "Red", "description": "Warm"}],
+}
+_SECOND = {**_CHOICE, "id": "trim", "question": "Which trim?"}
+
+
+def _question(**overrides: object) -> Entry:
+    return out(
+        {
+            "id": "ask",
+            "method": "item/tool/requestUserInput",
+            "params": {
+                "threadId": THREAD,
+                "turnId": TURN,
+                "itemId": "native-question",
+                "isBlocking": False,
+                "questions": [_CHOICE],
+                **overrides,
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize("resume", [False, True])
+async def test_codex_unknown_question_feature_falls_back_to_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume: bool
+) -> None:
+    result = _start_result(tmp_path)
+    steps = _setup(tmp_path)
+    if resume:
+        steps.extend([_call(4, "thread/read"), _reply(4, {"thread": result["thread"]})])
+    index = 5 if resume else 4
+    method = "thread/resume" if resume else "thread/start"
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *steps,
+            _call(index, method),
+            out(
+                {
+                    "id": index,
+                    "error": {
+                        "code": -32600,
+                        "message": "Unknown feature default_mode_request_user_input",
+                    },
+                }
+            ),
+            _call(index + 1, method),
+            _reply(index + 1, result),
+            _call(index + 2, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _notify(
+                "item/agentMessage/delta",
+                threadId=THREAD,
+                turnId=TURN,
+                itemId="text",
+                delta="Which color?",
+            ),
+            _reply(index + 2, {"turn": {"id": TURN}}),
+        ],
+        tmp_path,
+    )
+    events: list[Event] = []
+    driver = CodexDriver(
+        tmp_path / "codex.exe",
+        tmp_path,
+        home=tmp_path / "data" / "codex",
+        model=None,
+        thread_id=THREAD if resume else None,
+        save_thread=lambda _: None,
+        emit=events.append,
+    )
+    try:
+        await driver.open()
+        await driver.send("Choose colors")
+        seen = spawner.children[0].process.replayer.seen
+        first, fallback = (frame["params"] for frame in seen[index : index + 2])
+        assert first["config"]["features"].pop("default_mode_request_user_input") is True
+        assert (
+            first.pop("developerInstructions")
+            == fallback.pop("developerInstructions") + " " + QUESTION_GUIDANCE
+        )
+        assert first == fallback
+        assert any(
+            isinstance(event, TextDelta) and event.text == "Which color?" for event in events
+        )
+        assert not driver.pending()
+    finally:
+        await driver.close()
+
+
+def _question_turn(
+    root: Path, monkeypatch: pytest.MonkeyPatch, steps: list[Entry], emit: Callable[[Event], None]
+) -> tuple[CodexDriver, FakeSpawner]:
+    spawner = _spawn(
+        monkeypatch,
+        [
+            *_setup(root),
+            _call(4, "thread/start"),
+            _reply(4, _start_result(root)),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=THREAD, turn={"id": TURN}),
+            _reply(5, {"turn": {"id": TURN}}),
+            *steps,
+        ],
+        root,
+    )
+    return CodexDriver(
+        root / "codex.exe",
+        root,
+        home=root / "data" / "codex",
+        model=None,
+        thread_id=None,
+        save_thread=lambda _: None,
+        emit=emit,
+    ), spawner
+
+
+@pytest.mark.parametrize(
+    "answer,expected",
+    [
+        (
+            QuestionAnswer({"Which trim?": "Red", "Which color?": "Blue"}),
+            {"color": {"answers": ["Blue"]}, "trim": {"answers": ["Red"]}},
+        ),
+        (
+            QuestionAnswer(response="Use the existing colors"),
+            {"color": {"answers": ["Use the existing colors"]}},
+        ),
+        (QuestionAnswer(), {}),
+        (PermissionAnswer(allow=False), {}),
+    ],
+)
+async def test_codex_question_waits_for_one_answer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: QuestionAnswer | PermissionAnswer,
+    expected: Frame,
+) -> None:
+    events: asyncio.Queue[Event] = asyncio.Queue()
+    driver, spawner = _question_turn(
+        tmp_path,
+        monkeypatch,
+        [
+            _question(questions=[_CHOICE, _SECOND], autoResolutionMs=1),
+            expect({"id": "ask", "result": {"answers": expected}}),
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
+        ],
+        events.put_nowait,
+    )
+    try:
+        await driver.open()
+        launch = spawner.children[0].process.replayer.seen[4]["params"]
+        assert QUESTION_GUIDANCE in launch["developerInstructions"]
+        assert launch["config"]["features"]["default_mode_request_user_input"] is True
+        await driver.send("Choose colors")
+        async with asyncio.timeout(HANG_GUARD_S):
+            while not isinstance(card := await events.get(), QuestionAsked):
+                assert not isinstance(card, (TurnDone, Error))
+            assert card.questions == [
+                Question(
+                    header="Color",
+                    question=text,
+                    options=[
+                        QuestionOption(label="Blue", description="Cool"),
+                        QuestionOption(label="Red", description="Warm"),
+                    ],
+                    multi_select=False,
+                )
+                for text in ("Which color?", "Which trim?")
+            ]
+            key = card.tool_use_id
+            assert driver.pending() == [key]
+            assert not driver.respond(key, PermissionAnswer(allow=True))
+            assert driver.respond(key, answer)
+            assert not driver.pending() and not driver.respond(key, answer)
+            assert await events.get() == RequestAnswered(tool_use_id=key)
+            done = await events.get()
+            assert isinstance(done, TurnDone) and done.status == "success"
+            assert spawner.children[0].process.replayer.seen[-1] == {
+                "id": "ask",
+                "result": {"answers": expected},
+            }
+    finally:
+        await driver.close()
+
+
+async def test_codex_question_refuses_invalid_or_foreign_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[Entry] = []
+    for invalid in (
+        {"threadId": "subagent"},
+        {"turnId": "past"},
+        {"itemId": ""},
+        {"isBlocking": 1},
+        {"questions": []},
+        {"questions": [None]},
+        {"questions": [_CHOICE] * 4},
+        {"questions": [_CHOICE, {**_SECOND, "isSecret": True}]},
+        {"questions": [{**_CHOICE, "isSecret": 0}]},
+        {"questions": [_CHOICE, {**_SECOND, "question": "Which color?"}]},
+        {"questions": [_CHOICE, {**_SECOND, "id": "color"}]},
+        {"questions": [{**_CHOICE, "header": "x" * 49152}]},
+        {"questions": [{**_CHOICE, "options": []}]},
+        {"questions": [{**_CHOICE, "options": [{"label": "Blue", "description": 5}]}]},
+    ):
+        steps.extend([_question(**invalid), expect({"id": "ask", "result": {"answers": {}}})])
+    steps.append(
+        _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"})
+    )
+    events: list[Event] = []
+    done = asyncio.Event()
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, TurnDone | QuestionAsked):
+            done.set()
+
+    driver, spawner = _question_turn(tmp_path, monkeypatch, steps, emit)
+    try:
+        await driver.open()
+        await driver.send("Choose colors")
+        await asyncio.wait_for(done.wait(), HANG_GUARD_S)
+        assert isinstance(events[-1], TurnDone) and events[-1].status == "success"
+        assert not driver.pending() and not any(isinstance(e, QuestionAsked) for e in events)
+        replies = spawner.children[0].process.replayer.seen[6:]
+        assert replies == [{"id": "ask", "result": {"answers": {}}}] * (len(steps) // 2)
+    finally:
+        await driver.close()
+
+
+@pytest.mark.parametrize("end", ["interrupt", "close", "exit", "resolved", "completed"])
+async def test_codex_question_cancelled_with_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    steps = [_question(isBlocking=True)]
+    if end == "interrupt":
+        steps.extend(
+            [
+                _call(6, "turn/interrupt"),
+                _reply(6, {}),
+                _notify(
+                    "turn/completed", threadId=THREAD, turn={"id": TURN, "status": "interrupted"}
+                ),
+            ]
+        )
+    if end == "resolved":
+        steps.append(_notify("serverRequest/resolved", threadId=THREAD, requestId="ask"))
+    if end == "completed":
+        steps.append(
+            _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"})
+        )
+    events: list[Event] = []
+    asked, cancelled = asyncio.Event(), asyncio.Event()
+
+    def emit(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, QuestionAsked):
+            asked.set()
+        if isinstance(event, RequestCancelled):
+            cancelled.set()
+
+    driver, spawner = _question_turn(tmp_path, monkeypatch, steps, emit)
+    try:
+        await driver.open()
+        await driver.send("Choose colors")
+        await asyncio.wait_for(asked.wait(), HANG_GUARD_S)
+        (card,) = [event for event in events if isinstance(event, QuestionAsked)]
+        if end == "interrupt":
+            await driver.interrupt()
+        elif end == "close":
+            await driver.close()
+        elif end == "exit":
+            spawner.children[0].process.exit(1)
+        await asyncio.wait_for(cancelled.wait(), HANG_GUARD_S)
+        assert not driver.pending()
+        assert not driver.respond(card.tool_use_id, QuestionAnswer(response="Late"))
+        assert events.count(RequestCancelled(tool_use_id=card.tool_use_id)) == 1
+        assert not any(isinstance(event, RequestAnswered) for event in events)
+    finally:
+        await driver.close()
 
 
 def _command_request(cwd: Path | str, request_id: str = "command", **overrides: object) -> Entry:
@@ -500,7 +797,8 @@ async def test_codex_bot_keeps_its_prompt_and_permissions_on_start_resume_and_tu
         await driver.close()
     seen = spawner.children[0].process.replayer.seen
     launch, inventory, turn = (frame["params"] for frame in seen[index : index + 3])
-    assert launch["developerInstructions"] == prompt
+    assert launch["developerInstructions"] == prompt + " " + QUESTION_GUIDANCE
+    assert launch["config"]["features"]["default_mode_request_user_input"] is True
     assert launch["sandbox"] == ("danger-full-access" if full else "workspace-write")
     assert inventory["threadId"] == THREAD
     assert turn["input"] == [{"type": "text", "text": "Review the draft"}]
@@ -1780,6 +2078,8 @@ async def test_codex_worker_uses_only_its_folders_on_start_resume_and_turn(
         assert request["approvalsReviewer"] == reviewer
     guidance = launch["developerInstructions"]
     assert "AGENTS.md" in guidance and "Work only in the folders you can write" in guidance
+    assert QUESTION_GUIDANCE in guidance
+    assert launch["config"]["features"]["default_mode_request_user_input"] is True
     assert "push" in guidance and "publish" in guidance
     assert (f"as JSON paths: {json.dumps(roots)}" in guidance) == bool(roots)
     config = launch["config"]
@@ -1838,6 +2138,8 @@ async def test_a_codex_reader_can_only_read_on_start_resume_and_turn(
             expect({"id": "edit", "result": {"decision": "decline"}}),
             out({"id": "grant", "method": "item/permissions/requestApproval", "params": grant}),
             expect({"id": "grant", "result": {"permissions": {}}}),
+            _question(),
+            expect({"id": "ask", "result": {"answers": {}}}),
             _notify("turn/completed", threadId=THREAD, turn={"id": TURN, "status": "completed"}),
         ],
         tmp_path,
@@ -1857,7 +2159,7 @@ async def test_a_codex_reader_can_only_read_on_start_resume_and_turn(
         await asyncio.wait_for(done.wait(), HANG_GUARD_S)
     finally:
         await driver.close()
-    assert not [event for event in events if isinstance(event, PermissionRequested)]
+    assert not [event for event in events if isinstance(event, PermissionRequested | QuestionAsked)]
     seen = spawner.children[0].process.replayer.seen
     launch, _, turn = (frame["params"] for frame in seen[index : index + 3])
     assert launch["sandbox"] == "read-only" and turn["sandboxPolicy"] == READ_ONLY
@@ -1867,6 +2169,8 @@ async def test_a_codex_reader_can_only_read_on_start_resume_and_turn(
     assert "dynamicTools" not in launch
     guidance = launch["developerInstructions"]
     assert "frozen copy" in guidance and "CHANGES.diff" in guidance
+    assert QUESTION_GUIDANCE not in guidance
+    assert launch["config"]["features"]["default_mode_request_user_input"] is False
     config = launch["config"]
     assert config["mcp_servers"] == {} and config["features"]["multi_agent"] is False
     assert config["project_doc_fallback_filenames"] == []  # whatever the user's settings name

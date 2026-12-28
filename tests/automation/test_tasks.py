@@ -3355,10 +3355,11 @@ async def test_a_stop_routine_denies_a_plan_card_and_each_later_card(stack: Stac
     assert stack.answers == [STOP, STOP]
 
 
+@pytest.mark.parametrize("tool", ["AskUserQuestion", "request_user_input"])
 async def test_a_stop_routine_leaves_questions_to_the_deadline(
-    stack: Stack, monkeypatch: pytest.MonkeyPatch
+    stack: Stack, monkeypatch: pytest.MonkeyPatch, tool: str
 ) -> None:
-    """A main-agent question and a subagent's AskUserQuestion card wait as they do today."""
+    """Both question events and question tools on permission cards wait."""
     runner, routine_id = _stopping(stack)
     _ordinary(stack.rig)
     stack.script = (
@@ -3366,9 +3367,7 @@ async def test_a_stop_routine_leaves_questions_to_the_deadline(
             tool_use_id="t1",
             questions=[Question(header="Choice", question="Pick one", options=[])],
         ),
-        PermissionRequested(
-            tool_use_id="t2", kind="tool", tool="AskUserQuestion", summary="", agent="sub"
-        ),
+        PermissionRequested(tool_use_id="t2", kind="tool", tool=tool, summary="", agent="sub"),
     )
     card_sent = asyncio.Event()
     send = TurnDriver.send

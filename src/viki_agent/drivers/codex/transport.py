@@ -24,6 +24,7 @@ _MIN_VERSION = (0, 166, 0)
 MIN_VERSION = ".".join(map(str, _MIN_VERSION))
 CHUNK = 64 * 1024
 MAX_FRAME = 16 * 1024 * 1024
+QUESTION_FEATURE = "default_mode_request_user_input"
 CALL_TIMEOUT_S = 30.0
 CLOSE_GRACE_S = 3.0
 _SERVER_VERSION = re.compile(r"^\S+/(\d{1,8}\.\d{1,8}\.\d{1,8})(?:\s|$)")
@@ -56,6 +57,7 @@ class CodexRPCError(Exception):
         notify_path: Path | None = None,
         rules: tuple[_RuleSubject, Path] | None = None,
         unreadable: bool = False,
+        question_feature_refused: bool = False,
     ) -> None:
         message = _FAULT_MESSAGES[reason]
         if notify_path is not None:
@@ -76,6 +78,7 @@ class CodexRPCError(Exception):
         super().__init__(message)
         self.reason: Failure = reason
         self.code = code
+        self.question_feature_refused = question_feature_refused
         self.notify_path = notify_path
 
 
@@ -364,7 +367,18 @@ class CodexRPC:
             waiter.set_result(result)
         elif isinstance(failure, dict) and "result" not in frame:
             code = failure.get("code")
-            waiter.set_exception(CodexRPCError("refused", code=code if type(code) is int else None))
+            message = failure.get("message")
+            waiter.set_exception(
+                CodexRPCError(
+                    "refused",
+                    code=code if type(code) is int else None,
+                    question_feature_refused=(
+                        code in (-32600, -32602)
+                        and isinstance(message, str)
+                        and QUESTION_FEATURE in message
+                    ),
+                )
+            )
         else:
             raise CodexRPCError("protocol")
 

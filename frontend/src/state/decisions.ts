@@ -63,7 +63,7 @@ export function collectDecisions(
       if (!nativeRequest) continue;
       const agent = card.kind === "permission" ? card.data.agent : "";
       const actor = agent || (botNameOf?.(sessionId) ?? null);
-      const action = card.kind === "permission" ? card.data.tool : "AskUserQuestion";
+      const action = card.kind === "permission" ? card.data.tool : "Question";
       const resource =
         card.kind === "permission" ? card.data.summary : (card.data.questions[0]?.question ?? "");
       // Both providers can send file previews. Claude Code omits the provider
