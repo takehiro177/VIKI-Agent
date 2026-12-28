@@ -343,12 +343,12 @@ class Rig:
         for n in range(1, 6):
             self.trees.add(n)
 
-    def make(self, *, codex: module.AgentWorkers | None = None) -> WorkerChats:
+    def make(self, *accounts: module.AgentWorkers) -> WorkerChats:
         return WorkerChats(
             self.store, self.vaults, self.roots, self.host, self.state, self.trees,
             self.settings, self.tmp_path / "data",
             exists=lambda session_id: session_id not in self.missing,
-            agents={"claude": None} if codex is None else {"claude": None, "codex": codex},
+            agents={"claude": None, **{a.agent: a for a in accounts}},
             account_of="account of {}".format,
             copies=self.copies,
         )  # fmt: skip
@@ -455,7 +455,7 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
 
     rig.settings.worker_agent = "codex"
     rig.service = rig.make(
-        codex=module.AgentWorkers(
+        module.AgentWorkers(
             "codex",
             "scope",
             ready,
@@ -495,7 +495,7 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
 async def test_worker_without_a_launch_branch_is_refused(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    agent: Any = "antigravity"
+    agent: Any = "unlisted"
     record = replace(CLAUDE, id=agent)
     monkeypatch.setattr(module, "PROVIDERS", (*module.PROVIDERS, record))
     monkeypatch.setattr(module, "provider", lambda agent: record)
@@ -528,9 +528,7 @@ async def test_codex_probe_rechecks_admission_before_claiming(rig: Rig, changed:
         return True
 
     rig.settings.worker_agent = "codex"
-    rig.service = rig.make(
-        codex=module.AgentWorkers("codex", "scope", ready, lambda _: pytest.fail())
-    )
+    rig.service = rig.make(module.AgentWorkers("codex", "scope", ready, lambda _: pytest.fail()))
     rig.service.bind_hold(rig.hold, lambda: rig.stops)
     expected = {"agent": "worker_mode_changed", "off": "workers_off", "stop": "workers_held"}
     assert (await rig.refused(rig.start())).code == expected[changed]

@@ -258,13 +258,13 @@ def test_third_provider_cannot_attach_a_stored_codex_chat(
     rig, sid = Rig(tmp_path), ident()
     manager = rig.manager()
     monkeypatch.setattr(rig, "manager", lambda: manager)
-    monkeypatch.setattr(server, "CHAT_AGENTS", (*server.CHAT_AGENTS, "antigravity"))
+    monkeypatch.setattr(server, "CHAT_AGENTS", (*server.CHAT_AGENTS, "unlisted"))
     store = rig.state.store
     binding = store.create_provider_session(
         "codex", sid, draft_scope(rig.vault), "gpt-b", "2000-01-01", mode="full_access"
     )
     with _client(rig) as client, authed(client) as ws:
-        frame = _open(ws, sid, provider="antigravity")
+        frame = _open(ws, sid, provider="unlisted")
         assert frame["type"] == "session.open.refused"
         assert frame["data"] == {"reason": "unavailable"}
         assert manager.get(sid) is None

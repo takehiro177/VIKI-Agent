@@ -28,6 +28,6 @@ def test_a_third_agent_passes_the_same_tests(tmp_path: Path) -> None:
         ],
         cwd=Path(__file__).resolve().parents[2],
         env=env,
-        timeout=300,
+        timeout=540,  # Leave a minute for the parent before pytest's 600 s guard.
     )
     assert result.returncode == 0, result.stdout + result.stderr

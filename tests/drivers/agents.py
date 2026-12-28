@@ -83,7 +83,9 @@ RESETS_AT = 1_800_000_000
 LATE = out({"type": "fake.sleep", "s": SOON_S})
 
 Gap = Literal["record", "failure reason", "copy", "question"]
-Heard = Literal["prompt", "answer", "choice", "result", "stop", "model", "chat", "folder"]
+Heard = Literal[
+    "targets turn", "prompt", "answer", "choice", "result", "stop", "model", "chat", "folder"
+]
 Tool = Literal["command", "edit", "web", "MCP"]
 
 
@@ -321,6 +323,10 @@ class ClaudeAgent(Agent):
         if frame["type"] == "user":
             yield "prompt", frame["message"]["content"]
             yield "chat", frame["session_id"]
+            if frame.get("uuid") == STEER:
+                # A queued user message names the command, without a turn id.
+                assert frame["priority"] == "next"
+                yield "targets turn", False
         elif frame["type"] == "control_response":
             reply = frame["response"]["response"]
             if frame["response"]["request_id"].startswith("call-"):
@@ -530,6 +536,8 @@ class CodexAgent(Agent):
         if method in ("turn/start", "turn/steer"):
             yield "prompt", params["input"][0]["text"]
             yield "chat", params["threadId"]
+        if method == "turn/steer":
+            yield "targets turn", "expectedTurnId" in params
         if "model" in params:
             yield "model", params["model"]
         if "cwd" in params:

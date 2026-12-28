@@ -25,6 +25,7 @@ from starlette.testclient import TestClient
 from tests.app.test_workspaces import service_at
 from tests.conversations.test_session import Seen, interrupt_ack, interrupt_in, watch
 from tests.drivers.test_claude_app_tools import BEGIN, END, mcp, reply
+from tests.providers.sample import SampleAccount, SampleHistory, driver
 from tests.test_server import BASE, BEARER, ORIGIN, TOKEN
 from tests.workspace_code.test_workspaces_code import trusted
 from viki_agent import protection, server
@@ -38,17 +39,24 @@ from viki_agent.code.worker_chats import MSG_WORKER_FOLDER_LOST
 from viki_agent.config import Config
 from viki_agent.conversations.chat_parts import PartChange
 from viki_agent.conversations.handovers import GUIDANCE
+from viki_agent.drivers import own_chats
+from viki_agent.drivers.account import AskedAccount
 from viki_agent.drivers.base import PermissionAnswer
 from viki_agent.drivers.claude.driver import DriverConfig
 from viki_agent.drivers.codex.account import CodexAccount
-from viki_agent.drivers.provider import CHAT_AGENTS
+from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
+from viki_agent.drivers.roster import provider
 from viki_agent.events import ChatPart
 from viki_agent.session import SessionActor, SessionManager, now_iso
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import StateError
+from viki_agent.storage import ProviderSessionRow, StateError
 
 from replay import SID, Entry, FakeChild, init_frame, out, result_frame, user_in
 
+WORKERS: tuple[AgentProvider, ...] = tuple(
+    agent for agent in CHAT_AGENTS if provider(agent).worker_modes is not None
+)
 HANG_GUARD_S = 30.0
 ASKING = "22222222-2222-4222-8222-222222222222"
 WORK = "66666666-6666-4666-8666-666666666666"
@@ -127,6 +135,24 @@ class Stage:
         protection.create_private_directory(self.data)
         shutil.copyfile(Path(__file__).with_name("fake_codex.py"), self.data / "app-server")
         monkeypatch.setenv("VIKI_CODEX_CLI", sys.executable)
+        # Keep both scripted processes. Other workers use their real chat adapter over
+        # the same synthetic process and account as the provider tests.
+        self.extra = {
+            a: SampleHistory() for a in WORKERS if provider(a).own_account and a != CODEX.id
+        }
+        open_own = own_chats.open_own
+
+        def attach(
+            record: Provider, manager: SessionManager, binding: ProviderSessionRow, **how: Any
+        ) -> SessionActor:
+            if history := self.extra.get(record.id):
+                how.update(
+                    find_cli=lambda: self.root / "synthetic",
+                    driver=lambda start: driver(record.id, history, start),
+                )
+            return open_own(record, manager, binding, **how)
+
+        monkeypatch.setattr(own_chats, "open_own", attach)
         spaces = service_at(self.root, self.state().store)
         vault, _ = spaces.register_existing(str(uuid.uuid4()), str(self.vault))
         spaces.select(str(uuid.uuid4()), vault.workspace_id)
@@ -253,6 +279,8 @@ class App:
         work = {"id": WORK, "label": "Work", "folder": str(stage.work)}
         accounts = ClaudeAccounts(stage.home, [work], picks=lambda: stage.picks)
         found = Readiness(config=config, launch_id=str(uuid.uuid4()), git_available=lambda: True)
+        logins: dict[AgentProvider, AskedAccount] = {CODEX.id: CodexAccount(stage.data)}
+        logins.update({agent: SampleAccount() for agent in stage.extra})
         self.starlette = server.create_app(
             config=config,
             token=TOKEN,
@@ -260,7 +288,7 @@ class App:
             catalog=Catalog(stage.home, stage.vault, accounts.extra_homes),
             static_dir=None,
             workspaces=service_at(stage.root, self.state.store),
-            provider_accounts={"codex": CodexAccount(stage.data)},
+            provider_accounts=logins,
             agent_cli=stage.root / "viki-agent",
             readiness=found if stage.git else None,
             opener=lambda _url: None,
@@ -467,7 +495,7 @@ def test_codex_works_asks_and_its_result_is_in_the_same_reply(stage: Stage, plac
         assert env[ENV_KEY] not in turn + json.dumps(asking.process.replayer.seen)
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize("agent", WORKERS)
 def test_work_starts_while_the_app_saves(
     auto_stage: Stage, monkeypatch: pytest.MonkeyPatch, agent: str
 ) -> None:
@@ -604,7 +632,7 @@ def test_a_project_that_is_no_longer_shared_is_gone_from_the_next_message(stage:
         assert [added(process) != [] for _, process, *_ in stage.children] == [True, True, False]
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 def test_a_chat_that_is_done_does_not_hold_the_worktree_it_worked_in(
     auto_stage: Stage, agent: str
 ) -> None:
@@ -643,7 +671,7 @@ def test_codex_too_loses_a_project_that_is_no_longer_shared(stage: Stage) -> Non
 
 
 @pytest.mark.parametrize("place", ["project", "worktree"])
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 def test_work_for_one_folder_ends_with_the_share_of_its_project(
     stage: Stage, agent: str, place: str
 ) -> None:
@@ -678,7 +706,7 @@ def test_work_for_one_folder_ends_with_the_share_of_its_project(
         assert app.manager.get(child) is None
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 def test_work_goes_on_in_a_worktree_of_the_chat_when_the_chat_changes_its_agent(
     stage: Stage, agent: str
 ) -> None:
@@ -866,7 +894,10 @@ def test_an_agent_that_is_not_signed_in_is_not_offered(
     with stage.launch() as app:
         app.ask([*BEGIN, *hand_over(), END])
         assert app.tool_answer(1).startswith("Not started (agent_not_ready): Codex is not")
-        assert app.listed_tools()[0]["inputSchema"]["properties"]["agent"]["enum"] == ["claude"]
+        assert app.listed_tools()[0]["inputSchema"]["properties"]["agent"]["enum"] == [
+            "claude",
+            *stage.extra,
+        ]
         assert "permission.requested" not in app.seen[ASKING].types
 
 

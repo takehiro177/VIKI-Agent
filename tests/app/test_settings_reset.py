@@ -8,13 +8,13 @@ import pytest
 
 from tests.app.test_settings import CID_A, CID_B, CID_C, _service, _store
 from viki_agent.app import settings
+from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.state import Prefs
 from viki_agent.storage import SessionStore, StateError
 
 EXPECTED = frozenset(
     {
-        "chat.default_mode",
-        "chat.codex_mode",
+        *(record.defaults.mode for record in PROVIDERS),
         "chat.worker_mode",
         "privacy.hide_previews",
         "chat.other_sign_in",

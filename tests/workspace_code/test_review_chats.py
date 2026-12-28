@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 
-from tests.workspace_code.test_handovers import HANG_GUARD_S, Chats, patient_store
+from tests.workspace_code.test_handovers import HANG_GUARD_S, WORKERS, Chats, patient_store
 from tests.workspace_code.test_worker_chats import (
     CALLER,
     PROJECT,
@@ -29,10 +29,13 @@ from viki_agent.code.review_folders import ReviewFolders
 from viki_agent.code.session_roots import NamedFolder
 from viki_agent.code.worker_chats import Cleared, Role
 from viki_agent.drivers.base import StartError
-from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
+from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import provider
 from viki_agent.session import FolderLost, ReaderLaunch
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionRootRow, SessionStore, StateError
+
+READERS = tuple(agent for agent in WORKERS if provider(agent).reader_mode is not None)
 
 
 class Copier:
@@ -110,7 +113,7 @@ class Host(FakeHost):
 
     def _made(self, session_id: str) -> FakeSession:
         service = self.reviews.service
-        reads = self.reviews.store.provider_session(session_id, "codex") is not None
+        reads = self.reviews.store.provider_session(session_id) is not None
         actor = Reviewer(session_id, service.reading if reads else service.launch)
         self.actors[session_id] = actor
         return actor
@@ -151,8 +154,8 @@ class Reviews(Chats):
     async def reviewed(self, agent: AgentProvider = "claude") -> str:
         """A review that has given its first result."""
         child = (await self.ask(agent, role="review")).child
-        if agent == "codex":  # Codex names its thread with the first message
-            self.store.bind_provider_thread("codex", child, "thread")
+        if provider(agent).own_account:
+            self.store.bind_provider_thread(agent, child, "thread")
         self.turn(child, "One fault.")
         await self.settle()
         return child
@@ -210,7 +213,7 @@ async def test_a_review_starts_on_a_copy_in_the_one_mode_that_only_reads(
     assert reviews.asks() == [("toolu_1", None, copy_time(1), None)]
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", READERS)
 async def test_a_review_of_a_named_folder_copies_that_one_each_time(
     reviews: Reviews, agent: AgentProvider
 ) -> None:
@@ -238,8 +241,8 @@ async def test_a_review_of_a_named_folder_copies_that_one_each_time(
     assert (checked.folder, reviews.copier.looked) == (path, [path])
 
     child = (await reviews.ask(agent, role="review", folder=str(path))).child
-    if agent == "codex":
-        reviews.store.bind_provider_thread("codex", child, "thread")
+    if provider(agent).own_account:
+        reviews.store.bind_provider_thread(agent, child, "thread")
     reviews.turn(child, "One fault.")
     await reviews.settle()
     await reviews.follow_up()
@@ -267,7 +270,7 @@ async def test_ordinary_work_reads_no_copy(reviews: Reviews) -> None:
     assert reviews.copier.made == [] and [row.role for row in rows(reviews.store)] == ["work"]
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", READERS)
 async def test_a_chat_in_plan_can_ask_for_a_check(reviews: Reviews, agent: AgentProvider) -> None:
     """The asking chat's mode limits what the other one may change, and this one changes nothing.
     What the owner agrees to is that the other agent reads the folder."""
@@ -309,7 +312,7 @@ async def test_the_copy_is_of_the_asking_chats_folder_from_its_worktrees_start(
     assert ("continue_in", CALLER) not in [entry[:2] for entry in reviews.order]
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", READERS)
 async def test_a_follow_up_reads_the_folder_as_it_is_then(
     reviews: Reviews, agent: AgentProvider
 ) -> None:
@@ -330,7 +333,7 @@ async def test_a_follow_up_reads_the_folder_as_it_is_then(
     assert len(reviews.copier.made) == 2
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", READERS)
 async def test_a_chat_opened_again_gets_a_new_copy_before_it_starts(
     reviews: Reviews, agent: AgentProvider
 ) -> None:
@@ -371,7 +374,7 @@ async def test_a_reply_that_runs_keeps_the_copy_it_reads(reviews: Reviews) -> No
     assert len(reviews.copier.made) == 1
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", READERS)
 async def test_a_check_that_no_copy_can_be_made_for_is_refused_before_the_user_is_asked(
     reviews: Reviews, agent: AgentProvider
 ) -> None:
@@ -388,7 +391,7 @@ async def test_a_check_that_no_copy_can_be_made_for_is_refused_before_the_user_i
 
 
 @pytest.mark.parametrize("code", ["no_history", "submodule", "too_large", "git_failed"])
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", READERS)
 async def test_without_a_copy_nothing_is_asked_and_the_reason_is_told(
     reviews: Reviews, agent: AgentProvider, code: str
 ) -> None:

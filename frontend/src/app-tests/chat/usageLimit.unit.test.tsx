@@ -11,7 +11,7 @@ import {
   ProfileLaunchApiError,
 } from "../../clients/profiles/profileLaunchApi";
 import { t, tf } from "../../i18n/t";
-import type { AgentProvider, Envelope, EventMap } from "../../protocol";
+import type { Envelope, EventMap } from "../../protocol";
 import type { VaultExcerptPart } from "../../state/excerptApi";
 import { serializeLayout } from "../../state/paneFormat";
 import { moveTab, openTab, singlePane } from "../../state/panes";
@@ -84,7 +84,7 @@ interface Setup {
   noWords?: boolean;
 }
 
-async function stopped(agent: AgentProvider, setup: Setup = {}) {
+async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
   if (setup.beside) {
@@ -314,10 +314,10 @@ async function stopped(agent: AgentProvider, setup: Setup = {}) {
 const OTHER = { codex: "Claude Code", claude: "Codex" } as const;
 /** The mode that a new session of the other agent starts in. */
 const MODE = { codex: "Manual", claude: "Full access" } as const;
-const goesOn = (agent: AgentProvider) =>
+const goesOn = (agent: keyof typeof OTHER) =>
   tf("chat.agent.next_mode", { agent: OTHER[agent], mode: MODE[agent] });
 const panes = () => [...document.querySelectorAll<HTMLElement>("section.conversation.pane")];
-const button = (agent: AgentProvider) =>
+const button = (agent: keyof typeof OTHER) =>
   screen.findByRole("button", { name: `Continue with ${OTHER[agent]}` }, wait);
 const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 

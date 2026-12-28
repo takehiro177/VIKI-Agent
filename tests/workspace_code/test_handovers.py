@@ -7,6 +7,7 @@ import asyncio
 import threading
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -52,8 +53,13 @@ from viki_agent.storage import ProviderSessionRow, SessionRootRow, SessionStore,
 HANG_GUARD_S = 30.0  # a guard on waits that end in milliseconds, not a work bound
 
 
+WORKERS: tuple[AgentProvider, ...] = tuple(
+    agent for agent in CHAT_AGENTS if provider(agent).worker_modes is not None
+)
+
+
 class Chats(Rig):
-    """The worker rig with both agents ready, an asking chat in auto mode, and the handovers."""
+    """All workers ready, an asking chat in auto mode, and the handovers."""
 
     def __init__(self, store: SessionStore, tmp_path: Path) -> None:
         super().__init__(store, tmp_path)
@@ -76,8 +82,8 @@ class Chats(Rig):
         async def ready() -> bool:
             return self.ready
 
-        def attach(session_id: str) -> FakeSession:
-            binding = self.store.provider_session(session_id, "codex")
+        def attach(agent: AgentProvider, session_id: str) -> FakeSession:
+            binding = self.store.provider_session(session_id, agent)
             assert binding is not None
             self.bindings.append(binding)
             return self.host.open(session_id, profile=False, agent_cli=False)
@@ -86,8 +92,12 @@ class Chats(Rig):
             self.asked.append(session_id)
             return self.transcripts[session_id]
 
-        self.codex = AgentWorkers("codex", "scope", ready, attach)
-        self.service: WorkerChats = self.make(codex=self.codex)
+        accounts = [
+            AgentWorkers(agent, "scope", ready, partial(attach, agent))
+            for agent in WORKERS
+            if provider(agent).own_account
+        ]
+        self.service: WorkerChats = self.make(*accounts)
         self.service.bind_hold(self.hold, lambda: self.stops, self.plan_of)
         self.returns = HandoverReturns(
             chat=lambda session_id: self.asking.get(session_id),
@@ -704,7 +714,7 @@ async def test_before_claude_code_reported_its_plan_a_codex_chat_asks_the_owner(
     assert await chats.refusal(chats.ask(caller=caller)) == "held"
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 async def test_a_handed_over_chat_hands_over_nothing(chats: Chats, agent: AgentProvider) -> None:
     child = (await chats.ask(agent)).child
     assert await chats.refusal(chats.ask(caller=child)) == "not_allowed"
@@ -918,9 +928,10 @@ async def test_a_mode_lowered_while_a_start_is_prepared_holds_it(chats: Chats) -
         chats.mode("manual")  # during the look at Codex's account
         return True
 
-    assert chats.codex is not None
     agents = dict(chats.service._agents)
-    agents["codex"] = replace(chats.codex, ready=ready)
+    codex = agents["codex"]
+    assert codex is not None
+    agents["codex"] = replace(codex, ready=ready)
     chats.service._agents = agents
     assert await chats.refusal(chats.ask("codex")) == "mode_changed"
     assert rows(chats.store) == [] and not chats.host.actors
@@ -1072,7 +1083,7 @@ async def test_the_other_chat_runs_in_the_asking_chats_folder(chats: Chats) -> N
     assert row_view(worker, chats.actor(child), None)["worktree_id"] is None
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 async def test_the_other_chat_gets_the_asking_chats_other_folders(
     chats: Chats, agent: AgentProvider
 ) -> None:
@@ -1085,7 +1096,7 @@ async def test_the_other_chat_gets_the_asking_chats_other_folders(
     )
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 async def test_work_for_one_folder_is_recorded_there(chats: Chats, agent: AgentProvider) -> None:
     tree = NamedFolder(PROJECT, tree_id(1), chats.tmp_path / "tree")
     found = str(tree.path)
@@ -1109,7 +1120,7 @@ async def test_a_folder_that_went_after_the_owner_agreed_starts_nothing(
     assert chats.handovers.views(CALLER) == [] and rows(chats.store) == []
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 @pytest.mark.parametrize("now", [None, NamedFolder(PROJECT, None, Path("project"))])
 async def test_a_chat_loses_the_one_folder_it_was_given_with_the_chat_that_asked(
     chats: Chats, agent: AgentProvider, now: NamedFolder | None
@@ -1119,8 +1130,8 @@ async def test_a_chat_loses_the_one_folder_it_was_given_with_the_chat_that_asked
     tree = NamedFolder(PROJECT, tree_id(1), Path(path))
     chats.roots.folders = {path: tree}
     child = (await chats.ask(agent, folder=path)).child
-    if agent == "codex":
-        chats.store.bind_provider_thread("codex", child, "thread")
+    if provider(agent).own_account:
+        chats.store.bind_provider_thread(agent, child, "thread")
     _runs_in(chats, child, tree_id(1))
     [worker] = rows(chats.store)
     checks = [

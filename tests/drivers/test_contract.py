@@ -484,6 +484,7 @@ async def test_a_message_to_a_working_agent_joins_its_turn_or_is_refused(
         assert (await run.until(TurnDone)).status == "success"
         assert run.of(SteerEnded) == ended and isinstance(run.events[-1], TurnDone)
         assert run.heard("prompt") == ["Review the plan", "Check the dates too"]
+        assert run.heard("targets turn") == [provider(agent.name).steers_by_turn]
 
 
 @offering("copy")

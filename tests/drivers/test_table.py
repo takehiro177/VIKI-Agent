@@ -26,11 +26,20 @@ from viki_agent.drivers.base import (
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.codex.record import CODEX
 from viki_agent.drivers.provider import BotLaunch, ModeReach, Provider
-from viki_agent.drivers.roster import PROVIDERS
+from viki_agent.drivers.roster import PROVIDERS, provider
 
 WINDOW = Path(__file__).resolve().parents[2] / "frontend/src/state/chatAgents.ts"
 REACHES = get_args(ModeReach)  # lowest first
-CLAIMS = ("images", "detailedContext", "mcp", "skills", "modeRestarts", "fork")
+CLAIMS = (
+    "images",
+    "detailedContext",
+    "mcp",
+    "skills",
+    "modeRestarts",
+    "fork",
+    "transcriptSearch",
+    "connectedModels",
+)
 
 
 def window_row(agent: type[Agent]) -> dict[str, Any]:
@@ -43,7 +52,10 @@ def window_row(agent: type[Agent]) -> dict[str, Any]:
 
 
 def row_faults(agent: type[Agent], row: dict[str, Any]) -> set[str]:
+    own = provider(agent.name).own_account
     holds = {
+        "transcriptSearch": row["transcriptSearch"] is (not own),
+        "connectedModels": row["connectedModels"] is (not own),
         "images": row["images"] is (TurnInputDriver in agent.offers),
         "detailedContext": row["detailedContext"] is (ContextDriver in agent.offers),
         "mcp": (row["mcp"] == "folder") is (McpControlDriver in agent.offers),

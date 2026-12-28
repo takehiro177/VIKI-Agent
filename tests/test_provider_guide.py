@@ -7,11 +7,12 @@ import tomllib
 from dataclasses import fields
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import get_args, is_protocol
+from typing import get_args, get_type_hints, is_protocol
 
 from tests.drivers.agents import Gap
 from viki_agent import catalog, events
 from viki_agent.drivers import base
+from viki_agent.drivers.account import AccountStatus
 from viki_agent.drivers.own_chats import OwnStart
 from viki_agent.drivers.provider import CHAT_AGENTS, BotLaunch, Provider
 
@@ -104,6 +105,9 @@ def test_the_guide_names_nothing_that_is_gone() -> None:
     tests.update(_functions(ROOT / "tests/test_provider_seams.py"))
     names = {"None", "null", "<id>", str(events.RateLimit.resets_at)}
     names.update(get_args(events.ErrorCode))
+    names.update(get_args(get_type_hints(AccountStatus)["state"]))
+    transport = (SERVER / "drivers/codex/transport.py").read_text(encoding="utf-8")
+    names.update(re.findall(r'env\["(\w+)"\]', transport))
     names.update(get_args(catalog._ChainStatus))
     names.update(get_args(Gap))
     names.update(

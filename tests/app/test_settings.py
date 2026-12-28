@@ -30,7 +30,8 @@ from viki_agent.app.settings import (
 from viki_agent.drivers import roster
 from viki_agent.drivers.codex import DEFAULT_CODEX_MODE
 from viki_agent.drivers.codex.record import CODEX
-from viki_agent.drivers.provider import ChatDefaults
+from viki_agent.drivers.provider import CHAT_AGENTS, ChatDefaults
+from viki_agent.drivers.roster import provider
 from viki_agent.state import AppState, Prefs, user_defaults
 from viki_agent.storage import SessionStore, StateError
 from viki_agent.voice import voice_models, voicebox_http
@@ -249,7 +250,9 @@ def test_worker_agent_needs_owner_approval_and_only_sets_the_next_worker(tmp_pat
 
     key = "chat.worker_agent"
     spec = KEYS[key]
-    assert (spec.kind, spec.allowed, spec.default) == ("enum", ("claude", "codex"), "claude")
+    workers = tuple(a for a in CHAT_AGENTS if provider(a).worker_modes is not None)
+    assert {"claude", "codex"} <= set(workers)
+    assert (spec.kind, spec.allowed, spec.default) == ("enum", workers, "claude")
     assert (spec.applies, spec.personal) == ("next_session", False)
     assert key not in CHANGE_SETTINGS
     assert key in SAFETY_SETTINGS

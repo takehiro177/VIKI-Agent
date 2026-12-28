@@ -37,7 +37,7 @@ export const SAMPLE_ROW = {
     effort: "chat.codex_effort",
   },
   images: true,
-  transcriptSearch: true,
+  transcriptSearch: false,
   connectedModels: false,
   fork: false,
   profiles: false,

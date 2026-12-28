@@ -159,7 +159,7 @@ def test_every_permission_mode_has_a_reach() -> None:
 
 def test_an_unknown_provider_is_refused_never_run_as_claude() -> None:
     with pytest.raises(AssertionError):
-        roster.provider("antigravity")  # pyright: ignore[reportArgumentType]
+        roster.provider("unlisted")  # pyright: ignore[reportArgumentType]
 
 
 def test_both_sides_name_the_same_providers() -> None:

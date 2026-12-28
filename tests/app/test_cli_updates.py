@@ -8,7 +8,7 @@ import logging
 import os
 import sys
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,8 @@ from viki_agent.app.cli_updates import CliUpdates, cli_update_routes, fetch_late
 from viki_agent.app.diagnostics import Readiness
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.codex import cli as codex_cli
-from viki_agent.drivers.provider import AgentProvider, Cli
+from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Cli
 
 HANG_GUARD_S = 30
 BASE = "http://127.0.0.1:8765"
@@ -128,8 +129,14 @@ async def _finished(updates: CliUpdates) -> dict[str, dict[str, Any]]:
 
 
 def _rows(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    assert [row["id"] for row in document["agents"]] == ["claude", "codex"]
-    return {row["id"]: row for row in document["agents"]}
+    assert tuple(row["id"] for row in document["agents"]) == CHAT_AGENTS
+    # The rig installs only these two. Every other CLI must stay missing and idle.
+    rows = {row["id"]: row for row in document["agents"]}
+    for agent in CHAT_AGENTS:
+        if agent not in (CLAUDE.id, CODEX.id):
+            assert rows.pop(agent) == asdict(cli_updates.CliRow(agent))
+    assert list(rows) == ["claude", "codex"]
+    return rows
 
 
 def test_the_sdk_copy_is_never_the_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

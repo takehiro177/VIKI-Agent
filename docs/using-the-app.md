@@ -1583,7 +1583,8 @@ nothing unless noted:
 - **The merge could not be aborted.**
 - **A Bot's copy changes only through its Bot.**
 
-A chat can read and change the same state with `viki-agent` commands:
+A Claude Code chat you opened in the VIKI Agent window can read and change the same state
+with these `viki-agent` commands.
 
 ```text
 viki-agent project health <slug> | project fetch <slug>
