@@ -504,7 +504,7 @@ test("an owned manual routine uses locked setup, rehearsal and Test-before-Enabl
     const detail = page.locator(".bots-routines .routine-detail");
     await detail.getByRole("heading", { name: "Bot owned check", exact: true }).waitFor();
     expect(await detail.getByRole("button", { name: "Enable", exact: true }).count()).toBe(0);
-    await detail.getByRole("button", { name: "Test run", exact: true }).click();
+    await detail.getByRole("button", { name: "Run now", exact: true }).click();
     await detail.getByRole("button", { name: "Enable", exact: true }).waitFor();
     await detail.getByRole("button", { name: "Enable", exact: true }).click();
     await detail.getByRole("button", { name: "Pause", exact: true }).waitFor();

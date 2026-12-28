@@ -556,6 +556,22 @@ describe("RoutineEditor", () => {
     expect(documentAt(api.revise, 0, 3).schedule.days).toEqual([1, 7]);
   });
 
+  test("monthly starts with no day, never inheriting weekdays, and sends the ticked days", async () => {
+    const { api } = await setup({
+      initial: detail({ document: savedDocument({ kind: "weekly", days: [1, 2] }) }),
+    });
+    fireEvent.click(screen.getByLabelText("Monthly"));
+    await save();
+    expect(screen.getByRole("alert").textContent).toBe("Check your input: Days");
+    fireEvent.click(screen.getByLabelText("31"));
+    fireEvent.click(screen.getByLabelText("15"));
+    await save();
+    expect(documentAt(api.revise, 0, 3).schedule).toMatchObject({
+      kind: "monthly",
+      days: [15, 31],
+    });
+  });
+
   test("adds and removes times, at most four, at least one", async () => {
     await setup();
     const add = screen.getByRole("button", { name: "Add a time" }) as HTMLButtonElement;

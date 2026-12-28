@@ -255,7 +255,7 @@ describe("empty and error", () => {
 describe("run now", () => {
   const active = { attempt_id: "a", session_id: "s1", state: "running", stop_by: null };
 
-  test("offered for enabled and paused with no active run; not for a draft or an active run", () => {
+  test("offered for every state with no active run", () => {
     show(
       snap([
         item({ name: "en", state: "enabled" }),
@@ -269,7 +269,7 @@ describe("run now", () => {
     );
     expect(screen.getByRole("button", { name: "Run en now" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run pa now" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Run dr now" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Run dr now" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Run ac now" })).toBeNull();
   });
 

@@ -84,8 +84,9 @@ interface Form {
 
 const PREVIEW_DELAY_MS = 300;
 const MAX_TIMES = 4;
-const KINDS: readonly Kind[] = ["manual", "daily", "weekly"];
+const KINDS: readonly Kind[] = ["manual", "daily", "weekly", "monthly"];
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
+const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => index + 1);
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const SEAT_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -158,7 +159,10 @@ function toDocument(form: Form): RoutineDocument {
     schedule: {
       kind: form.kind,
       times: manual ? [] : [...new Set(form.times)].sort(),
-      days: form.kind === "weekly" ? [...new Set(form.days)].sort((a, b) => a - b) : [],
+      days:
+        form.kind === "weekly" || form.kind === "monthly"
+          ? [...new Set(form.days)].sort((a, b) => a - b)
+          : [],
       timezone: manual ? null : form.timezone,
       start_date: manual || !form.startDate ? null : form.startDate,
       end_date: manual || !form.endDate ? null : form.endDate,
@@ -206,7 +210,8 @@ function invalidField(doc: RoutineDocument): Field | null {
   if (schedule.kind !== "manual") {
     if (!inRange(schedule.times.length, 1, MAX_TIMES) || !schedule.times.every(isTime))
       return "times";
-    if (schedule.kind === "weekly" && schedule.days.length === 0) return "days";
+    const needsDays = schedule.kind === "weekly" || schedule.kind === "monthly";
+    if (needsDays && schedule.days.length === 0) return "days";
     if (!schedule.timezone) return "timezone";
     if (schedule.start_date && !DATE_PATTERN.test(schedule.start_date)) return "start_date";
     if (schedule.end_date && !DATE_PATTERN.test(schedule.end_date)) return "end_date";
@@ -498,7 +503,11 @@ export function RoutineEditor({
         [
           t("routines.editor.days"),
           reviewed.document.schedule.days
-            .map((day) => t(`routines.editor.day_${day}` as Key))
+            .map((day) =>
+              reviewed.document.schedule.kind === "monthly"
+                ? String(day)
+                : t(`routines.editor.day_${day}` as Key),
+            )
             .join(", "),
         ],
         [t("routines.editor.timezone"), reviewed.document.schedule.timezone ?? ""],
@@ -522,7 +531,7 @@ export function RoutineEditor({
       <h2>{title}</h2>
       {saveBlocked ? <p role="alert">{saveBlocked}</p> : null}
       {owner ? <p className="routine-editor-note">{`Bot owner: ${owner.botName}`}</p> : null}
-      {initial?.state === "tested" ? (
+      {initial?.state === "tested" && form.kind !== "manual" ? (
         <p className="routine-editor-note">{t("routines.editor.retest")}</p>
       ) : null}
       {initial?.state === "enabled" ? (
@@ -611,7 +620,7 @@ export function RoutineEditor({
                     type="radio"
                     name="routine-kind"
                     checked={form.kind === kind}
-                    onChange={() => change({ kind })}
+                    onChange={() => change({ kind, days: [] })}
                   />{" "}
                   {t(`routines.editor.kind_${kind}`)}
                 </label>
@@ -664,6 +673,22 @@ export function RoutineEditor({
                         {t(`routines.editor.day_${day}`)}
                       </label>
                     ))}
+                  </fieldset>
+                ) : null}
+                {form.kind === "monthly" ? (
+                  <fieldset className="routine-editor-days routine-editor-monthdays">
+                    <legend className="lbl">{t("routines.editor.month_days")}</legend>
+                    {MONTH_DAYS.map((day) => (
+                      <label key={day}>
+                        <input
+                          type="checkbox"
+                          checked={form.days.includes(day)}
+                          onChange={(event) => toggleDay(day, event.target.checked)}
+                        />{" "}
+                        {day}
+                      </label>
+                    ))}
+                    <p className="routine-editor-note">{t("routines.editor.month_days_note")}</p>
                   </fieldset>
                 ) : null}
                 <label className="routine-editor-field">

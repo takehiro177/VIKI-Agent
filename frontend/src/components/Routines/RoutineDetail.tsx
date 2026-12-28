@@ -44,11 +44,11 @@ export interface RoutineDetailProps {
   confirm?(message: string): boolean;
 }
 
-type Action = "edit" | "test" | "enable" | "pause" | "run_now" | "archive";
+type Action = "edit" | "enable" | "pause" | "run_now" | "archive";
 
 const ACTIONS: Record<RoutineDetailData["state"], Action[]> = {
-  draft: ["edit", "test", "archive"],
-  tested: ["edit", "enable", "test", "archive"],
+  draft: ["edit", "run_now", "archive"],
+  tested: ["edit", "enable", "run_now", "archive"],
   enabled: ["edit", "pause", "run_now", "archive"],
   paused: ["edit", "enable", "run_now", "archive"],
   archived: [],
@@ -108,8 +108,7 @@ export function RoutineDetail({
 
   async function act(action: Exclude<Action, "edit">, current: RoutineDetailData): Promise<void> {
     if (action === "archive" && !confirm(t("routines.action.archive_confirm"))) return;
-    const revision =
-      action === "test" || action === "run_now" ? current.current_revision : current.state_revision;
+    const revision = action === "run_now" ? current.current_revision : current.state_revision;
     const key = `${action}:${current.routine_id}:${revision}`;
     let id = commandIds.current.get(key);
     if (id === undefined) {
@@ -120,7 +119,7 @@ export function RoutineDetail({
     setAccepted(false);
     setFailed(null);
     try {
-      if (action === "test" || action === "run_now") {
+      if (action === "run_now") {
         const started = await api.run(current.routine_id, id, revision);
         if (started.ended) {
           // The answer to an earlier press was lost and its run is over: this press asks for a new
@@ -163,6 +162,8 @@ export function RoutineDetail({
   if (!detail) return <Loading>{t("routines.loading")}</Loading>;
 
   const runs = openRuns(detail);
+  // A manual routine has no schedule to turn on or off.
+  const manual = detail.document.schedule.kind === "manual";
   return (
     <section className="routine-detail">
       {loadError && readFailure}
@@ -175,7 +176,7 @@ export function RoutineDetail({
       </p>
       <div className="routine-detail-actions">
         {ACTIONS[detail.state].map((action) =>
-          action === "edit" ? (
+          manual && (action === "enable" || action === "pause") ? null : action === "edit" ? (
             <button key={action} type="button" className="btn alt" onClick={() => onEdit(detail)}>
               {t("routines.action.edit")}
             </button>
@@ -192,6 +193,9 @@ export function RoutineDetail({
           ),
         )}
       </div>
+      {detail.state === "draft" && !manual ? (
+        <p className="routines-note">{t("routines.action.run_first")}</p>
+      ) : null}
       {accepted ? <p role="status">{t("routines.action.accepted")}</p> : null}
       {failed && "blockers" in failed ? (
         <div role="alert">

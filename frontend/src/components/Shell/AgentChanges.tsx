@@ -79,7 +79,12 @@ function scheduleText(schedule: ScheduleSummary): string {
   if (schedule.kind === "manual") return "Manual only";
   const at = schedule.times.length > 0 ? ` at ${schedule.times.join(", ")}` : "";
   const timezone = schedule.timezone ? `, ${schedule.timezone}` : "";
-  const label = schedule.kind === "daily" ? "Daily" : dayList(schedule.days) || "Weekly";
+  const label =
+    schedule.kind === "daily"
+      ? "Daily"
+      : schedule.kind === "monthly"
+        ? `Monthly on day ${schedule.days.join(", ")}`
+        : dayList(schedule.days) || "Weekly";
   return `${label}${at}${timezone}`;
 }
 

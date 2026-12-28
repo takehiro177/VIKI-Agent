@@ -12,7 +12,7 @@ import "./RoutinePreview.css";
 
 export interface RoutinePreviewProps {
   preview: RoutinePreviewData;
-  kind: "manual" | "daily" | "weekly";
+  kind: "manual" | "daily" | "weekly" | "monthly";
   stale?: boolean;
   collapsePrompt?: boolean;
   /** A saved routine's state. Only an enabled one is planned, and an archived one never again. */
