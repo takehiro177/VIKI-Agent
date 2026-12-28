@@ -68,8 +68,8 @@ Not sure what to ask? Start with one of these, in your own words:
 - "We decided to release on Tuesdays, because support is short-staffed on Mondays. Record it so nobody has to ask again."
 - "Draft a note about today's meeting, and show it to me before you save it."
 - In a project: "Explain how this project is organized, then suggest one small improvement."
-- In a project, with both agents set up, ask a Claude Code chat: "Have Codex check my change."
 - "Plan how to tidy up my notes folder, and wait for my go-ahead before changing anything."
+- In a project, with both agents set up, ask a Claude Code chat: "Have Codex check my change."
 
 ## Common questions
 

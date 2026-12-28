@@ -28,12 +28,12 @@
     <nav class="side-nav" aria-label="Guide sections">
       <a href="#overview">Overview</a>
       <a href="#vision">Why decisions</a>
-      <a href="#together">Claude Code and Codex</a>
       <a href="#memory">Collective memory</a>
       <a href="#intelligence">Decision intelligence</a>
       <a href="#execution">Proactive execution</a>
       <a href="#proactive">Your boundaries</a>
       <a href="#agents">Agents and models</a>
+      <a href="#together">Claude Code and Codex</a>
       <a href="#start">Install and launch</a>
       <a href="#privacy">Your data</a>
       <a href="#library">All guides</a>
@@ -77,52 +77,6 @@
           </article>
         </div>
         <figure class="line-figure"><div class="line-scroll" tabindex="0" role="region" aria-label="VIKI workflow diagram"><img src="assets/diagrams/factory-line.svg" alt="People share one VIKI vault through Git. The Decision Engine reads active project titles and due tasks from the vault, works out the next step, then suggests, plans or starts it. The Chief Bot assigns a Kanban card to a specialist Bot, which can use the knowledge and decisions in the vault. The Verifier Bot checks each requirement and sends gaps back to the specialist. VIKI Agent runs the saved proof command before and after an authorized merge. Your answers go back into the vault." width="968" height="470"></div><figcaption><a href="manual/docs/bots.html#verifier">Verifier</a> explains what you authorize before VIKI Agent merges anything. <a href="manual/docs/concepts.html#the-vision">The vision</a> lists what VIKI Agent does today.</figcaption></figure>
-      </section>
-
-      <section class="chapter" id="together" aria-labelledby="together-title">
-        <div class="section-heading"><h2 id="together-title">Claude Code and Codex together</h2><p class="lead">Hand work from one agent to the other, have one check what the other wrote, or change agents in the middle of a chat.</p><p class="note">These scripted examples use sample data.</p></div>
-        <div class="features">
-          <article class="feature" id="feature-hand-work">
-            <div class="feature-copy">
-            <h3>Hand work to the other agent</h3>
-            <p>Ask a Claude Code chat to have Codex write the tests, or ask a Codex chat to bring in Claude Code. Your chat’s agent hands that part over, goes on with its own part and uses the result. A card with both logos shows the other agent’s newest step. Answer its questions there, or open its chat beside yours.</p>
-            <a href="manual/docs/using-the-app.html#hand-work-to-another-agent">Hand work to another agent</a>
-            </div>
-            <figure class="feature-shot"><img src="assets/readme-features/handover.poster.jpg" alt="A Claude Code chat is asked to fix a retry and have Codex write the timeout test. A finished card with both logos shows Codex's result, and Claude Code's answer uses it." width="960" height="600" loading="lazy"></figure>
-          </article>
-          <article class="feature" id="feature-check-by-the-other-agent">
-            <div class="feature-copy">
-            <h3>A check by the other agent</h3>
-            <p>Ask your chat to have its change checked, for example “Have Codex check my change”. The agent that did not write it reads a copy of the folder, with the change as one diff, reports what it finds and can change nothing.</p>
-            <a href="manual/docs/using-the-app.html#have-a-change-checked">Have a change checked</a>
-            </div>
-            <figure class="feature-shot"><img src="assets/readme-features/second-look.poster.jpg" alt="A user asks to have Codex check a change to the loader. The card says Reads a copy, and the reply reports one problem Codex found in ingest/loader.py." width="960" height="600" loading="lazy"></figure>
-          </article>
-          <article class="feature" id="feature-one-chat-two-agents">
-            <div class="feature-copy">
-            <h3>One chat, two agents</h3>
-            <p>Change between Claude Code and Codex without starting over. It stays one chat, a line shows where the agent changed, and the next agent gets what it has not seen. When an agent stops at its usage limit, one button moves the chat to the other.</p>
-            <a href="manual/docs/using-the-app.html#choose-an-agent">Choose an agent</a>
-            </div>
-            <figure class="feature-shot"><img src="assets/readme-features/one-chat.poster.jpg" alt="One chat answered by Claude Code and then by Codex. A line shows where the agent changed, each reply names its agent, and the sidebar row carries both logos." width="960" height="600" loading="lazy"></figure>
-          </article>
-          <article class="feature" id="feature-worker-chats">
-            <div class="feature-copy">
-            <h3>Worker chats</h3>
-            <p>An ordinary Claude Code chat can split a change across up to three workers at once, each in its own worktree, then read their results. In <strong>Settings › Chat › Worker chats</strong>, choose <strong>Claude Code</strong> or <strong>Codex</strong> for new workers and set <strong>Hand work to other agents</strong> to <strong>Ask</strong> or <strong>Auto</strong>.</p>
-            <a href="manual/docs/decision-engine.html#chats-viki-starts">Worker chats</a>
-            </div>
-            <figure class="feature-shot"><img class="clip" src="assets/readme-features/workers.webp" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="960" height="600" loading="lazy"><img class="clip-still" src="assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="960" height="600" loading="lazy"></figure>
-          </article>
-          <article class="feature" id="feature-between-chats">
-            <div class="feature-copy">
-            <h3>Between chats</h3>
-            <p>Tell a chat what another one should do, for example “Tell the release chat to rebase on main”. A card shows the whole message, and one click sends it. <strong>Between chats</strong>, in the right sidebar’s <strong>Home</strong> tab, lists the newest messages your chats received from other Claude Code sessions.</p>
-            <a href="manual/docs/using-the-app.html#send-another-chat-a-message">Send another chat a message</a> · <a href="manual/docs/using-the-app.html#between-chats">Between chats</a>
-            </div>
-            <figure class="feature-shot"><img src="assets/readme-features/between-chats.poster.jpg" alt="Between chats shows three messages about the timeout, the regression test and the cause of duplicate rows." width="960" height="600" loading="lazy"></figure>
-          </article>
-        </div>
       </section>
 
       <section class="chapter" id="memory" aria-labelledby="memory-title">
@@ -292,6 +246,52 @@
             <a href="manual/docs/using-the-app.html#tabs-and-panes">Tabs and panes</a>
             </div>
             <figure class="feature-shot"><img class="clip" src="assets/readme-features/panes.webp" alt="Two chats appear side by side, one checking the retry fix and the other drafting the release notes." width="960" height="600" loading="lazy"><img class="clip-still" src="assets/readme-features/panes.poster.jpg" alt="Two chats appear side by side, one checking the retry fix and the other drafting the release notes." width="960" height="600" loading="lazy"></figure>
+          </article>
+        </div>
+      </section>
+
+      <section class="chapter" id="together" aria-labelledby="together-title">
+        <div class="section-heading"><h2 id="together-title">Claude Code and Codex together</h2><p class="lead">Hand work from one agent to the other, have one check what the other wrote, or change agents in the middle of a chat.</p></div>
+        <div class="features">
+          <article class="feature" id="feature-hand-work">
+            <div class="feature-copy">
+            <h3>Hand work to the other agent</h3>
+            <p>Ask a Claude Code chat to have Codex write the tests, or ask a Codex chat to bring in Claude Code. Your chat’s agent hands that part over, goes on with its own part and uses the result. A card with both logos shows the other agent’s newest step. Answer its questions there, or open its chat beside yours.</p>
+            <a href="manual/docs/using-the-app.html#hand-work-to-another-agent">Hand work to another agent</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/handover.poster.jpg" alt="A Claude Code chat is asked to fix a retry and have Codex write the timeout test. A finished card with both logos shows Codex's result, and Claude Code's answer uses it." width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-check-by-the-other-agent">
+            <div class="feature-copy">
+            <h3>A check by the other agent</h3>
+            <p>Ask your chat to have its change checked, for example “Have Codex check my change”. The agent that did not write it reads a copy of the folder, with the change as one diff, reports what it finds and can change nothing.</p>
+            <a href="manual/docs/using-the-app.html#have-a-change-checked">Have a change checked</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/second-look.poster.jpg" alt="A user asks to have Codex check a change to the loader. The card says Reads a copy, and the reply reports one problem Codex found in ingest/loader.py." width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-one-chat-two-agents">
+            <div class="feature-copy">
+            <h3>One chat, two agents</h3>
+            <p>Change between Claude Code and Codex without starting over. It stays one chat, a line shows where the agent changed, and the next agent gets what it has not seen. When an agent stops at its usage limit, one button moves the chat to the other.</p>
+            <a href="manual/docs/using-the-app.html#choose-an-agent">Choose an agent</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/one-chat.poster.jpg" alt="One chat answered by Claude Code and then by Codex. A line shows where the agent changed, each reply names its agent, and the sidebar row carries both logos." width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-worker-chats">
+            <div class="feature-copy">
+            <h3>Worker chats</h3>
+            <p>An ordinary Claude Code chat can split a change across up to three workers at once, each in its own worktree, then read their results. In <strong>Settings › Chat › Worker chats</strong>, choose <strong>Claude Code</strong> or <strong>Codex</strong> for new workers and set <strong>Hand work to other agents</strong> to <strong>Ask</strong> or <strong>Auto</strong>.</p>
+            <a href="manual/docs/decision-engine.html#chats-viki-starts">Worker chats</a>
+            </div>
+            <figure class="feature-shot"><img class="clip" src="assets/readme-features/workers.webp" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="960" height="600" loading="lazy"><img class="clip-still" src="assets/readme-features/workers.poster.jpg" alt="A Claude Code chat divides the release into a fix, a regression test and release notes. Live now lists three workers, and the chat summarizes their results." width="960" height="600" loading="lazy"></figure>
+          </article>
+          <article class="feature" id="feature-between-chats">
+            <div class="feature-copy">
+            <h3>Between chats</h3>
+            <p>Tell a chat what another one should do, for example “Tell the release chat to rebase on main”. A card shows the whole message, and one click sends it. <strong>Between chats</strong>, in the right sidebar’s <strong>Home</strong> tab, lists the newest messages your chats received from other Claude Code sessions.</p>
+            <a href="manual/docs/using-the-app.html#send-another-chat-a-message">Send another chat a message</a> · <a href="manual/docs/using-the-app.html#between-chats">Between chats</a>
+            </div>
+            <figure class="feature-shot"><img src="assets/readme-features/between-chats.poster.jpg" alt="Between chats shows three messages about the timeout, the regression test and the cause of duplicate rows." width="960" height="600" loading="lazy"></figure>
           </article>
         </div>
       </section>

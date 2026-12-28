@@ -88,7 +88,7 @@ These decisions define an organization. VIKI makes them persistent, accessible a
 |---|---|---|
 | Collective memory | Chats and Bots can read one [vault](using-the-app.md#share-a-vault-through-git), and a Claude Code reply lists the notes it read. A vault made with **Start with VIKI** [keeps each decision as a note](using-the-app.md#keep-a-decision), and chats and Bots look there before they ask. VIKI drafts skills and literature notes, and [Bots propose lessons](bots.md#learning). The optional Decision model also proposes links between notes | You decide, and tell a chat or answer a card so it is recorded. You approve each draft and lesson, and share the vault by pulling, committing and pushing with Git |
 | Decision intelligence | The [Decision Engine](decision-engine.md) applies rules to due tasks, stalled projects, decisions that wait for you, cards, inbox captures, chats, runs and repository changes, and **Why now** gives its reason. The optional [Decision model](decision-engine.md#what-needs-the-decision-model) also weighs them against the titles of your active projects and your feedback, and due tasks and cards against the decisions you accepted | You choose the goals, what VIKI watches and what it may read. A chat or a Bot reads the decision itself when it does the work |
-| Proactive execution | A chat's agent [hands parts of its work](using-the-app.md#hand-work-to-another-agent) to Claude Code or Codex. VIKI starts the [plans, chats, checks and Bot routines you allow](decision-engine.md#what-viki-may-do), within daily limits. On [Kanban](bots.md#kanban), Bots work cards, check each requirement and, with your proof command, can push and merge proven code | You settle the questions Bots stop at, and you merge what you have not allowed |
+| Proactive execution | VIKI starts the [plans, chats, checks and Bot routines you allow](decision-engine.md#what-viki-may-do), within daily limits. On [Kanban](bots.md#kanban), Bots work cards, check each requirement and, with your proof command, can push and merge proven code. A chat's agent [hands parts of its work](using-the-app.md#hand-work-to-another-agent) to Claude Code or Codex | You settle the questions Bots stop at, and you merge what you have not allowed |
 
 ## The parts and the value they provide
 
@@ -100,10 +100,10 @@ You choose what Decision can start. Kanban has separate controls for automatic w
 | Decision (the Decision Engine) | Applies local rules to what needs attention. The optional Decision model also weighs it against your goals, recent activity and feedback | Works out what should happen next, then suggests it, prepares a plan or starts work you allow |
 | Bots | Chief assigns a card, a specialist does the work and Verifier checks each requirement | The work reaches a checked result, and a question only a person can settle comes back to you |
 | Chat agent | Uses the installed Claude Code or Codex CLI for the conversation and presents its tool activity and permission requests | Lets you review the work from the chat |
-| Claude Code and Codex together | A chat's agent hands a part to the other agent, or has it check a change. You can also change the chat's agent | Both agents work on one request, and the one that did not write a change can check it |
 | Project | Connects a trusted code repository to chat, its worktrees, git health and pull requests | Lets you inspect a change in its project context |
 | Worktree | A separate working folder VIKI Agent makes for a chat, with a git line, pull request buttons and cleanup | Keeps each chat's changes apart from the main checkout |
 | Review and recovery controls | Bind supported actions to the version you reviewed and preserve recoverable state | Help you notice changed inputs and recover interrupted work |
+| Claude Code and Codex together | A chat's agent hands a part to the other agent, or has it check a change. You can also change the chat's agent | Both agents work on one request, and the one that did not write a change can check it |
 
 This example follows a chat that uses Claude Code.
 
