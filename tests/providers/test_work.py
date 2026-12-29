@@ -102,6 +102,43 @@ def hand_over(
 
 
 @pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("stop", ["this chat", "this chat in Decision", "all"])
+def test_what_waits_in_a_worker_chat_runs_after_its_stop_but_not_after_stop_all(
+    stage: Stage, agent: AgentProvider, stop: str
+) -> None:
+    drafts = DraftService(stage.rig.state, stage.rig.vault)
+    with stage.client() as client, authed(client) as ws:
+        started = hand_over(stage, ws, CLAUDE.id, agent, "hold")
+        if started is None:
+            return
+        sid = started["chat"]
+        worker = stage.drivers[sid]
+        chat = opened(ws, sid, existing_only=True)
+        posted = {
+            "command_id": ident(),
+            "session_id": sid,
+            "generation": chat["generation"],
+            "draft_revision": drafts.save(sid, 0, "Then this").revision,
+        }
+        assert client.post("/api/v2/commands", headers=WRITE, json=posted).status_code == 202
+        while (frame := recv(ws, HANG_GUARD_S))["type"] != "steer.pending":
+            pass
+        assert frame["session_id"] == sid and worker.busy
+        frames: list[dict[str, Any]] = []
+        if stop == "this chat":
+            frames = _mutate(ws, chat, "turn.interrupt")
+        else:
+            way = f"workers/{sid}/stop" if stop == "this chat in Decision" else "missions/stop"
+            done = client.post(f"/api/v2/decision/{way}", headers=WRITE)
+            assert done.status_code == 200, done.text
+        while not (ends := [f["data"] for f in frames if f["type"] == "steer.ended"]):
+            frames.append(recv(ws, HANG_GUARD_S))
+        assert ends[0]["outcome"] == ("dropped" if stop == "all" else "started")
+        told = [text.partition("\n")[0] for text in stage.inputs[worker]]
+        assert told == ["hold"] if stop == "all" else told[-1] == "Then this"
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
 @pytest.mark.parametrize("choice", ["ask", "auto"])
 def test_it_works_as_a_worker(stage: Stage, agent: AgentProvider, choice: str) -> None:
     settings(stage, **{"chat.worker_mode": choice})

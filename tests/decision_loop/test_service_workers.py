@@ -138,16 +138,6 @@ async def test_stop_all_ends_the_workers_after_the_engine_counted_it(tmp_path: P
         assert block["workers"] == [] and rig.engine.wakes == ["mission"]
 
 
-async def test_stop_all_drops_what_waits_in_a_chat_before_it_stops_any(tmp_path: Path) -> None:
-    async with working(tmp_path, FIRST) as (rig, workers):
-        seen: list[tuple[int, int]] = []
-        rig.service._drop_waiting = lambda: seen.append(
-            (rig.engine.stop_alls(), len(workers.calls))
-        )
-        await rig.service.stop_missions()
-        assert seen == [(1, 0)] and workers.calls == [("stop_all", 1)]
-
-
 async def test_a_failing_mission_stop_still_ends_the_workers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

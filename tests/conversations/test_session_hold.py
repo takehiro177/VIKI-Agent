@@ -37,6 +37,7 @@ from viki_agent.session import (
     CommandDispatchRejected,
     CommandDispatchResult,
     SessionActor,
+    stopping_all,
 )
 from viki_agent.state import Prefs
 from viki_agent.turn_input import TurnInput
@@ -97,8 +98,7 @@ class Chat:
 
     def __init__(self, tmp_path: Path, drivers: Drivers | None = None) -> None:
         self.drivers = drivers or RefusingDrivers()
-        self.manager = gated(tmp_path, self.drivers)
-        self.actor: SessionActor = self.manager.create(SID)
+        self.actor: SessionActor = gated(tmp_path, self.drivers).create(SID)
         self.intents: list[str] = []
         self.waits: list[str] = []
 
@@ -251,6 +251,27 @@ async def test_what_comes_between_the_end_of_the_reply_and_the_send_changes_noth
     await actor.close()
 
 
+async def test_a_task_begun_in_stop_all_stops_one_chat_as_any_other_after_it(
+    tmp_path: Path,
+) -> None:
+    chat = Chat(tmp_path)
+    actor, driver, _ = await chat.begin()
+    first = await chat.held("first")
+    over = asyncio.Event()
+
+    async def later() -> None:
+        await over.wait()
+        await actor.interrupt()
+
+    with stopping_all():
+        task = asyncio.create_task(later())
+        await asyncio.sleep(0)
+    over.set()
+    await task
+    assert await done(first) == SENT and driver.sent == ["first"]
+    await actor.close()
+
+
 async def test_stop_ends_the_reply_and_the_waiting_message_runs_next(tmp_path: Path) -> None:
     chat = Chat(tmp_path)
     actor, driver, seen = await chat.begin()
@@ -271,13 +292,22 @@ async def test_stop_all_lets_no_waiting_message_start_a_reply(tmp_path: Path, at
     actor, driver, seen = await chat.begin()
 
     async def stop_all() -> None:  # as `DecisionLoopService.stop_missions`, in a chat it stops
-        chat.manager.drop_waiting()
-        await actor.interrupt()
+        with stopping_all():
+            await asyncio.create_task(actor.interrupt())
 
     if at == "refusing":
-        driver.on_steer = lambda _id: actor.drop_waiting()
-        assert await done(chat.send("next")) == LOST
-        await actor.interrupt()
+        gate, steer = asyncio.Event(), driver.steer
+
+        async def slow(turn: TurnInput, steer_id: str, /) -> None:
+            await gate.wait()
+            await steer(turn, steer_id)
+
+        driver.steer = slow
+        task = chat.send("next")
+        await seen.until("steer.pending", 1, HANG_GUARD_S)
+        await stop_all()
+        gate.set()
+        assert await done(task) == LOST
     elif at == "accept":
         assert await done(chat.send("next", stop_all)) == LOST
     else:
@@ -287,7 +317,7 @@ async def test_stop_all_lets_no_waiting_message_start_a_reply(tmp_path: Path, at
             driver.close_gate.clear()
             driver.finish()
             await asyncio.wait_for(driver.closing.wait(), HANG_GUARD_S)
-            chat.manager.drop_waiting()
+            await stop_all()
             driver.close_gate.set()
         else:
             await stop_all()
@@ -301,7 +331,7 @@ async def test_stop_all_lets_no_waiting_message_start_a_reply(tmp_path: Path, at
     await actor.close()
 
 
-@pytest.mark.parametrize("loss", ["close", "crash", "stop all"])
+@pytest.mark.parametrize("loss", ["close", "crash"])
 async def test_a_dropped_message_of_another_chat_says_where_it_came_from(
     tmp_path: Path, loss: str
 ) -> None:
@@ -310,10 +340,8 @@ async def test_a_dropped_message_of_another_chat_says_where_it_came_from(
     task = await chat.held(from_chat("Rebase.", "codex", "T3 plan"))
     if loss == "close":
         await actor.close()
-    elif loss == "crash":
-        driver.crash([])
     else:
-        actor.drop_waiting()
+        driver.crash([])
     assert (await done(task)).status == "not_dispatched"
     [end] = ended(seen)
     assert end["sent_from"] == {"agent": "codex", "title": "T3 plan"}

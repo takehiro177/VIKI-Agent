@@ -96,15 +96,8 @@ def test_a_message_it_does_not_take_is_the_next_one(
         if end == "stop all":
             stopped = client.post("/api/v2/decision/missions/stop", headers=WRITE)
             assert stopped.status_code == 200, stopped.text
-            assert event(ws, frames, "steer.ended")["data"]["outcome"] == "dropped"
-            # The reply is the user's own and goes on; nothing follows it.
-            assert driver.busy
-            ws.portal.call(driver._finish, "success")
-            assert event(ws, [], "turn.done")
-            actor = stage.manager.get(sid)
-            assert actor is not None and not actor.busy
-            return
-        if end == "finished":
+            assert driver.busy  # the user's own reply goes on, and so does what waits behind it
+        if end in ("finished", "stop all"):
             ws.portal.call(driver._finish, "success")
         else:
             frames = _mutate(ws, chat, "turn.interrupt" if end == "stopped" else "session.close")

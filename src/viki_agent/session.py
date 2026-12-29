@@ -34,6 +34,7 @@ import sys
 import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -466,6 +467,23 @@ class _Held:
     ready: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+# Set while Decision's Stop all runs. Its stops reach a chat by many ways, and each ends in
+# `SessionActor.interrupt`, which only then drops what waits.
+_STOPPING_ALL: ContextVar[asyncio.Event | None] = ContextVar("stopping_all", default=None)
+
+
+@contextlib.contextmanager
+def stopping_all() -> Iterator[None]:
+    """The user's Stop all: a chat interrupted within starts no reply for a message that waits."""
+    over = asyncio.Event()  # for a task that began within and goes on after
+    token = _STOPPING_ALL.set(over)
+    try:
+        yield
+    finally:
+        over.set()
+        _STOPPING_ALL.reset(token)
+
+
 def _dropped(steer_id: str, message: SteerPending | UserMessage) -> SteerEnded:
     return SteerEnded(steer_id=steer_id, outcome="dropped", sent_from=message.sent_from)
 
@@ -606,7 +624,7 @@ class SessionActor:
         # Messages that wait for the running reply to end, by steer id and in the order they were
         # sent. Each leaves as the next ordinary message, or ends dropped with the process.
         self._held: dict[str, _Held] = {}
-        self._cleared = 0  # how often `drop_waiting` ended what waits
+        self._cleared = 0  # how often Stop all ended what waits
         # A message was sent under the current launch, so its transcript exists and the next
         # process must --resume it; until then the same launch (new id or fork) can be reused.
         self._sent = False
@@ -1686,7 +1704,6 @@ class SessionActor:
                     and self._driver is driver
                     and self._token is token
                     and same_turn()
-                    and (waited is None or self._cleared == cleared)
                     # A steer driver takes the turn busy or not: the write step decides which. A
                     # profile chat without steer evidence must be idle, so no steer decision below
                     # (each one directly follows this check) picks it.
@@ -1975,12 +1992,6 @@ class SessionActor:
             self._emit(_dropped(message.shown.steer_id, message.shown))
             message.ready.set()
 
-    def drop_waiting(self) -> None:
-        """The user's Stop all: no message that waits here, or is about to, starts a reply after
-        it. A steer its agent already has stays with that agent."""
-        self._cleared += 1
-        self._drop_held()
-
     def _wake_held(self) -> None:
         if self._held and not self._replying:
             next(iter(self._held.values())).ready.set()
@@ -1991,8 +2002,14 @@ class SessionActor:
         expected_generation: str | None = None,
         current: Callable[[], bool] | None = None,
     ) -> None:
+        """Stop the running reply. A message that waits runs next, but after Stop all none does,
+        nor one that is about to wait. A steer its agent already has stays with that agent."""
         self._guard(expected_generation, current)
         self._interrupt_revision += 1
+        stopping = _STOPPING_ALL.get()
+        if stopping is not None and not stopping.is_set():
+            self._cleared += 1
+            self._drop_held()
         if self._driver:
             await self._driver.interrupt()
 
@@ -3337,11 +3354,6 @@ class SessionManager:
 
     def live(self) -> list[SessionActor]:
         return [a for a in self._actors.values() if a.live]
-
-    def drop_waiting(self) -> None:
-        """`SessionActor.drop_waiting` in every chat, as Stop all begins."""
-        for actor in list(self._actors.values()):  # also between two processes
-            actor.drop_waiting()
 
     def code_copy_in_use(self, worktree_id: str) -> bool:
         """On the loop: a driver made for this Bot code copy has not finished closing, whether

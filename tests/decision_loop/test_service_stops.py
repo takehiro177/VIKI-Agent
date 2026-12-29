@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -134,6 +134,24 @@ async def test_stop_all_stops_the_auto_started_cards_last(
         block = await stops.rig.service.stop_missions()
         assert stops.order == ["engine", "missions", "seats", "checks", "cards"]
         assert block["running"] == [] and stops.rig.engine.wakes == ["mission"]
+
+
+async def test_every_stop_of_stop_all_runs_within_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat drops what waits there only when it is stopped within `stopping_all`."""
+    async with stopping(tmp_path, monkeypatch) as stops:
+        with_cards(stops)
+
+        @contextlib.contextmanager
+        def stopping_all() -> Iterator[None]:
+            stops.order.append("begin")
+            yield
+            stops.order.append("end")
+
+        stops.rig.service._stopping_all = stopping_all
+        await stops.rig.service.stop_missions()
+        assert stops.order == ["begin", "engine", "missions", "seats", "checks", "cards", "end"]
 
 
 @pytest.mark.parametrize("part", FAILURES)
