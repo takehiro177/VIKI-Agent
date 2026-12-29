@@ -8,11 +8,11 @@ license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
     "claude-agent-sdk==0.2.205",
-    "cryptography==50.0.1",
+    "cryptography==51.0.1",
     "pillow==13.0.0",
     "pywhispercpp==1.5.1",
     "starlette",
-    "tzdata==2026.3",
+    "tzdata==2026.6",
     "uvicorn",
     "websockets",
 ]
@@ -26,50 +26,23 @@ viki-agent-app = "viki_agent.__main__:main"
 [dependency-groups]
 dev = [
     "httpx",
-    "pyright",
+    "pyright==1.1.411",
     "pytest",
     "pytest-asyncio",
     "pytest-xdist",
     "ruff",
 ]
 # Build-only: scripts/compile.py compiles the app with it (ADR-054); never a runtime import.
-build = ["nuitka==4.2.2"]
+build = ["nuitka==4.4.4"]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"
 
 [tool.uv]
-# Supply-chain age gate: nothing published after this instant resolves. Some packages have their own
-# later window, each closing the day after the one release it admits: claude-agent-sdk 0.2.205,
-# nuitka 4.2.2 (build group only), and the first release fixing each open security advisory:
-# pillow 13.0.0, certifi 2026.10.18, pyjwt 2.15.0, urllib3 2.8.1, opentelemetry-api 1.45.2,
-# python-multipart 0.0.36, starlette 1.11.1, truststore 0.10.5, websockets 17.4,
-# platformdirs 4.14.0, pydantic 2.14.2, with the pydantic-core 2.50.2 that it pins, mcp 2.2.0,
-# with the mcp-types 2.2.0 that it pins, and httpx2 2.18.0, with the httpcore2 2.18.0 that it
-# pins.
-exclude-newer = "2026-09-04T00:00:00Z"
+# Supply-chain age gate: nothing published after this instant resolves.
+exclude-newer = "2026-12-29T00:00:00Z"
 no-build-package = ["pywhispercpp", "numpy"]
-
-[tool.uv.exclude-newer-package]
-claude-agent-sdk = "2026-12-25T00:00:00Z"
-nuitka = "2026-09-23T00:00:00Z"
-pillow = "2026-10-17T00:00:00Z"
-certifi = "2026-10-19T00:00:00Z"
-pyjwt = "2026-09-24T00:00:00Z"
-urllib3 = "2026-12-16T00:00:00Z"
-opentelemetry-api = "2026-10-30T00:00:00Z"
-python-multipart = "2026-12-18T00:00:00Z"
-starlette = "2026-12-19T00:00:00Z"
-truststore = "2026-10-13T00:00:00Z"
-websockets = "2026-10-31T00:00:00Z"
-platformdirs = "2026-10-29T00:00:00Z"
-pydantic = "2026-10-30T00:00:00Z"
-pydantic-core = "2026-10-30T00:00:00Z"
-mcp = "2026-09-08T00:00:00Z"
-mcp-types = "2026-09-08T00:00:00Z"
-httpx2 = "2026-12-05T00:00:00Z"
-httpcore2 = "2026-12-05T00:00:00Z"
 
 [tool.ruff]
 line-length = 100

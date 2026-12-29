@@ -46,4 +46,4 @@ def test_available_timezones_non_empty(empty_tzpath: None) -> None:
 
 
 def test_tzdata_version() -> None:
-    assert importlib.metadata.version("tzdata") == "2026.3"
+    assert importlib.metadata.version("tzdata") == "2026.6"

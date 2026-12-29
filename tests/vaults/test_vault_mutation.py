@@ -672,14 +672,16 @@ sys.stdin.buffer.read(1)
     line = await asyncio.wait_for(child.process.stdout.readline(), timeout=HANG_GUARD_S)
     assert line == b"ready\r\n"
     async with MutationCoordinator().lease(root, ("note.md",)) as lease:
-        with pytest.raises(MutationError) as caught:
-            with VaultPublication().prepare_replace(
+        with (
+            pytest.raises(MutationError) as caught,
+            VaultPublication().prepare_replace(
                 lease,
                 staged,
                 hashlib.sha256(b"old").hexdigest(),
                 staged.backup_name,
-            ):
-                pass
+            ),
+        ):
+            pass
     assert caught.value.code == "target_busy"
     assert child.process.stdin is not None
     child.process.stdin.write(b"x")

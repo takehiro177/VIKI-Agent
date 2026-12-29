@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 from pathlib import Path
 
 import pytest
 
-from viki_agent.voice import voice_gpu
+from viki_agent.voice import voice_gpu, voice_models
 from viki_agent.voice.voice_gpu import DEVICE_GPU, DEVICE_IGPU, Device, first_gpu
 
 BINDING = "whisper-fa12b85c909a26b32bc9c8ea9b0dcc91.dll"
@@ -77,3 +78,12 @@ def test_cuda_backend_reports_a_cuda_device() -> None:
     assert voice_gpu.is_loaded(folder / BINDING)
     device = first_gpu(voice_gpu.devices(folder / "ggml.dll", folder / "ggml-base.dll"), "CUDA")
     assert device is not None and device.total > 0, "no CUDA device"
+
+
+@windows_only
+def test_binding_name_matches_the_installed_wheel() -> None:
+    """The CUDA pack stores whisper.dll under the name the wheel's extension imports."""
+    spec = importlib.util.find_spec("_pywhispercpp")
+    assert spec is not None and spec.origin is not None
+    origin = Path(spec.origin)
+    assert voice_models._BINDING.encode() in origin.read_bytes()
