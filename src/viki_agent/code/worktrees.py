@@ -70,6 +70,8 @@ from viki_agent.code.merge_proof import (
     PrIndex,
     Proof,
     candidate_bases,
+    own_work,
+    pr_answer,
     prove,
 )
 from viki_agent.code.outside_rules import OutsideEntry, base_names, classify, clean_reason, guard
@@ -86,12 +88,21 @@ from viki_agent.code.projects import SCRATCH_DIR, ProjectError, _nearest_existin
 from viki_agent.code.session_roots import SessionRoots
 from viki_agent.code.worktree_probe import (
     _long,
+    _unpushed,
     git_keep,
     has_process_inside,
     inspect,
     repository_in,
 )
-from viki_agent.code.worktree_rules import ARCHIVE_DAYS, PROOF_REASONS, Decision, Facts, decide
+from viki_agent.code.worktree_rules import (
+    ARCHIVE_DAYS,
+    FULL_SWEEP_S,
+    PROOF_REASONS,
+    Decision,
+    Facts,
+    decide,
+    merged_now,
+)
 from viki_agent.code.worktree_rules import SWEEP_INTERVAL_S as SWEEP_INTERVAL_S
 from viki_agent.daemon_thread import in_daemon_thread
 from viki_agent.one_line import is_one_line
@@ -380,13 +391,14 @@ class IdleTree:
 @dataclass
 class _ProofRun:
     """One sweep's, dry run's, `done`'s or release round's merge proof state: its pull request
-    index (`prs`, made once per run) and each folder's base commits, read once per folder
-    (`bases`, by workspace id). `deadline`, a dry run's `time.monotonic` moment, skips a fetch
-    once a wait for `gh` no longer fits before it."""
+    index (`prs`, made once per run) and each folder's base commits and branch heads, read once
+    per folder (`bases` and `heads`, by workspace id). `deadline`, a dry run's `time.monotonic`
+    moment, skips a fetch once a wait for `gh` no longer fits before it."""
 
     prs: PrIndex
     deadline: float | None = None
     bases: dict[str, Bases] = dataclass_field(default_factory=dict[str, Bases])
+    heads: dict[str, dict[str, str]] = dataclass_field(default_factory=dict[str, dict[str, str]])
 
 
 def parse_worktree_list(raw: str) -> dict[str, WorktreeEntry]:
@@ -439,6 +451,15 @@ def _worktree_entry(record: list[str]) -> WorktreeEntry:
             raise ValueError("unknown field")
     path = record[0][len("worktree ") :]
     return WorktreeEntry(path, locked, prunable, branch, detached, lock_reason)
+
+
+def _told(decision: Decision, proof: Proof | None) -> Decision:
+    """`decision` with what `proof` says about the work (`Decision.merged`)."""
+    if proof is None or (proof.kind is None and not proof.pr_checked):
+        return decision
+    merged = False if proof.kind is None else proof.own_work
+    number = proof.pr_number if merged and proof.pr_merged else None
+    return replace(decision, merged=merged, merged_pr=number)
 
 
 def _drop_empty_scratch(scratch: Path | None) -> None:
@@ -706,6 +727,22 @@ def _points_back(code_root: Path, tree: Path) -> bool:
         return False
 
 
+def _started_at(code_root: Path, tree: Path) -> str | None:
+    """The commit `tree` was at when Git made it: the first entry of its own HEAD reflog, which
+    Git deletes with the tree, so one restored from an archive starts at the archived commit. None
+    when that cannot be read. No Git runs."""
+    try:
+        admin = _admin_back(code_root, tree)
+        if admin is None:
+            return None
+        with (admin / "logs" / "HEAD").open(encoding="ascii", errors="replace") as log:
+            old, new = log.readline().split(" ", 2)[:2]
+    except OSError, ValueError, CodeError:  # no reflog, unreadable, or not one
+        return None
+    first = old if old.strip("0") else new  # made from nothing: the commit it went to
+    return first if _OID.fullmatch(first) else None
+
+
 def _git_would_refuse(code_root: Path, tree: Path, staged: str) -> bool:
     """Whether Git's own `worktree remove`, run from `code_root`, would refuse `tree` in place,
     by the checks it skips for a tree renamed aside, or refuses it before it renames anything
@@ -765,6 +802,8 @@ class WorktreeService:
         # Whether a chat transcript is keyed to this folder (`catalog.project_dir`), so moving the
         # folder would orphan it; asked off the loop. The default knows of none.
         self._has_transcripts = has_transcripts
+        # What each worktree was found unmerged against (`_newly_merged`).
+        self._unmerged: dict[str, object] = {}
         # A new pull request index for one run (`merge_proof.PrIndex`; `pulls.PullIndex.run`
         # once the app wires it): one per sweep, dry run, `done` or release round. The default
         # answers nothing, so only the git proofs count.
@@ -2847,6 +2886,7 @@ class WorktreeService:
         row not yet reached answers `keep unknown` without being inspected, so one more row
         still fits under the caller's own timeout; one pull request index run serves every row,
         and a row's fetch starts only while a wait for `gh` still fits before that deadline.
+        Each verdict tells whether the work is merged, a kept row's too.
         `abandoned`, asked before each row, ends the read of a caller that has left."""
         if workspace_id is not None:
             try:
@@ -2875,7 +2915,7 @@ class WorktreeService:
                 folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
                 folders[row["workspace_id"]] = folder
             copy = copies.get(row["worktree_id"])
-            decision, _facts, _proof = await self._decide_row(row, folder, copy, run=run)
+            decision, _facts, _proof = await self._decide_row(row, folder, copy, run=run, tell=True)
             decisions.append(decision)
         return decisions
 
@@ -2977,6 +3017,7 @@ class WorktreeService:
         finishing: bool = False,
         run: _ProofRun,
         prove: bool = True,
+        tell: bool = False,
     ) -> tuple[Decision, Facts | None, Proof | None]:
         """One row's cleanup verdict: the cheap checks first, `worktree_probe.inspect` in a
         thread only when the decision order still needs it, and not at all for an `adopted` row,
@@ -2990,14 +3031,23 @@ class WorktreeService:
         that reason inside its idle window too. A gone folder's idle clock is the row's
         `updated_at` (unparsable: `unknown`). `copy` is the row's Bot-copy binding state and
         `finishing` says its owner is done with it (`worktree_rules.decide`). Only a verdict a
-        proof can change (`PROOF_REASONS`) is decided again with the row's merge proof
-        (`_proof`), so a kept row costs no `gh` call; that proof is answered too (None when none
-        was asked), for the act's branch deletion. Without `prove` (Reclaim) the first verdict
+        proof can change (`PROOF_REASONS`, and `recent` for a tree without changes at another
+        commit than it was made at) is decided again with the row's merge proof (`_proof`), so
+        another kept row costs no `gh` call; that proof is answered too (None when none was
+        asked), for the act's branch deletion. With `tell` (the dry run) every row is asked for
+        its proof, so its verdict can say whether it is merged: a row whose tree was not looked at
+        by its branch's commit, read at the code folder. Without `prove` (Reclaim) the first verdict
         is answered as it is: no proof, so `run`'s pull request index is never fetched. Shared
         by `plan`, the acting sweep and Reclaim, so it never leases, renames or writes refs."""
         worktree_id = row["worktree_id"]
         if await asyncio.to_thread(self._adopted, worktree_id):
-            return Decision(worktree_id, "keep", "adopted", None, None, None), None, None
+            decision = Decision(worktree_id, "keep", "adopted", None, None, None)
+            head = await self._branch_head(row, folder, run) if tell else None
+            if head is None:
+                return decision, None, None
+            # Adopted at `base_oid`, maybe long after its work was done: not where it was made.
+            proof = await self._proof(row, folder, head, None, run, made_at=None)
+            return _told(decision, proof), None, None
         path = Path(row["path"])
         managed, pinned = await asyncio.to_thread(self._standing, row)
         probe = managed and not pinned
@@ -3057,34 +3107,70 @@ class WorktreeService:
             and (entry.detached or entry.branch != f"refs/heads/{row['branch']}")
         ):
             decision = Decision(worktree_id, "keep", "branch_changed", None, None, None)
-        proof: Proof | None = None
-        if (
-            prove
-            and decision.reason in PROOF_REASONS
-            and facts is not None
-            and facts.head is not None
-        ):
-            proof = await self._proof(row, folder, facts, facts.head, run)
-            if proof is None:
-                decision = replace(decision, action="keep", reason="unknown")
-            else:
-                decision = verdict(proof)
-        return decision, facts, proof
+        # Only a proof makes these a verdict; `recent` it can only end early.
+        needed = decision.reason in PROOF_REASONS
+        head: str | None = None
+        unpushed: int | None = None
+        if not prove:
+            pass
+        elif facts is None:
+            if tell:
+                head = await self._branch_head(row, folder, run)
+        elif facts.branch == row["branch"]:
+            head, unpushed = facts.head, facts.unpushed
+        if head is None:
+            return decision, facts, None
+        made_at = row["base_oid"]
+        if head == made_at and not needed:
+            return replace(decision, merged=False), facts, None
+        wanted = decision.reason == "recent" and facts is not None and facts.changes == 0
+        if not (needed or wanted or tell):
+            return decision, facts, None
+        proof = await self._proof(row, folder, head, unpushed, run, made_at=made_at)
+        if needed and proof is None:
+            return replace(decision, action="keep", reason="unknown"), facts, None
+        if proof is not None and (needed or wanted):
+            decision = verdict(proof)
+        return _told(decision, proof), facts, proof
 
-    async def _proof(
-        self, row: WorktreeRow, folder: _Folder, facts: Facts, head: str, run: _ProofRun
-    ) -> Proof | None:
-        """Whether the row's `head` is proven merged (`merge_proof.prove`), asked at the code
-        folder, outside any lease: the run's index fetched for the row's branch first (it may
-        wait for a `gh` slot; skipped when that wait would pass a dry run's deadline), the
-        folder's base commits read once per run, the main checkout's branch the first entry of
-        its listing. A tree with changes is asked only about its pull request: no git proof
-        could remove it. None when the folder's Git settings changed (the row is kept
-        `unknown`)."""
+    async def _branch_head(self, row: WorktreeRow, folder: _Folder, run: _ProofRun) -> str | None:
+        """The commit of the row's branch, read at the code folder and never in the tree; None
+        when Git lists the tree on another branch or a detached HEAD, or cannot say."""
         root, listing = folder.root, folder.listing
         if root is None or not listing:
-            return NOT_PROVEN
-        code_root, branch = root.path, row["branch"]
+            return None
+        ref = _HEADS + row["branch"]
+        resolved, entry = self._listed(listing, Path(row["path"]))
+        if not resolved or (entry is not None and entry.branch != ref):
+            return None
+        heads = run.heads.get(row["workspace_id"])
+        if heads is None:
+            heads = await asyncio.to_thread(self._read_heads, root.path)
+            run.heads[row["workspace_id"]] = heads
+        return heads.get(ref)
+
+    def _read_heads(self, code_root: Path) -> dict[str, str]:
+        """Each local branch's full ref and commit; {} when Git cannot say."""
+        try:
+            with self._git.operation(code_root):
+                raw = self._git.output(
+                    code_root, "for-each-ref", "--format=%(refname)%00%(objectname)", _HEADS
+                )
+        except CodeError as exc:
+            _LOGGER.warning("worktree: branches not read (%s)", exc.code)
+            return {}
+        found = (line.partition("\0") for line in raw.splitlines())
+        return {ref: oid for ref, _nul, oid in found if _OID.fullmatch(oid)}
+
+    async def _known(self, row: WorktreeRow, folder: _Folder, run: _ProofRun) -> Bases:
+        """What a proof of the row's work is asked against: the run's index fetched for the row's
+        branch first (it may wait for a `gh` slot; skipped when that wait would pass a dry run's
+        deadline), then the folder's base commits, read once per run, the main checkout's branch
+        the first entry of its listing. Raises `CodeError` when the folder's Git settings
+        changed."""
+        root, listing = folder.root, folder.listing
+        if root is None or not listing:
+            return Bases()
         fetch = True
         if run.deadline is not None:
             # issues imports code_remote, which imports this module
@@ -3093,30 +3179,95 @@ class WorktreeService:
             fetch = run.deadline - time.monotonic() >= GH_TIMEOUT_S
         if fetch:
             try:
-                await asyncio.to_thread(run.prs.fetch, code_root, branch)
+                await asyncio.to_thread(run.prs.fetch, root.path, row["branch"])
             except Exception as exc:  # the protocol never raises; one that does answers nothing
                 _LOGGER.warning("worktree: pull requests not read (%s)", type(exc).__name__)
-        try:
-            bases = run.bases.get(row["workspace_id"])
-            if bases is None:
-                main = next(iter(listing.values())).branch
-                bases = await asyncio.to_thread(candidate_bases, self._git, code_root, main, None)
-                run.bases[row["workspace_id"]] = bases
-            if facts.changes > 0:
-                bases = Bases(bases.names)
-            return await asyncio.to_thread(
-                prove,
-                self._git,
-                code_root,
-                branch=branch,
-                head=head,
-                bases=bases,
-                pr=run.prs,
-                unpushed=facts.unpushed,
+        bases = run.bases.get(row["workspace_id"])
+        if bases is None:
+            main = next(iter(listing.values())).branch
+            bases = await asyncio.to_thread(candidate_bases, self._git, root.path, main, None)
+            run.bases[row["workspace_id"]] = bases
+        return bases
+
+    async def _proof(
+        self,
+        row: WorktreeRow,
+        folder: _Folder,
+        head: str,
+        unpushed: int | None,
+        run: _ProofRun,
+        *,
+        made_at: str | None,
+    ) -> Proof | None:
+        """Whether the row's `head` is proven merged (`merge_proof.prove`, against `_known`) and
+        its own work (`merge_proof.own_work`, and `since_made` from `_started_at`), asked at the
+        code folder, outside any lease. `unpushed` None is read there. None when the folder's Git
+        settings changed (the row is kept `unknown`)."""
+        root = folder.root
+        if root is None or not folder.listing:
+            return NOT_PROVEN
+        code_root, branch = root.path, row["branch"]
+
+        def ask(bases: Bases) -> Proof:
+            count = unpushed
+            if count is None:
+                with suppress(ValueError), self._git.operation(code_root):
+                    count = _unpushed(self._git, code_root, branch, head)
+            proof = prove(
+                self._git, code_root, branch=branch, head=head, bases=bases, pr=run.prs,
+                unpushed=count,
+            )  # fmt: skip
+            if proof.kind is None:
+                return proof
+            own = own_work(
+                self._git, code_root, branch=branch, head=head, made_at=made_at, proof=proof
             )
+            started = _started_at(code_root, Path(row["path"]))
+            return replace(proof, own_work=own, since_made=started not in (None, head))
+
+        try:
+            return await asyncio.to_thread(ask, await self._known(row, folder, run))
         except CodeError as exc:  # its settings changed: `decide` reads unknown
             _LOGGER.warning("worktree: skipped a row (%s)", exc.code)
             return None
+
+    async def _newly_merged(
+        self,
+        row: WorktreeRow,
+        folder: _Folder,
+        copy: Literal["bound", "released"] | None,
+        run: _ProofRun,
+    ) -> bool:
+        """Whether a round between two full ones looks at the row: its folder is there and its
+        branch has its own, merged work. Asked at the code folder alone, so a tree is walked only
+        when it may go now. What a branch was found unmerged against is remembered, and it is
+        asked again only once its commit, a base or the pull requests changed; a full round asks
+        whatever is remembered."""
+        if copy == "bound" or folder.root is None:
+            return False
+        managed, pinned = await asyncio.to_thread(self._standing, row)
+        worktree_id = row["worktree_id"]
+        if not managed or pinned:
+            return False
+        if await self._roots.live_in(worktree_id) or self._in_use(worktree_id):
+            return False
+        head = await self._branch_head(row, folder, run)
+        if head is None or head == row["base_oid"] or not os.path.lexists(row["path"]):
+            return False
+        try:
+            bases = await self._known(row, folder, run)
+        except CodeError:
+            return False
+        answer = pr_answer(run.prs, folder.root.path, row["branch"], head, bases.names)
+        against = (head, bases, answer, answer.heads)
+        if self._unmerged.get(worktree_id) == against:
+            return False
+        proof = await self._proof(row, folder, head, None, run, made_at=row["base_oid"])
+        if proof is not None and merged_now(proof):
+            return True
+        if proof is not None:
+            self._unmerged[worktree_id] = against
+        return False
 
     def _listed(
         self, listing: dict[str, WorktreeEntry], path: Path
@@ -3242,23 +3393,30 @@ class WorktreeService:
             self._removing.discard(worktree_id)
 
     async def run_sweeps(self, interval_s: float) -> None:
-        """Sweep at once, then again every `interval_s` seconds, until cancelled. Each round
-        reads the setting first (`sweep`); a failed round is logged by exception type only and
-        the next one still runs."""
+        """Sweep at once, then again every `interval_s` seconds, until cancelled. The first round
+        and one every `FULL_SWEEP_S` look at every tree on disk; the others take only what was
+        merged since (`sweep`). Each round reads the setting first; a failed round is logged by
+        exception type only and the next one still runs."""
+        full_at: datetime | None = None
         while True:
+            now = self._now()
+            full = full_at is None or now - full_at >= timedelta(seconds=FULL_SWEEP_S)
             try:
-                await self.sweep()
+                await self.sweep(merged_only=not full)
+                if full:
+                    full_at = now
             except Exception as exc:  # any failure: the loop outlives one bad round
                 _LOGGER.warning("worktree: sweep failed (%s)", type(exc).__name__)
             await asyncio.sleep(interval_s)
 
-    async def sweep(self) -> list[Decision]:
+    async def sweep(self, *, merged_only: bool = False) -> list[Decision]:
         """Cleanup on or off, the folders an earlier round renamed aside and could not delete
         are tried again (a release makes them with cleanup off too), then `release_copies`, on
         the round's one pull request index run. With cleanup off it answers [] there, before any
         other Git or disk call. Else every other `ready` row's verdict follows, as `plan` gives
         it, acted on at once for a removal or an archive; then each folder a row of any state
-        names drops its expired archives.
+        names drops its expired archives. `merged_only` acts on the rows with newly merged work
+        alone (`_newly_merged`), looks at no other tree and leaves the archives.
 
         An act takes `remove`'s guards (the spawn block, a live re-check, the `ready` to
         `removing` compare-and-set, the whole-root lease) and goes on only while a fresh look
@@ -3268,10 +3426,11 @@ class WorktreeService:
         `has_process_inside` first). The renamed folder is deleted after the lease."""
         await in_daemon_thread(self._purge_trash)
         run = self._proof_run()
-        released = await self._release_logged(run)
+        released = await self._release_logged(run, merged_only)
         if not await asyncio.to_thread(self._enabled):
             return []
-        rows = await asyncio.to_thread(self._store.worktrees_in_states, _EVERY_STATE)
+        states = ("ready",) if merged_only else _EVERY_STATE
+        rows = await asyncio.to_thread(self._store.worktrees_in_states, states)
         copies = await self._copy_states([row for row in rows if row["state"] == "ready"])
         folders: dict[str, _Folder] = {}
         decisions = released
@@ -3282,8 +3441,13 @@ class WorktreeService:
                 folders[row["workspace_id"]] = folder
             copy = copies.get(row["worktree_id"])
             # A released copy is `release_copies`' alone, so it is never acted on twice.
-            if row["state"] == "ready" and copy != "released":
-                decisions.append(await self._sweep_row(row, folder, copy, run=run))
+            if row["state"] != "ready" or copy == "released":
+                continue
+            if merged_only and not await self._newly_merged(row, folder, copy, run):
+                continue
+            decisions.append(await self._sweep_row(row, folder, copy, run=run))
+        if merged_only:
+            return decisions
         for folder in folders.values():
             await self._retain(folder)
         return decisions
@@ -3298,14 +3462,14 @@ class WorktreeService:
         stays pending for the next round, its reason logged as a code. Logs, never raises."""
         return await self._release_logged(self._proof_run())
 
-    async def _release_logged(self, run: _ProofRun) -> list[Decision]:
+    async def _release_logged(self, run: _ProofRun, merged_only: bool = False) -> list[Decision]:
         try:
-            return await self._release_copies(run)
+            return await self._release_copies(run, merged_only)
         except Exception as exc:
             _LOGGER.warning("worktree: release failed (%s)", type(exc).__name__)
             return []
 
-    async def _release_copies(self, run: _ProofRun) -> list[Decision]:
+    async def _release_copies(self, run: _ProofRun, merged_only: bool) -> list[Decision]:
         folders: dict[str, _Folder] = {}
         decisions: list[Decision] = []
         for copy in await asyncio.to_thread(self._store.released_copies):
@@ -3316,6 +3480,8 @@ class WorktreeService:
                 if folder is None:
                     folder = await asyncio.to_thread(self._load_folder, row["workspace_id"])
                     folders[row["workspace_id"]] = folder
+                if merged_only and not await self._newly_merged(row, folder, "released", run):
+                    continue
                 decision = await self._sweep_row(row, folder, "released", run=run)
                 decisions.append(decision)
                 if decision.action == "keep":

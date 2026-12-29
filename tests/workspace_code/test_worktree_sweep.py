@@ -217,7 +217,7 @@ async def test_a_live_viki_session_keeps_live(tmp_path: Path) -> None:
 
     decisions = await rig.service.plan()
 
-    assert decisions == [Decision(worktree.worktree_id, "keep", "live", None, None, None)]
+    assert decisions == [Decision(worktree.worktree_id, "keep", "live", None, None, None, False)]
 
 
 @needs_git
@@ -228,7 +228,7 @@ async def test_a_locked_worktree_keeps_locked(tmp_path: Path) -> None:
 
     decisions = await rig.service.plan()
 
-    assert decisions == [Decision(worktree.worktree_id, "keep", "locked", None, None, None)]
+    assert decisions == [Decision(worktree.worktree_id, "keep", "locked", None, None, None, False)]
 
 
 @needs_git
@@ -2187,7 +2187,7 @@ async def test_run_sweeps_runs_at_once_and_after_the_interval(
     second = asyncio.Event()
     real_sleep = asyncio.sleep
 
-    async def sweep() -> list[Decision]:
+    async def sweep(*, merged_only: bool = False) -> list[Decision]:
         events.append("sweep")
         if events.count("sweep") == 2:
             second.set()
@@ -2220,7 +2220,7 @@ async def test_run_sweeps_logs_a_failed_round_by_type_and_goes_on(
     rounds: list[int] = []
     second = asyncio.Event()
 
-    async def sweep() -> list[Decision]:
+    async def sweep(*, merged_only: bool = False) -> list[Decision]:
         rounds.append(len(rounds) + 1)
         if len(rounds) == 1:
             raise RuntimeError(f"failed at {tmp_path}")

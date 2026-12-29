@@ -1679,8 +1679,9 @@ When cleanup succeeds, the page shows one of two results.
 
 **Remove from list** on a missing worktree drops its record at once, keeps its branch and deletes
 any scratch folder. The cleanup sweep drops such a record by itself only once the worktree has
-been idle for 24 hours since its record last changed (72 hours for one you named), and it keeps
-the scratch folder. On a project whose folder is gone, use **Remove from list…** on its
+been idle for 24 hours since its record last changed (72 hours for one you named), merged or not,
+so a folder you moved by hand can still be reconnected with `git worktree repair`. It keeps the
+scratch folder. On a project whose folder is gone, use **Remove from list…** on its
 **Settings** tab.
 
 **Remove worktree…** deletes the worktree's folder, including ignored files such as build
@@ -1837,16 +1838,29 @@ command ([The viki-agent command in chats](security.md#the-viki-agent-command-in
 
 ### Worktree cleanup
 
-VIKI cleans up the worktrees it made. A sweep runs at launch, after recovery,
-and every 6 hours.
+VIKI cleans up the worktrees it made. A full sweep runs at launch, after recovery, and every
+6 hours. In between, a sweep every 10 minutes looks only for work that was merged since.
 
-- **Removed:** a clean worktree, idle 24 hours since its last change (72 hours for one you named),
-  whose work is **proven merged** ([below](#how-a-merge-is-proven)). VIKI Agent removes the
-  worktree and its scratch folder, then tries to delete its local branch. The reason reads
-  "No changes, and its work is proven merged."
+- **Removed:** a clean worktree whose work is **proven merged** ([below](#how-a-merge-is-proven))
+  and that no chat, terminal, check or preview is using. It does not wait: the next sweep, within
+  about 10 minutes of the merge, removes the worktree with its ignored files and its scratch
+  folder, then tries to delete its local branch. The reason reads "No changes, and its work is
+  proven merged."
+- **Merged, but waiting for its idle window:** a merged, clean worktree is removed only after it
+  has been idle for 24 hours (72 for one you named) in these cases.
+  - Its latest commit was not made on its own branch, as in a new worktree or one only updated,
+    rebased or reset to other work, and no merged pull request of that branch ends at that commit.
+    Projects says **Not merged** for it.
+  - You restored it from an archive and have not committed there since.
+  - Its branch has an open pull request on any github.com remote of the repository.
+  - GitHub could not be asked for pull requests, so an open one may be missing. A later sweep asks
+    again. A remote GitHub does not know does not count, nor does a project without one.
+- **Merge state:** each worktree in Projects says **Merged** (with the pull request's number when
+  one is known), **Not merged** or **Not checked**, and the **Clean up** and **Remove worktree…**
+  confirmations say it too.
 - **Kept while its pull request is open:** a worktree whose branch has an open pull request on
-  GitHub stays, changes or not ("Its pull request is still open."), unless its work is already
-  proven merged.
+  GitHub stays, changes or not ("Its pull request is still open."), unless it is clean, its work is
+  proven merged and its idle window has passed.
 - **Archived for 30 days, its branch kept:** an eligible worktree with uncommitted changes, or
   a clean one whose work is not proven merged ("Its commits aren't proven merged; its branch
   stays."), pushed or not. The sweep never deletes the branch of an archived worktree.
@@ -1896,14 +1910,15 @@ viki-agent storage show [--json]
 
 #### How a merge is proven
 
-A worktree counts as merged only when one of three checks proves it, and any doubt reads "not
+A worktree counts as merged only when one of four checks proves it, and any doubt reads "not
 proven". The checks compare its last commit with the base branches of the project: its main
 checkout's branch, the remote's default branch, `main` and `master`, each local and remote-tracking
 (a worktree's own branch, local or remote, is never its own base).
 
 1. **Already in the base:** the last commit is part of a base branch's history.
 2. **Same content in the base:** merging the branch into a base branch would give exactly the
-   base's own files, as after a squash merge. This uses `git merge-tree --write-tree`, which needs
+   base's own files, as after a squash merge. A branch whose commits change no file in the end (an
+   empty commit, or a commit and its revert) is not proven this way. This uses `git merge-tree --write-tree`, which needs
    Git 2.38 or later; older Git reads "not proven". A conflict, a timeout or any error also reads
    "not proven", and so does any merge driver in a Git configuration the repository reads (a
    `merge.<name>.driver` setting in its own, your global or the system configuration, whether or
@@ -1912,11 +1927,18 @@ checkout's branch, the remote's default branch, `main` and `master`, each local 
    no file.
 3. **A merged pull request:** GitHub lists a merged pull request into a base branch whose last
    commit is the worktree's last commit. A merged pull request into another branch, or with a
-   different last commit, proves nothing.
+   different last commit, proves nothing on its own.
+4. **Inside a merged pull request:** the worktree's last commit is part of the history of a merged
+   pull request into a base branch, as when a stacked branch lands inside another branch's pull
+   request. That pull request's last commit must be on this computer.
 
-The pull request check reads GitHub through your own GitHub CLI (`gh`): one call per repository
-for each cleanup run, which lists the repository's newest 200 pull requests, and only for
-github.com repositories. A sweep waits up to 20 seconds for `gh` if another read is using it.
+A merged pull request counts only in a repository you work with: the one the worktree's branch
+pushes to, or the one your main checkout's branch or a local base branch tracks. In any other
+github.com remote, such as somebody's fork, only an open pull request counts, to keep the worktree.
+
+The pull request check reads GitHub through your own GitHub CLI (`gh`): for each cleanup run it
+lists the newest 200 pull requests of every github.com remote of the repository. One remote
+failing does not stop the others. A sweep waits up to 20 seconds for `gh` if another read is using it.
 Without `gh` (not installed, signed out, busy or too slow), the pull request check proves nothing
 and cannot see an open pull request. A worktree only that check could prove is then archived,
 never removed. The two Git checks still work.

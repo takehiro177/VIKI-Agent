@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Merged worktrees.** Projects says whether each worktree is merged. A merged, clean one that no chat, terminal, check or preview is using is usually removed within about 10 minutes, with its ignored files and scratch folder.
 - **Monthly routines.** Pick days of the month; 31 means the last day.
 - **Run now.** One button replaces **Test run** and **Run now**, which started the same run. A manual routine no longer asks to be enabled.
 - **Capabilities opens on your chat.** Skills, Tools and Plugins show what the chat you were last in can use, without choosing it first, and a notice names a connection that failed or needs sign-in.

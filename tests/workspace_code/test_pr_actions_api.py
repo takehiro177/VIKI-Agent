@@ -197,6 +197,8 @@ def test_each_route_answers_the_contract_and_passes_the_body_as_sent() -> None:
             "idle_since": None,
             "eligible_at": None,
             "bytes": None,
+            "merged": None,
+            "merged_pr": None,
         },
     }
     assert kept["cleanup"]["action"] == "keep" and kept["cleanup"]["reason"] == "live"

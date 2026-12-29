@@ -81,6 +81,16 @@ export const catalog = defineCatalog({
     "projects.action.install_gh": "Install gh",
 
     // A row's one line of why, and the worktree page's lines 3 and 4.
+    // A row's merge state, and the sentence a delete confirmation opens with.
+    "projects.merge.merged": "Merged",
+    "projects.merge.merged_pr": "Merged #{number}",
+    "projects.merge.not_merged": "Not merged",
+    "projects.merge.unchecked": "Not checked",
+    "projects.merge.lead.merged": "Its work is merged.",
+    "projects.merge.lead.merged_pr": "Its work is merged (PR #{number}).",
+    "projects.merge.lead.not_merged": "Its work is not merged.",
+    "projects.merge.lead.unchecked": "Whether its work is merged has not been checked.",
+
     "projects.why.missing": "The folder is gone. Remove it from the list.",
     "projects.why.setting_up": "Creating the worktree…",
     "projects.why.failed": "The worktree could not be created.",
@@ -186,7 +196,13 @@ export const catalog = defineCatalog({
     // Clean up asks first: the card names what goes, ignored files included.
     "projects.cleanup.title": "Clean up {name}?",
     "projects.cleanup.body":
-      "This deletes the worktree's folder, including git-ignored files such as .env and build output. Its scratch folder, if it has one, is deleted too and is never archived. If its work is proven merged, VIKI Agent tries to delete the local branch {branch}. Otherwise, it archives the work and keeps the branch.",
+      "This deletes the worktree's folder, including git-ignored files such as .env and build output. Its scratch folder, if it has one, is deleted too and is never archived.",
+    "projects.cleanup.branch.merged":
+      "With no uncommitted changes, VIKI Agent tries to delete the local branch {branch}. Otherwise it archives the work and keeps the branch.",
+    "projects.cleanup.branch.not_merged":
+      "VIKI Agent archives the work for 30 days and keeps the branch {branch}. If all its commits are already in the main branch, it removes the worktree and may delete the branch instead.",
+    "projects.cleanup.branch.unchecked":
+      "If it proves merged and has no uncommitted changes, VIKI Agent tries to delete the local branch {branch}. Otherwise it archives the work and keeps the branch.",
     "projects.cleanup.confirm": "Clean up",
     "projects.done.removed":
       "The worktree and its ignored files are removed. Its scratch folder, if it had one, is deleted too, unless a program still had it open.",
@@ -262,13 +278,14 @@ export const catalog = defineCatalog({
     "projects.storage.col.cleanup": "What cleanup does",
     "projects.storage.rules": "Rules",
     "projects.storage.rule.removed":
-      "Removed: clean, proven merged, idle 24 h (72 h for a branch you named)",
+      "Removed, usually within about 10 minutes, with ignored files and scratch: clean, proven merged, nothing using it",
     "projects.storage.rule.archived":
-      "Archived for 30 days: idle, with changes or unproven commits",
+      "Archived for 30 days: idle 24 h (72 h for a branch you named), with changes or unproven commits",
     "projects.storage.rule.kept":
       "Always kept: a chat, check, preview or terminal runs there · locked · kept (pinned) · adopted · a Git operation in progress · submodules",
     "projects.storage.rule.matches": "matches {count} now",
-    "projects.storage.cleanup_switch": "Clean up idle worktrees automatically (every 6 hours)",
+    "projects.storage.cleanup_switch":
+      "Clean up merged and idle worktrees automatically (checked every 10 minutes)",
     "projects.storage.temp": "Temporary files of running chats: {size}",
     "projects.storage.empty": "Nothing in the work home yet.",
     "projects.storage.error": "Sizes could not be measured. Last measured {time}.",

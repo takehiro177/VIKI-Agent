@@ -138,6 +138,11 @@ export interface DecisionJson {
   idle_since: string | null;
   eligible_at: string | null;
   bytes: number | null;
+  /** True when proven merged with work of its own, false when checked and not merged (or no work
+   * yet), null when it could not be checked. Independent of `action` and `reason`. */
+  merged?: boolean | null;
+  /** The merged pull request that proved or accompanies it. */
+  merged_pr?: number | null;
 }
 /** The server's typed code, or "unavailable" when the answer carries none. `workspaceId` is the
  * project a refused task start names, else null. */
@@ -370,8 +375,10 @@ function parseArchive(value: unknown): ArchiveJson {
 export function parseDecision(value: unknown): DecisionJson {
   const row = record(value);
   if (!row || !uuid(row.worktree_id)) throw unavailable();
-  const { action, reason, idle_since, eligible_at, bytes } = row;
+  const { action, reason, idle_since, eligible_at, bytes, merged, merged_pr } = row;
   if (
+    (merged !== undefined && merged !== null && typeof merged !== "boolean") ||
+    (merged_pr !== undefined && merged_pr !== null && !Number.isSafeInteger(merged_pr)) ||
     !oneOf(ACTIONS, action) ||
     !oneOf(DECISION_REASONS, reason) ||
     (idle_since !== null && !str(idle_since)) ||
@@ -386,6 +393,8 @@ export function parseDecision(value: unknown): DecisionJson {
     idle_since: idle_since as string | null,
     eligible_at: eligible_at as string | null,
     bytes: bytes as number | null,
+    ...(merged === undefined ? {} : { merged: merged as boolean | null }),
+    ...(merged_pr === undefined ? {} : { merged_pr: merged_pr as number | null }),
   };
 }
 

@@ -384,16 +384,25 @@ export function createProjectsStore(
   }
 
   /** `plan` without the `merged` verdicts a good health read contradicts: new changes, a conflict,
-   * a running operation or another head than the one judged. */
+   * a running operation or another head than the one judged. A row kept for another reason loses
+   * only its merged mark, and only when the head moved. */
   function overruled(plan: DecisionRead, health: HealthRead): DecisionRead {
     if (health.status !== "ok") return plan;
     const byWorktree = new Map(plan.byWorktree);
     for (const [id, decision] of plan.byWorktree) {
       const row = healthRowOf(health, id);
-      if (decision.reason !== "merged" || !row) continue;
+      if ((decision.reason !== "merged" && decision.merged !== true) || !row) continue;
       const judged = judgedHeads.get(id) ?? row.head_oid;
       judgedHeads.set(id, judged);
-      if (row.changes > 0 || row.conflicts > 0 || row.operation !== null || judged !== row.head_oid)
+      if (decision.reason !== "merged") {
+        if (judged !== row.head_oid)
+          byWorktree.set(id, { ...decision, merged: null, merged_pr: null });
+      } else if (
+        row.changes > 0 ||
+        row.conflicts > 0 ||
+        row.operation !== null ||
+        judged !== row.head_oid
+      )
         byWorktree.delete(id);
     }
     return { ...plan, byWorktree };
@@ -983,6 +992,8 @@ export interface ProjectRow {
   facts: ActionFacts;
   stage: Stage;
   action: PrimaryAction;
+  /** What the cleanup plan says about a merge; absent while no plan has judged the row. */
+  merge?: MergeState;
   /** A failed creation's refusal code. */
   error: string | null;
   /** The project's git health could not be read for this row (a failed read or a row error):
@@ -1001,6 +1012,11 @@ export type Protection = "matched" | "chosen";
 export function protectionOf(folder: WorkspaceJson): Protection | undefined {
   if (folder.policy !== "protected") return undefined;
   return folder.kind === "code" && folder.identity.inherits_from !== null ? "matched" : "chosen";
+}
+
+export interface MergeState {
+  merged: boolean | null;
+  pr: number | null;
 }
 
 export interface ProjectGroup {
@@ -1188,7 +1204,8 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
           )
         )
           continue;
-        const verdict = plan?.byWorktree.get(wt.worktree_id)?.reason;
+        const decision = plan?.byWorktree.get(wt.worktree_id);
+        const verdict = decision?.reason;
         const listed = read?.byWorktree.get(wt.worktree_id);
         const good = read?.status === "ok" && listed && !("error" in listed) ? listed : null;
         const unknown =
@@ -1231,6 +1248,9 @@ export function projectRows(input: ProjectRowsInput): ProjectGroup[] {
               origin: wt.origin ?? "ui",
               bot: wt.bot_copy !== undefined,
               gitUnknown: unknown,
+              ...(decision
+                ? { merge: { merged: decision.merged ?? null, pr: decision.merged_pr ?? null } }
+                : {}),
             },
             withMerged({
               trusted,
@@ -1406,6 +1426,46 @@ export function createRefusalText(code: string | null): string {
 }
 
 /** Why cleanup kept a worktree, in the cleanup list's words. */
+export function mergeOf(
+  groups: readonly ProjectGroup[],
+  worktreeId: string,
+): MergeState | undefined {
+  return groups.flatMap((group) => group.rows).find((row) => row.worktreeId === worktreeId)?.merge;
+}
+
+/** A row's merge state in words. "" with no judgement, and on a Merged stage the plan does not
+ * back: the two would contradict each other. */
+export function mergeWords(row: Pick<ProjectRow, "merge" | "stage">): string {
+  const { merge, stage: shown } = row;
+  if (merge === undefined || (shown === "merged" && merge.merged !== true)) return "";
+  if (merge.merged === null) return t("projects.merge.unchecked");
+  if (!merge.merged) return t("projects.merge.not_merged");
+  return merge.pr === null
+    ? t("projects.merge.merged")
+    : tf("projects.merge.merged_pr", { number: merge.pr });
+}
+
+/** The first sentence of a delete confirmation: whether the work is merged. */
+function mergeLead(merge: MergeState | undefined): string {
+  if (merge === undefined || merge.merged === null) return t("projects.merge.lead.unchecked");
+  if (!merge.merged) return t("projects.merge.lead.not_merged");
+  return merge.pr === null
+    ? t("projects.merge.lead.merged")
+    : tf("projects.merge.lead.merged_pr", { number: merge.pr });
+}
+
+/** Clean up's confirmation: the merge state, what is deleted and what happens to the branch. */
+export function cleanUpBody(merge: MergeState | undefined, branch: string): string {
+  const state = merge?.merged === true ? "merged" : merge?.merged === false ? "not_merged" : null;
+  const fate = tf(`projects.cleanup.branch.${state ?? "unchecked"}`, { branch });
+  return `${mergeLead(merge)} ${t("projects.cleanup.body")} ${fate}`;
+}
+
+/** Remove's confirmation: the merge state first; Remove always keeps the branch. */
+export function removeBody(merge: MergeState | undefined, branch: string): string {
+  return `${mergeLead(merge)} ${tf("projects.remove.confirm", { branch })}`;
+}
+
 export function keptReasonText(decision: DecisionJson): string {
   return tf(`worktrees.reason.${decision.reason}`, {
     date: decision.eligible_at ? (fileDay(Date.parse(decision.eligible_at) / 1000) ?? "") : "",
