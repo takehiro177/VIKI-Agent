@@ -420,7 +420,7 @@ test("package.json pins the reviewed packaging dependency overrides", () => {
   assert.deepEqual(pkg.overrides, {
     "cross-spawn@>=7.0.0 <7.1.2": "7.1.2",
     "@electron/asar@3": "4.3.4",
-    "minimatch@>=3.0.0 <11.0.30": "11.0.30",
+    "minimatch@>=3.0.0 <11.0.31": "11.0.31",
     "tar@>=7.0.0 <8.2.3": "8.2.3",
     "plist@<5.0.1": "5.2.2",
     "semver@>=7.0.0 <7.8.6": "7.8.6",
@@ -468,5 +468,5 @@ const npmrc = readFileSync(join(DESKTOP_ROOT, ".npmrc"), "utf8");
 test(".npmrc pins the supply-chain gates", () => {
   assert.match(npmrc, /^ignore-scripts=true$/m);
   assert.match(npmrc, /^save-exact=true$/m);
-  assert.match(npmrc, /^before=2026-12-29T00:00:00Z$/m);
+  assert.match(npmrc, /^before=2026-12-29T17:00:00Z$/m);
 });
