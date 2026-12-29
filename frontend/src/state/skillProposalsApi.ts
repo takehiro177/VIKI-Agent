@@ -12,13 +12,7 @@ export function isSkillPath(name: string, relativeId: string): boolean {
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 export type SkillState =
-  | "open"
-  | "handed"
-  | "applied"
-  | "rejected"
-  | "stale"
-  | "source_missing"
-  | "unknown";
+  "open" | "handed" | "applied" | "rejected" | "stale" | "source_missing" | "unknown";
 export type SkillTrigger = "button" | "long_session" | "repeated_request" | "correction";
 export type SkillPolicy = "ordinary" | "existing_readonly" | "protected";
 export type SkillProposalAction = "approve" | "reject" | "edit" | "withdraw";

@@ -48,23 +48,9 @@ export function kanbanReadRefs(refs: readonly string[]): string[] {
 }
 
 export type KanbanLaneId =
-  | "todo"
-  | "working"
-  | "blocked"
-  | "review"
-  | "done"
-  | "cancelled"
-  | "other"
-  | "unread";
+  "todo" | "working" | "blocked" | "review" | "done" | "cancelled" | "other" | "unread";
 export type UnreadCode =
-  | "unsupported"
-  | "truncated"
-  | "changed"
-  | "unreadable"
-  | "stopped"
-  | "retry"
-  | "name"
-  | "cap";
+  "unsupported" | "truncated" | "changed" | "unreadable" | "stopped" | "retry" | "name" | "cap";
 export interface KanbanCard {
   ref: string;
   title: string;
@@ -488,8 +474,7 @@ export function cardsAwaitingStart(
 }
 
 export type StartTarget =
-  | { kind: "start"; botId: string; bot: BotRow }
-  | { kind: "refused"; reason: StartRefusal };
+  { kind: "start"; botId: string; bot: BotRow } | { kind: "refused"; reason: StartRefusal };
 
 /** Where Start on a todo or working card goes: the card's owner Bot (`wakeTarget`'s pick) unless
  * the card has several project tags, else why not. A card with no project tag is worked in the

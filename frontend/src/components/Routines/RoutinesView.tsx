@@ -54,9 +54,7 @@ export interface RoutinesViewProps {
 }
 
 type Pane =
-  | { kind: "detail" }
-  | { kind: "create"; n: number }
-  | { kind: "edit"; initial: RoutineDetailData };
+  { kind: "detail" } | { kind: "create"; n: number } | { kind: "edit"; initial: RoutineDetailData };
 
 function refreshKey(item: RoutineItem | undefined): string {
   if (!item) return "";

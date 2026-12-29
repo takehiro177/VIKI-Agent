@@ -3,11 +3,7 @@ import { boundedJson } from "../boundedResponse";
 
 export type LearningMode = "reflect" | "dream";
 export type ProposalOp =
-  | "lesson_add"
-  | "fact_add"
-  | "profile_add"
-  | "record_supersede"
-  | "record_retire";
+  "lesson_add" | "fact_add" | "profile_add" | "record_supersede" | "record_retire";
 export type ProposalState = "open" | "applied" | "rejected" | "stale" | "undone";
 export type ProposalAction = "apply" | "reject" | "undo";
 

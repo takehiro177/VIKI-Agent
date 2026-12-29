@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
-    "includes": ["**", "!dist", "!node_modules", "!test-results"]
+    "includes": ["**", "!dist", "!node_modules", "!test-results", "!**/*.md"]
   },
   "formatter": {
     "indentStyle": "space",
@@ -12,5 +12,11 @@
     "enabled": true,
     "rules": { "preset": "recommended" }
   },
+  "overrides": [
+    {
+      "includes": ["**/*.test.*", "**/*.accept.test.*"],
+      "linter": { "rules": { "correctness": { "noComponentHookFactories": "off" } } }
+    }
+  ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

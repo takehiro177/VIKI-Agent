@@ -11,14 +11,7 @@ import {
 import "./NoteCard.css";
 
 export type NoteCardKind =
-  | "lead"
-  | "recent"
-  | "rediscover"
-  | "map"
-  | "bookmark"
-  | "row"
-  | "link"
-  | "backlink";
+  "lead" | "recent" | "rediscover" | "map" | "bookmark" | "row" | "link" | "backlink";
 
 export interface NoteCardProps {
   noteRef: string;

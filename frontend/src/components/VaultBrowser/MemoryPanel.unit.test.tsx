@@ -832,14 +832,7 @@ function holdMemory<T>() {
   return { promise, resolve, reject };
 }
 type PendingMemoryKind =
-  | "approve"
-  | "retire"
-  | "correct"
-  | "narrow_scope"
-  | "finish"
-  | "preview"
-  | "create"
-  | "propose";
+  "approve" | "retire" | "correct" | "narrow_scope" | "finish" | "preview" | "create" | "propose";
 const MEMORY_PENDING_KINDS: PendingMemoryKind[] = [
   "approve",
   "retire",

@@ -113,7 +113,7 @@ test("reviewProblems over both real lockfiles' prodPackages has no licence probl
 const nodeModulesInstalled =
   existsSync(join(DESKTOP_ROOT, "node_modules")) && existsSync(join(FRONTEND_ROOT, "node_modules"));
 
-test("with both node_modules installed, reading each production package's own licence files leaves exactly lazy-val and react-remove-scroll-bar relying on the table's mit field", {
+test("with both node_modules installed, reading each production package's own licence files leaves exactly lazy-val relying on the table's mit field", {
   skip: nodeModulesInstalled
     ? false
     : "node_modules is not installed in both frontend/ and desktop/",
@@ -140,7 +140,7 @@ test("with both node_modules installed, reading each production package's own li
   });
 
   const noOwnTexts = components.filter((c) => c.texts.length === 0).map((c) => c.key);
-  assert.deepEqual(noOwnTexts.sort(), ["npm:lazy-val@1.0.5", "npm:react-remove-scroll-bar@2.3.8"]);
+  assert.deepEqual(noOwnTexts.sort(), ["npm:lazy-val@1.0.5"]);
 
   for (const platform of PLATFORMS) {
     assert.deepEqual(reviewProblems(components, table, platform), [], `platform ${platform}`);

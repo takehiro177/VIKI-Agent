@@ -15,9 +15,7 @@ import { REASON_TEXT } from "./ContextItems";
 type AutoCompact = ContextReport["auto_compact"];
 
 export type AutoCompactRead =
-  | { status: "on"; threshold: number }
-  | { status: "off" }
-  | { status: "not_reported" };
+  { status: "on"; threshold: number } | { status: "off" } | { status: "not_reported" };
 
 /** "On" (mark shown, "Auto-compact at N tokens") needs both `enabled` and a known threshold.
  * `enabled: false` always reads "off", whatever `threshold` holds. Anything else — a null

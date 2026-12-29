@@ -98,12 +98,7 @@ export interface DictationApi {
   setup?: DictationSetupApi;
 }
 export type DictationPhase =
-  | "unavailable"
-  | "idle"
-  | "starting"
-  | "recording"
-  | "finalizing"
-  | "cancelling";
+  "unavailable" | "idle" | "starting" | "recording" | "finalizing" | "cancelling";
 export interface DictationView {
   phase: DictationPhase;
   status: VoiceStatus | null;

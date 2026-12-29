@@ -10,14 +10,7 @@ const MAX_TITLE = 512;
 const MAX_REF = 512;
 
 export type BotMemoryDetails =
-  | "absent"
-  | "unsupported"
-  | "truncated"
-  | "changed"
-  | "unreadable"
-  | "unknown"
-  | "notRead"
-  | null;
+  "absent" | "unsupported" | "truncated" | "changed" | "unreadable" | "unknown" | "notRead" | null;
 
 export const DETAIL_KEYS: Record<Exclude<BotMemoryDetails, null>, Key> = {
   absent: "bots.memory.metadata.absent",

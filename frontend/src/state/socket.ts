@@ -8,12 +8,7 @@ import {
 import { hasOwnAccount } from "./chatAgents";
 
 export type SocketStatus =
-  | "connecting"
-  | "open"
-  | "reconnecting"
-  | "unauthorized"
-  | "incompatible"
-  | "closed";
+  "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
 
 export interface WebSocketLike {
   send(data: string): void;

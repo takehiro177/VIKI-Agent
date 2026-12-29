@@ -210,8 +210,7 @@ export function waitState(source: string, ctx: WaitContext): WaitState {
 }
 
 export type HandOffNote =
-  | { kind: "waiting"; card: string | null }
-  | { kind: "handed"; bot: string };
+  { kind: "waiting"; card: string | null } | { kind: "handed"; bot: string };
 
 /** The note a todo card shows: waiting while its waits are not met, else handed (to its owner Bot's
  * name, else the owner seat) when it carries the hand-off marker, else none. */

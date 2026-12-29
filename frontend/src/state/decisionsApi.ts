@@ -9,12 +9,7 @@ const QUESTION_NAME = /^[a-z_]{1,32}$/;
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 export type VaultProposalState =
-  | "open"
-  | "handed"
-  | "applied"
-  | "stale"
-  | "source_missing"
-  | "unknown";
+  "open" | "handed" | "applied" | "stale" | "source_missing" | "unknown";
 
 export interface VaultProposalItem {
   kind: "vault_proposal";

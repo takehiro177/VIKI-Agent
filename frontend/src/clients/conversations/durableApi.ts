@@ -124,11 +124,7 @@ export interface PageOptions {
 /** What the ledger proves about one recorded choice. Only `delivered_locally` says the driver's
  * own future resolved with it; none of them says claude acted on it. */
 export type ApprovalState =
-  | "recorded"
-  | "delivering"
-  | "delivered_locally"
-  | "not_delivered"
-  | "unknown";
+  "recorded" | "delivering" | "delivered_locally" | "not_delivered" | "unknown";
 
 export type ApprovalChoice =
   | { kind: "permission"; allow: boolean }

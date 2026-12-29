@@ -134,6 +134,7 @@ Fixes across the app, from a review of all of its code:
 - **Screen readers.** The `/` menu and the command you are about to pick are announced.
 - **When something stops.** If the desktop app's server crashes on Windows, a message says so. If a window stops working, you can reload or close it.
 - **Japanese and other input methods.** Shortcuts leave a key alone while you compose text, long Japanese searches and quotes work, and titles and tags with Japanese punctuation are read.
+- **Updated libraries.** VIKI Agent ships newer versions of the libraries it is built with.
 
 ## VIKI Agent 0.2.0
 

@@ -333,9 +333,9 @@ test("productionSbom, on a real npm sbom run in frontend/, keeps exactly the loc
     const found = sbom.components.filter((c) => c.name === name);
     assert.equal(found.length, 1, name);
   }
-  assert.equal(sbom.components.find((c) => c.name === "react").version, "19.2.8");
-  assert.equal(sbom.components.find((c) => c.name === "react-dom").version, "19.2.8");
-  assert.equal(sbom.components.find((c) => c.name === "scheduler").version, "0.27.0");
+  assert.equal(sbom.components.find((c) => c.name === "react").version, "19.3.1");
+  assert.equal(sbom.components.find((c) => c.name === "react-dom").version, "19.3.1");
+  assert.equal(sbom.components.find((c) => c.name === "scheduler").version, "0.28.0");
   assert.ok(sbom.components.every((c) => c.scope === "required"));
   assert.ok(
     sbom.components.every(
