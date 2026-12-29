@@ -27,6 +27,7 @@ from tests.conversations.test_session_steer import (
     dropped,
     ended,
 )
+from viki_agent.conversations.chat_messages import from_chat
 from viki_agent.conversations.stream_state import MAX_STEERS
 from viki_agent.conversations.turn_parts import ExcerptPart
 from viki_agent.drivers.base import StartError, SteerRefused
@@ -96,7 +97,8 @@ class Chat:
 
     def __init__(self, tmp_path: Path, drivers: Drivers | None = None) -> None:
         self.drivers = drivers or RefusingDrivers()
-        self.actor: SessionActor = gated(tmp_path, self.drivers).create(SID)
+        self.manager = gated(tmp_path, self.drivers)
+        self.actor: SessionActor = self.manager.create(SID)
         self.intents: list[str] = []
         self.waits: list[str] = []
 
@@ -260,6 +262,61 @@ async def test_stop_ends_the_reply_and_the_waiting_message_runs_next(tmp_path: P
     assert await done(second) == SENT
     assert driver.sent == ["first", "second"]
     assert [event["outcome"] for event in ended(seen)] == ["started", "started"]
+    await actor.close()
+
+
+@pytest.mark.parametrize("at", ["waiting", "refusing", "accept", "relaunch"])
+async def test_stop_all_lets_no_waiting_message_start_a_reply(tmp_path: Path, at: str) -> None:
+    chat = Chat(tmp_path)
+    actor, driver, seen = await chat.begin()
+
+    async def stop_all() -> None:  # as `DecisionLoopService.stop_missions`, in a chat it stops
+        chat.manager.drop_waiting()
+        await actor.interrupt()
+
+    if at == "refusing":
+        driver.on_steer = lambda _id: actor.drop_waiting()
+        assert await done(chat.send("next")) == LOST
+        await actor.interrupt()
+    elif at == "accept":
+        assert await done(chat.send("next", stop_all)) == LOST
+    else:
+        tasks = [await chat.held("next"), await chat.held("and then")]
+        if at == "relaunch":
+            await actor.set_effort("high")
+            driver.close_gate.clear()
+            driver.finish()
+            await asyncio.wait_for(driver.closing.wait(), HANG_GUARD_S)
+            chat.manager.drop_waiting()
+            driver.close_gate.set()
+        else:
+            await stop_all()
+        assert {(await done(task)).status for task in tasks} == {"not_dispatched"}
+        assert [end["outcome"] for end in ended(seen)] == ["dropped"] * 2
+    calls = [call for made in chat.drivers.made for call in made[0].calls]
+    assert not actor.busy and not [call for call in calls if call.startswith("send ")]
+    assert "user.message" not in seen.types and "error" not in seen.types
+    # It ends what was sent before it, not what the user types next.
+    assert await done(chat.send("a new one")) == SENT
+    await actor.close()
+
+
+@pytest.mark.parametrize("loss", ["close", "crash", "stop all"])
+async def test_a_dropped_message_of_another_chat_says_where_it_came_from(
+    tmp_path: Path, loss: str
+) -> None:
+    chat = Chat(tmp_path)
+    actor, driver, seen = await chat.begin()
+    task = await chat.held(from_chat("Rebase.", "codex", "T3 plan"))
+    if loss == "close":
+        await actor.close()
+    elif loss == "crash":
+        driver.crash([])
+    else:
+        actor.drop_waiting()
+    assert (await done(task)).status == "not_dispatched"
+    [end] = ended(seen)
+    assert end["sent_from"] == {"agent": "codex", "title": "T3 plan"}
     await actor.close()
 
 

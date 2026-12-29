@@ -466,6 +466,10 @@ class _Held:
     ready: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+def _dropped(steer_id: str, message: SteerPending | UserMessage) -> SteerEnded:
+    return SteerEnded(steer_id=steer_id, outcome="dropped", sent_from=message.sent_from)
+
+
 # What resolving a turn's excerpts can refuse, as a dispatch reason. Anything else from the vault
 # is a defect here, not a refusal the client has copy for, so it ends the attempt as internal.
 _EXCERPT_REASONS: Mapping[str, DispatchReason] = {
@@ -602,6 +606,7 @@ class SessionActor:
         # Messages that wait for the running reply to end, by steer id and in the order they were
         # sent. Each leaves as the next ordinary message, or ends dropped with the process.
         self._held: dict[str, _Held] = {}
+        self._cleared = 0  # how often `drop_waiting` ended what waits
         # A message was sent under the current launch, so its transcript exists and the next
         # process must --resume it; until then the same launch (new id or fork) can be reused.
         self._sent = False
@@ -1620,6 +1625,7 @@ class SessionActor:
     ) -> CommandDispatchResult | _Held:
         """One attempt of `send_command`, or the message when it waits: `waited`, on its turn."""
         interrupt_revision = self._interrupt_revision
+        cleared = self._cleared
         # A second window can queue a steer behind one already awaiting acknowledgment.
         steers_by_turn = provider_record(self.provider).steers_by_turn
         steer_turn = self._turn_id if waited is None and steers_by_turn and self._replying else None
@@ -1637,6 +1643,9 @@ class SessionActor:
                 or steers_by_turn
                 or (self.started is not None and steer_supported(self.started.cli_version))
             )
+
+        def may_wait() -> bool:
+            return on_wait is not None and self._cleared == cleared
 
         def may_join(driver: AgentDriver | None) -> bool:
             return may_steer() and (isinstance(driver, SteerDriver) or on_wait is not None)
@@ -1677,6 +1686,7 @@ class SessionActor:
                     and self._driver is driver
                     and self._token is token
                     and same_turn()
+                    and (waited is None or self._cleared == cleared)
                     # A steer driver takes the turn busy or not: the write step decides which. A
                     # profile chat without steer evidence must be idle, so no steer decision below
                     # (each one directly follows this check) picks it.
@@ -1706,7 +1716,7 @@ class SessionActor:
                 """The chat is not `unchanged`. A message for a reply that only ended or was
                 stopped since waits for its turn, as one its agent refused does."""
                 if (
-                    on_wait is None
+                    not may_wait()
                     or waited is not None
                     or not during
                     or self._closed
@@ -1833,6 +1843,8 @@ class SessionActor:
                         return waited
                     shown = pending(echo)
                     if self._held or not isinstance(driver, SteerDriver):
+                        if not may_wait():
+                            return CommandDispatchResult("not_dispatched", "runtime_changed")
                         return hold(shown)
                     # Kept with its echo until the driver ends it (_emit_from).
                     steer_id = shown.steer_id
@@ -1873,9 +1885,10 @@ class SessionActor:
             except SteerRefused:
                 # Not when the driver was lost meanwhile, which ended it.
                 if steer_id is not None and self._steers.pop(steer_id, None) is not None:
-                    if on_wait is not None and shown is not None:
+                    assert shown is not None
+                    if may_wait():
                         return hold(shown)
-                    self._emit(SteerEnded(steer_id=steer_id, outcome="dropped"))
+                    self._emit(_dropped(steer_id, shown))
                 return CommandDispatchResult("not_dispatched", "runtime_changed")
             except AttachmentUnavailable as exc:
                 # Refused before any provider write: the process is fine and keeps running, and
@@ -1950,7 +1963,7 @@ class SessionActor:
         """`message` no longer waits: it went out, or it can't. The next one's time may have come,
         but without a process none goes out: each ends here."""
         if self._held.pop(message.shown.steer_id, None) is not None:
-            self._emit(SteerEnded(steer_id=message.shown.steer_id, outcome="dropped"))
+            self._emit(_dropped(message.shown.steer_id, message.shown))
         if self._driver is None:
             self._drop_held()
         self._wake_held()
@@ -1959,8 +1972,14 @@ class SessionActor:
         held = list(self._held.values())
         self._held.clear()
         for message in held:  # in the order they were sent
-            self._emit(SteerEnded(steer_id=message.shown.steer_id, outcome="dropped"))
+            self._emit(_dropped(message.shown.steer_id, message.shown))
             message.ready.set()
+
+    def drop_waiting(self) -> None:
+        """The user's Stop all: no message that waits here, or is about to, starts a reply after
+        it. A steer its agent already has stays with that agent."""
+        self._cleared += 1
+        self._drop_held()
 
     def _wake_held(self) -> None:
         if self._held and not self._replying:
@@ -2477,12 +2496,12 @@ class SessionActor:
         self._native_requests.clear()
         self._request_times.clear()
         self._answered_requests.clear()
-        steers = list(self._steers)
+        steers = list(self._steers.items())
         self._steers.clear()
         for tool_use_id, binding in pending:
             self._emit(RequestCancelled(tool_use_id=tool_use_id), native_request=binding)
-        for steer_id in steers:  # in write order
-            self._emit(SteerEnded(steer_id=steer_id, outcome="dropped"))
+        for steer_id, echo in steers:  # in write order
+            self._emit(_dropped(steer_id, echo))
         if not relaunch:
             self._drop_held()
         if self._stream.state["background"] or self._stream.state.get("shells"):
@@ -2506,9 +2525,11 @@ class SessionActor:
             echo = self._steers.pop(event.steer_id, None)
             if echo is None:
                 return
-            self._emit(event)
-            if event.outcome == "started":  # the message joins the conversation as it is read
-                self._emit(replace(echo, at=now_iso()))
+            if event.outcome == "dropped":
+                self._emit(_dropped(event.steer_id, echo))
+                return
+            self._emit(event)  # the message joins the conversation as it is read
+            self._emit(replace(echo, at=now_iso()))
             return
         if isinstance(event, Error) and self._driver is not None and not self._driver.alive:
             # Only the driver's own error: it is not alive while it opens either, and an error
@@ -3316,6 +3337,11 @@ class SessionManager:
 
     def live(self) -> list[SessionActor]:
         return [a for a in self._actors.values() if a.live]
+
+    def drop_waiting(self) -> None:
+        """`SessionActor.drop_waiting` in every chat, as Stop all begins."""
+        for actor in list(self._actors.values()):  # also between two processes
+            actor.drop_waiting()
 
     def code_copy_in_use(self, worktree_id: str) -> bool:
         """On the loop: a driver made for this Bot code copy has not finished closing, whether

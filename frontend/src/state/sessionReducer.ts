@@ -4,6 +4,7 @@
 
 import type {
   AgentProvider,
+  ChatSender,
   Envelope,
   HandoverReturnedData,
   HistoryItem,
@@ -143,7 +144,7 @@ function reduceEnvelope(
                   `steer-${envelope.data.steer_id}`,
                   "error",
                   "not_sent",
-                  `This message didn't reach ${agentLabel(viewAgent(view))}. Find its text in Send history.`,
+                  notSentText(envelope.data.sent_from, agentLabel(viewAgent(view))),
                 ),
               )
             : view.turns,
@@ -253,6 +254,13 @@ function reduceEnvelope(
     default:
       return { ...base, turns: applyToTurns(view.turns, envelope, String(seq), false) };
   }
+}
+
+/** Send history holds only what was typed here, not what another chat's agent wrote. */
+function notSentText(from: ChatSender | undefined, agent: string): string {
+  if (!from) return `This message didn't reach ${agent}. Find its text in Send history.`;
+  const sender = from.title ? `"${from.title}"` : "another chat";
+  return `The message from ${sender} didn't reach ${agent}. Ask for it again in that chat.`;
 }
 
 /** A reply still being written that the snapshot cut: the words that arrive next do not follow the

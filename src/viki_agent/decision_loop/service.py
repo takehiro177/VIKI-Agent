@@ -54,7 +54,8 @@ start needs a vault whose live policy allows its work (`detectors.POLICY_WORK`),
 starts read it.
 
 Stop all (`stop_missions`) tells the engine first (`engine.note_stop_all`), so a cycle in flight
-starts nothing more, then, with an `ideas` port (`IdeaRunsPort`), stops the idea run in flight
+starts nothing more, then has every message that waits in a chat for its reply to end dropped
+(`drop_waiting`), then, with an `ideas` port (`IdeaRunsPort`), stops the idea run in flight
 from memory (it keeps no idea), then starts the stops for missions, seats, checks and, with
 a `workers` port (`WorkerStops`), worker chats in that order before waiting for any of them.
 The first failure in that order is its answer. The workers' stop follows the engine's count,
@@ -305,8 +306,10 @@ class DecisionLoopService:
         cards: CardStops | None = None,
         workers: WorkerStops | None = None,
         ideas: IdeaRunsPort | None = None,
+        drop_waiting: Callable[[], None] = lambda: None,
     ) -> None:
         self._plan_reading = plan_reading
+        self._drop_waiting = drop_waiting
         self._ideas = ideas
         self._seats = seats
         self._checks = checks
@@ -553,6 +556,8 @@ class DecisionLoopService:
         """Stop every one of VIKI's running chats, seat runs, check runs and worker chats; answer
         the missions block, or raise the first stop's failure once every stop has run."""
         self._engine.note_stop_all()
+        # Before any stop: a chat sends what waits in it as soon as its reply ends.
+        self._drop_waiting()
         if self._ideas is not None:  # from memory: the run in flight ends and keeps no idea
             self._ideas.stop()
         stops: list[Callable[[], Coroutine[Any, Any, object]]] = [self._missions.stop_all]

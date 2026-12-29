@@ -72,7 +72,7 @@ def test_stop_ends_the_turn(stage: Stage, agent: AgentProvider) -> None:
 
 
 @pytest.mark.parametrize("agent", CHAT_AGENTS)
-@pytest.mark.parametrize("end", ["finished", "stopped", "closed"])
+@pytest.mark.parametrize("end", ["finished", "stopped", "stop all", "closed"])
 def test_a_message_it_does_not_take_is_the_next_one(
     stage: Stage, agent: AgentProvider, end: str
 ) -> None:
@@ -93,6 +93,17 @@ def test_a_message_it_does_not_take_is_the_next_one(
         waiting = event(ws, frames, "steer.pending")["data"]
         assert (waiting["text"], waiting["held"]) == ("Then this", True)
         frames = []
+        if end == "stop all":
+            stopped = client.post("/api/v2/decision/missions/stop", headers=WRITE)
+            assert stopped.status_code == 200, stopped.text
+            assert event(ws, frames, "steer.ended")["data"]["outcome"] == "dropped"
+            # The reply is the user's own and goes on; nothing follows it.
+            assert driver.busy
+            ws.portal.call(driver._finish, "success")
+            assert event(ws, [], "turn.done")
+            actor = stage.manager.get(sid)
+            assert actor is not None and not actor.busy
+            return
         if end == "finished":
             ws.portal.call(driver._finish, "success")
         else:

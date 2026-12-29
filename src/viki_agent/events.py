@@ -612,6 +612,14 @@ class SteerEnded(Event):
     TYPE: ClassVar[str] = "steer.ended"
     steer_id: str
     outcome: Literal["started", "dropped"]
+    # With "dropped", for a message from another chat: Send history does not hold its text.
+    sent_from: ChatSender | None = None
+
+    def data(self) -> dict[str, Any]:
+        data = asdict(self)
+        if self.sent_from is None:
+            del data["sent_from"]
+        return data
 
 
 # --- cards (keyed by tool_use_id; emitted only by the can_use_tool callback) ----------------------

@@ -299,7 +299,13 @@ def test_lost_share_is_omitted_before_launch(
 
 @pytest.mark.parametrize(
     ("change", "barred"),
-    [("same", []), ("new", []), ("creating", ["new"]), ("kept", ["ready"]), ("replace", ["ready"])],
+    [
+        ("same", []),
+        ("new", ["new"]),
+        ("creating", ["new"]),
+        ("kept", ["ready"]),
+        ("replace", ["ready"]),
+    ],
 )
 def test_nested_worktrees_are_pinned_separately_from_shared_folders(
     tmp_path: Path, launched: list[CodexDriver], change: str, barred: list[str]
@@ -505,6 +511,51 @@ def test_an_approval_holds_for_the_worktree_it_was_shown_for(
     with _client(work.rig) as client, authed(client) as ws:
         driver = work.begin(ws, launched)
         assert ws.portal.call(review, driver) == ["accept" if allowed else "decline"] * 2
+
+
+def test_a_removal_that_does_not_happen_leaves_the_worktree_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launched: list[CodexDriver]
+) -> None:
+    work = Working(tmp_path)
+    own = str(work.home / "own")
+    with _client(work.rig) as client, authed(client) as ws:
+        driver = work.begin(ws, launched)
+        work.change("removal begins", monkeypatch)
+        assert ws.portal.call(driver._command_in_scope, own) is None
+        monkeypatch.setattr(SessionRoots, "blocked", lambda _self, _key: False)
+        # In the same reply, and in the next one of the same process: nothing differs any more.
+        assert ws.portal.call(driver._command_in_scope, own) is not None
+        driver._turn = None
+        _send(ws, work.chat)
+        assert launched == [driver]
+        assert ws.portal.call(driver._command_in_scope, own) is not None
+
+
+def test_an_open_card_does_not_reach_a_worktree_made_since(
+    tmp_path: Path, launched: list[CodexDriver]
+) -> None:
+    work = Working(tmp_path)
+    ids = {"threadId": "thread", "turnId": "turn", "itemId": "edit"}
+
+    async def review(driver: CodexDriver) -> str:
+        assert driver._turn is not None
+        edit = {"path": str(work.home / "new" / "a.md"), "kind": {"type": "add"}, "diff": "+a"}
+        driver._turn.edits["edit"] = [edit]
+        asked = driver._request(1, "item/fileChange/requestApproval", ids)
+        assert callable(asked)
+        reply = asyncio.ensure_future(cast("Coroutine[Any, Any, Any]", asked()))
+        async with asyncio.timeout(HANG_GUARD_S):
+            while not driver._command_approvals[1].displayed:
+                await asyncio.sleep(0.01)
+            work.tree("new")
+            [card] = driver.pending()
+            assert driver.respond(card, PermissionAnswer(allow=True))
+            decision = (await reply)["decision"]
+        driver._turn = None
+        return decision
+
+    with _client(work.rig) as client, authed(client) as ws:
+        assert ws.portal.call(review, work.begin(ws, launched)) == "decline"
 
 
 def test_a_chat_that_starts_during_a_removal_keeps_out_of_that_worktree(

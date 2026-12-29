@@ -261,7 +261,9 @@ list of shared folders itself changed, sending a message stops it.
 - Up to eight messages can wait in a chat. They are sent in order, each after the reply before it.
 - A message still waiting when you choose **Stop** runs next.
 - If you close the chat, or its agent stops working, a waiting message is not sent. The chat says
-  so, and the text is in **Send history**.
+  so, and the text is in **Send history**. A message from another chat has to be sent again there.
+- **Stop all** in Decision drops the messages that wait for a reply to end, in every chat. One that
+  Claude Code has already taken still runs next.
 
 These messages are not steered. Each stays in the box, with a note to send it when the reply ends:
 

@@ -4862,6 +4862,7 @@ def create_app(
                     cards=card_line,
                     workers=decision_workers,
                     ideas=idea_runs,
+                    drop_waiting=manager.drop_waiting,
                 ),
                 authorized=authorized,
                 origins=origins,

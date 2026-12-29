@@ -118,6 +118,21 @@ test("a dropped steer clears the waiting row and leaves a not-sent notice in the
   ]);
 });
 
+test.each([
+  [
+    "T3 plan",
+    'The message from "T3 plan" didn\'t reach Claude Code. Ask for it again in that chat.',
+  ],
+  ["", "The message from another chat didn't reach Claude Code. Ask for it again in that chat."],
+])("a dropped message of another chat does not point at Send history (%j)", (title, detail) => {
+  const ended: Item = {
+    type: "steer.ended",
+    data: { steer_id: "s3", outcome: "dropped", sent_from: { agent: "codex", title } },
+  };
+  const dropped = view([userMessage("hi"), turnStarted, ended]);
+  expect(dropped.turns[0]?.blocks).toMatchObject([{ subject: "not_sent", detail }]);
+});
+
 test("session.closed empties the waiting steers along with the cards", () => {
   const running = view([userMessage("hi"), turnStarted]);
   const pending = view([steerPending("s4", "x")], running);

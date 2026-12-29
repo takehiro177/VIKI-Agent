@@ -716,10 +716,7 @@ def open_own(
                 )
             model, effort = prefs.model, decode_effort(record.id, prefs.effort)
         pinned: Scope | None = None
-        # Each worktree inside a shared folder as this process first met it, and the paths where
-        # nothing may be approved, which only grow while it lives.
-        met: dict[Path, tuple[object, ...]] = {}
-        barred: set[Path] = set()
+        checking = asyncio.Lock()  # one after another, so the driver's last answer is the newest
 
         async def look() -> tuple[bool, Scope | None]:
             """Whether all is as at the launch. The scope now, while the folders themselves are."""
@@ -738,22 +735,22 @@ def open_own(
             return current == pinned, current if current.folders == pinned.folders else None
 
         async def check_roots() -> tuple[Path, ...]:
-            same, now = await look()
-            # Once the process runs, a worktree that only came or went inside a shared folder
-            # stops nothing: the folders it was given are the same. The pin stays, so that the
-            # next message still takes a new process (`scope_changed`).
-            if not same and (now is None or own_actor.started is None):
-                raise StartError(
-                    "bad_request", "This chat's trusted folders changed. Reopen the chat."
-                )
-            if now is None:
-                return ()
-            inside = {tree.path: tree.pin for tree in now.inside}
-            barred.update(now.excluded)
-            # One that is gone, or another one at its path, is not what a card was shown for.
-            barred.update(path for path, pin in inside.items() if met.setdefault(path, pin) != pin)
-            barred.update(met.keys() - inside.keys())
-            return tuple(sorted(barred))
+            async with checking:
+                same, now = await look()
+                # Once the process runs, a worktree that only came or went inside a shared folder
+                # stops nothing: the folders it was given are the same. The pin stays, so that
+                # the next message still takes a new process (`scope_changed`).
+                if not same and (now is None or own_actor.started is None):
+                    raise StartError(
+                        "bad_request", "This chat's trusted folders changed. Reopen the chat."
+                    )
+                if now is None or pinned is None:
+                    return ()
+                # One made, replaced or gone since the launch is not what this process was given,
+                # and a card can have been shown before that.
+                was = {(tree.path, tree.pin) for tree in pinned.inside}
+                changed = was ^ {(tree.path, tree.pin) for tree in now.inside}
+                return tuple(sorted({*now.excluded, *(path for path, _pin in changed)}))
 
         async def scope_changed() -> bool:
             try:
