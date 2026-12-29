@@ -98,15 +98,15 @@
     }
   },
   "components": {
-    "pypi:certifi@2026.10.18": {
+    "pypi:certifi@2026.11.20": {
       "licence": "MPL-2.0",
       "texts": ["mpl-2.0"],
-      "note": "certifi 2026.10.18, MPL-2.0, compiled into the server binary (imported by pywhispercpp/utils.py). Its dist-info ships only the MPL Exhibit A stub, not the full text, supplied above. PyPI: https://pypi.org/project/certifi/2026.10.18/"
+      "note": "certifi 2026.11.20, MPL-2.0, compiled into the server binary (imported by pywhispercpp/utils.py). Its dist-info ships only the MPL Exhibit A stub, not the full text, supplied above. PyPI: https://pypi.org/project/certifi/2026.11.20/"
     },
-    "pypi:tqdm@4.70.0": {
+    "pypi:tqdm@4.70.2": {
       "licence": "MPL-2.0 AND MIT",
       "texts": ["mpl-2.0"],
-      "note": "tqdm 4.70.0, MPL-2.0 AND MIT, compiled into the server binary (imported by pywhispercpp/utils.py). Its dist-info ships only the MPL Exhibit A stub, not the full text, supplied above. PyPI: https://pypi.org/project/tqdm/4.70.0/"
+      "note": "tqdm 4.70.2, MPL-2.0 AND MIT, compiled into the server binary (imported by pywhispercpp/utils.py). Its dist-info ships only the MPL Exhibit A stub, not the full text, supplied above. PyPI: https://pypi.org/project/tqdm/4.70.2/"
     },
     "pypi:colorama@0.4.6": {
       "licence": "BSD-3-Clause",
@@ -118,8 +118,8 @@
       "platforms": ["win32"],
       "note": "pywin32 312; its License metadata field reads 'PSF' and its classifier 'Python Software Foundation License'. Its files include adodbapi's LGPL-2.1-or-later licence, but mcp imports only win32api, win32con, win32job and pywintypes, never adodbapi. PyPI: https://pypi.org/project/pywin32/312/"
     },
-    "pypi:numpy@2.5.2": {
-      "note": "numpy 2.5.2 (BSD-3-Clause). Its Linux wheel bundles libgfortran (GPL-3.0-or-later WITH GCC-exception-3.1) and libquadmath (LGPL-2.1-or-later), both texts in numpy's own LICENSE.txt; Windows ships an OpenBLAS DLL plus msvcp140 (see extra:microsoft-vc-runtime); macOS 14 arm64 bundles neither. PyPI: https://pypi.org/project/numpy/2.5.2/"
+    "pypi:numpy@2.6.0": {
+      "note": "numpy 2.6.0 (BSD-3-Clause). Its Linux wheel ships an OpenBLAS library with libgfortran (GPL-3.0-or-later WITH GCC-exception-3.1) built into it, named with its text in numpy's own LICENSE.txt; Windows ships an OpenBLAS DLL plus msvcp140, both named there too (see extra:microsoft-vc-runtime); macOS 14 arm64 bundles neither. PyPI: https://pypi.org/project/numpy/2.6.0/"
     },
     "pypi:pillow@13.0.0": {
       "texts": ["lgpl-2.1"],
@@ -131,9 +131,9 @@
     "pypi:claude-agent-sdk@0.2.205": {
       "note": "claude-agent-sdk 0.2.205. src/viki_agent/catalog.py ports code from claude-agent-sdk 0.2.152, Copyright (c) 2025 Anthropic, PBC. PyPI: https://pypi.org/project/claude-agent-sdk/0.2.205/"
     },
-    "pypi:nuitka@4.2.2": {
+    "pypi:nuitka@4.4.4": {
       "licence": "AGPL-3.0 with the Nuitka Runtime Library Exception 1.0",
-      "note": "Nuitka 4.2.2; its PyPI metadata reads 'License: GNU Affero General Public License v3'. Its LICENSE-RUNTIME.txt is the Nuitka Runtime Library Exception 1.0, which lets a compiled program ship under its own terms; both ship from Nuitka's own files, alongside NOTICE.txt. PyPI: https://pypi.org/project/Nuitka/4.2.2/"
+      "note": "Nuitka 4.4.4; its PyPI metadata reads 'License: GNU Affero General Public License v3'. Its LICENSE-RUNTIME.txt is the Nuitka Runtime Library Exception 1.0, which lets a compiled program ship under its own terms; both ship from Nuitka's own files, alongside NOTICE.txt. PyPI: https://pypi.org/project/Nuitka/4.4.4/"
     },
     "python:cpython@3.14.7": {
       "platforms": ["win32", "darwin"],

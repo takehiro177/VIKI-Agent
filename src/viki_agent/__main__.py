@@ -618,7 +618,7 @@ def _stop_opening(windows: window.WindowManager) -> None:
     On macOS and Linux a signal stop runs this hook when uvicorn's main loop next checks
     `should_exit`, up to one server tick (0.1 s) after the signal once serving has begun.
     A signal caught during uvicorn's own start-up, before that loop runs
-    (uvicorn/server.py:96-100), is not bound by this tick. A wake that lands inside the tick
+    (uvicorn/server.py:106-109), is not bound by this tick. A wake that lands inside the tick
     can still open a window on the app that is stopping, and the stop then kills it; a
     relaunch started at the signal loses that race, because its own imports take longer than
     the tick."""

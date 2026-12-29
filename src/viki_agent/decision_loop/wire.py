@@ -1385,13 +1385,12 @@ def parse_data_query(raw: object, *, delete: bool) -> DataQuery:
             _refuse()
         if any(value is not None for value in (topic, shown, answer, state, outcome, since, until)):
             _refuse()
-    elif delete:
-        if (
-            kind == "calls"
-            or until is None
-            or all(value is None for value in (topic, shown, answer, state, since))
-        ):
-            _refuse()
+    elif delete and (
+        kind == "calls"
+        or until is None
+        or all(value is None for value in (topic, shown, answer, state, since))
+    ):
+        _refuse()
     return DataQuery(kind, ids, topic, shown, answer, state, outcome, since, until, before)
 
 

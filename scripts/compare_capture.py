@@ -163,9 +163,13 @@ def _shape_diff(fixture_shape: Any, run_shape: Any, path: str = "") -> dict[str,
                 sub = _shape_diff(fixture_shape[key], run_shape[key], _join(path, key))
                 added += sub["added"]
                 removed += sub["removed"]
-    elif isinstance(fixture_shape, list) and isinstance(run_shape, list):
-        if fixture_shape and run_shape:
-            return _shape_diff(fixture_shape[0], run_shape[0], _join(path, "[]"))
+    elif (
+        isinstance(fixture_shape, list)
+        and isinstance(run_shape, list)
+        and fixture_shape
+        and run_shape
+    ):
+        return _shape_diff(fixture_shape[0], run_shape[0], _join(path, "[]"))
     return {"added": added, "removed": removed}
 
 
