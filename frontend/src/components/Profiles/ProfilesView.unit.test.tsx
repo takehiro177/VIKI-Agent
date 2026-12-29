@@ -256,13 +256,14 @@ describe("ProfilesView", () => {
     const source = definition();
     source.document.instructions = "Review the acceptance criteria.";
     source.document.runtime.model = "a-pinned-model";
-    const onCodexRole = vi.fn();
+    const onRole = vi.fn();
     render(
       <ProfilesView
         api={api({ get: vi.fn(async () => source) })}
         botSettings
         initialSelectedId={A}
-        onCodexRole={onCodexRole}
+        roleAgents={["codex"]}
+        onRole={onRole}
       />,
     );
     await settle();
@@ -271,7 +272,8 @@ describe("ProfilesView", () => {
     expect(screen.queryByText(/Profile ID:/)).toBeNull();
     fireEvent.click(screen.getByText("Use this role in Codex"));
     fireEvent.click(screen.getByRole("button", { name: "Open Codex chat" }));
-    expect(onCodexRole).toHaveBeenCalledWith(
+    expect(onRole).toHaveBeenCalledWith(
+      "codex",
       "Role: Alpha\n\nSynthetic purpose\n\nReview the acceptance criteria.",
     );
   });
@@ -3411,17 +3413,19 @@ describe("ProfilesView MCP servers section", () => {
 
   function agents(ids: string[] = []): NonNullable<ViewProps["agents"]> {
     return {
-      ids,
+      picked: new Map(ids.map((id) => [id, "codex"] as const)),
       writable: true,
       pending: null,
       failed: null,
-      account: {
-        status: { state: "ready", models: [], login_pending: false },
-        busy: false,
-        error: null,
-        check: vi.fn(),
-        signIn: vi.fn(),
-        cancel: vi.fn(),
+      accounts: {
+        codex: {
+          status: { state: "ready", models: [], login_pending: false },
+          busy: false,
+          error: null,
+          check: vi.fn(),
+          signIn: vi.fn(),
+          cancel: vi.fn(),
+        },
       },
       openProviders: vi.fn(),
       choose: vi.fn(),
@@ -3520,7 +3524,7 @@ describe("ProfilesView MCP servers section", () => {
     expect(screen.queryByRole("textbox", { name: "Add a server" })).toBeNull();
     expect(screen.queryByText(t("profiles.modelPermissions"))).toBeNull();
     fireEvent.change(agent, { target: { value: "claude" } });
-    expect(binding.choose).toHaveBeenCalledWith(BOT, false);
+    expect(binding.choose).toHaveBeenCalledWith(BOT, "claude");
     expect(profiles.revise).not.toHaveBeenCalled();
   });
 

@@ -37,6 +37,15 @@ class ChatDefaults:
 
 
 @dataclass(frozen=True, kw_only=True)
+class BotLaunch:
+    """How a Bot starts on an agent that does not run the profile itself."""
+
+    mode: str  # Part of every launch hash. Changing it requires a storage step.
+    checked: frozenset[str]  # Only these modes keep the app's Bot checks for automatic landing.
+    rules: str  # Instruction files the prompt names for a code project.
+
+
+@dataclass(frozen=True, kw_only=True)
 class Provider:
     id: AgentProvider
     name: str
@@ -69,3 +78,7 @@ class Provider:
     forks: bool
     # Whether this provider signs in once for all its chats.
     own_account: bool
+    # Whether the agent runs the profile itself, including its model, mode, MCP and memory.
+    profiles: bool
+    bots: BotLaunch | None  # None for a profile agent or one without Bot support.
+    mode_restarts: bool  # Changing mode ends the process and invalidates its start report.

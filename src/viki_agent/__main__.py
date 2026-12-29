@@ -108,7 +108,7 @@ MSG_START_FAILED = (
 MSG_NO_WINDOW = "VIKI Agent closed because its window could not be opened."
 MSG_BAD_DATA_DIR = (
     "VIKI Agent can't start: its data folder is in a place it must not be "
-    "(a vault, ~/.claude, ~/.codex and the like)."
+    f"(a vault, {', '.join(f'~/{record.home}' for record in PROVIDERS)} and the like)."
 )
 MSG_NO_LOG_DIR = (
     "VIKI Agent can't start: its log folder can't be created.\n"

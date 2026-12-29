@@ -334,13 +334,23 @@ def test_only_a_whole_tail_splits() -> None:
     assert UserMessage(text=sent).text == "Check the parser."
 
 
-def test_a_message_stored_before_other_folders_were_given_still_splits() -> None:
+@pytest.mark.parametrize(
+    "where",
+    [
+        "Work only in this folder.",
+        "Work where the task says, and only in the folders you were given: the one you start in "
+        "and any others you can write.",
+    ],
+    ids=["one folder", "told not to push"],
+)
+def test_a_message_stored_with_earlier_words_still_splits(where: str) -> None:
     earlier = (
-        "An agent in VIKI Agent handed you the task above; the user did not type it. Work only in "
-        "this folder. Do not push, open pull requests or change anything on GitHub. If something "
+        f"An agent in VIKI Agent handed you the task above; the user did not type it. {where} "
+        "Do not push, open pull requests or change anything on GitHub. If something "
         "is unclear, take the smallest safe reading and say so. Your last message goes back to "
         "that agent as the result: what you did, what you checked and what is left.\n"
     )
+    assert earlier != GUIDANCE
     stored = f'Go.{MARKER}{earlier}{{"from":"claude","title":"Docs"}}'
     assert split(stored) == ("Go.", "claude", "Docs")
     assert shown_preview(" ".join(stored.split())[:120]) == "Go. "

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from viki_agent.drivers.provider import ChatDefaults, Cli, Provider
+from viki_agent.drivers.provider import BotLaunch, ChatDefaults, Cli, Provider
 
 CODEX = Provider(
     id="codex",
@@ -34,4 +34,11 @@ CODEX = Provider(
     steers_by_turn=True,
     forks=False,
     own_account=True,
+    profiles=False,
+    bots=BotLaunch(
+        mode="full_access",
+        checked=frozenset({"ask", "full_access"}),
+        rules="AGENTS.md and AGENTS.override.md",
+    ),
+    mode_restarts=True,
 )

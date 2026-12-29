@@ -31,7 +31,16 @@ function row(over: Partial<BotWrittenFile> = {}): BotWrittenFile {
 }
 
 function answer(files: BotWrittenFile[], over: Partial<BotFiles> = {}): BotFiles {
-  return { bot_id: BOT, files, state: "ready", reason: "", scanned: 1, total: 1, ...over };
+  return {
+    bot_id: BOT,
+    files,
+    state: "ready",
+    reason: "",
+    agents: over.reason === "agent_chats" ? ["codex"] : [],
+    scanned: 1,
+    total: 1,
+    ...over,
+  };
 }
 
 function env(
@@ -214,7 +223,7 @@ describe("states", () => {
   });
 
   test.each([
-    ["codex_chats", "Files written in Codex chats are not listed."],
+    ["agent_chats", "Files written in Codex chats are not listed."],
     ["read_failed", "A chat could not be read."],
   ] as const)(
     "a Bot whose chats were left out (%s) is not said to have written nothing",
@@ -228,7 +237,7 @@ describe("states", () => {
   test.each([
     ["time_budget", "Time ran out: from 3 of 7 chats."],
     ["scan_budget", "From 3 of 7 chats: the rest are too large to read now."],
-    ["codex_chats", "Files written in Codex chats are not listed."],
+    ["agent_chats", "Files written in Codex chats are not listed."],
     ["chat_cap", "From the main chat and the newest 50 threads."],
     ["file_budget", "Long chats were read from their newest part only."],
     ["row_cap", "The newest 100 files."],
@@ -241,6 +250,18 @@ describe("states", () => {
       }),
     );
     expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  test("names every omitted agent by its label", async () => {
+    const omitted = answer([], {
+      state: "partial",
+      reason: "agent_chats",
+      agents: ["claude", "codex"],
+    });
+    await show(props({ botsApi: answering(omitted).api }));
+    expect(
+      screen.getByText("Files written in Claude Code and Codex chats are not listed."),
+    ).toBeTruthy();
   });
 
   test("a ready answer shows no partial sentence", async () => {

@@ -5,6 +5,7 @@ import {
   type ContextReason,
   type ContextReport,
 } from "../../clients/conversations/contextApi";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { narrowBlock, readCss, ruleIn } from "../../testing/css";
 import { ContextMeter } from "./ContextMeter";
 import { localClock } from "./localClock";
@@ -576,5 +577,28 @@ test("after the popover closes a resize listens to nothing", () => {
   } finally {
     added.mockRestore();
     removed.mockRestore();
+  }
+});
+
+test("another agent's chat that is not running is named", async () => {
+  // Codex with the breakdown a third agent might have.
+  const row = CHAT_CAPABILITIES.codex as { detailedContext: boolean };
+  const { detailedContext } = row;
+  row.detailedContext = true;
+  try {
+    const get = vi.fn().mockRejectedValue(new ContextApiError(409, "not_running"));
+    render(
+      <ContextMeter
+        percent={5}
+        sessionId={SESSION}
+        provider="codex"
+        api={{ get }}
+        onOpenPage={vi.fn()}
+      />,
+    );
+    openToggle(5);
+    await screen.findByText("Codex is not running for this chat.");
+  } finally {
+    row.detailedContext = detailedContext;
   }
 });

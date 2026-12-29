@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,10 @@ from claude_agent_sdk import CLIConnectionError
 from tests.conversations.test_session import Drivers, GatedDriver, gated, watch
 from viki_agent.conversations import stream_state
 from viki_agent.conversations.stream_state import StreamState, encoded_size
+from viki_agent.drivers import roster
 from viki_agent.drivers.base import Answer, PermissionAnswer
+from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.events import (
     BackgroundChanged,
     Error,
@@ -52,6 +56,30 @@ def _permission(plan: str = "") -> PermissionRequested:
     return PermissionRequested(
         tool_use_id="tool-1", kind="plan", tool="ExitPlanMode", summary="", plan=plan
     )
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_a_mode_status_keeps_info_when_the_agent_does_not_restart(
+    agent: AgentProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(roster, "CODEX", replace(CODEX, mode_restarts=False))
+    state = StreamState()
+    started = SessionStarted(
+        provider=agent,
+        model="first",
+        mode="ask" if agent == "codex" else "manual",
+        effort="low",
+        commands=[],
+        agents=[],
+        models=[],
+        cli_version="synthetic",
+    )
+    _append(state, started, 1)
+    mode = "auto_review" if agent == "codex" else "auto"
+    _append(state, Status(mode=mode, model="second", effort="high"), 2)
+    snapshot = state.snapshot()["state"]
+    assert snapshot["mode"] == mode
+    assert snapshot["info"] == {**started.data(), "model": "second", "effort": "high"}
 
 
 def test_replay_count_eviction_has_explicit_floor_and_separate_terminal_state(

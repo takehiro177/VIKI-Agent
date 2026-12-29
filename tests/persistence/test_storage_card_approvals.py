@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from tests.persistence.test_storage import _STAMP, OTHER, SID, _downgrade_handovers, _workspace
+from tests.persistence.test_storage import (
+    _STAMP,
+    OTHER,
+    SID,
+    _after_provider_sessions,
+    _downgrade_handovers,
+    _workspace,
+)
 from tests.persistence.test_storage_schema45 import _id, _insert, _run
 from tests.persistence.test_storage_schema50 import _every_row, _read
 from viki_agent import storage
@@ -65,7 +72,7 @@ def test_fresh_store_has_empty_approvals_removed_with_their_workspace(tmp_path: 
     store.update_workspace(SID, lambda current, rows: _workspace(SID))
     store.update_workspace(OTHER, lambda current, rows: _workspace(OTHER))
     with store._connection(write=True) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         assert connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='card_approvals'"
         ).fetchone() == (_DDL,)
@@ -88,7 +95,7 @@ def test_v55_uses_first_start_per_workspace_and_card_and_keeps_one_backup(tmp_pa
     fresh = AppState(tmp_path / "fresh" / "state.json", Prefs()).store
     schema = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name"
     with store._connection() as connection, fresh._connection() as empty:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         assert connection.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert connection.execute(schema).fetchall() == empty.execute(schema).fetchall()
         after = _every_row(connection)
@@ -100,7 +107,10 @@ def test_v55_uses_first_start_per_workspace_and_card_and_keeps_one_backup(tmp_pa
         assert after.pop("handovers") == after.pop("chat_parts") == []
         assert after.pop("card_send_backs") == []  # step 60's columns read as unproven
         proof = (None,) * len(storage.CARD_PROOF_COLUMNS)
-        assert after == {**before, "card_runs": [row + proof for row in before["card_runs"]]}
+        assert after == {
+            **_after_provider_sessions(before),
+            "card_runs": [row + proof for row in before["card_runs"]],
+        }
     (backup,) = tmp_path.glob("app.sqlite3.v*-backup-*.sqlite3")
     assert backup.name.startswith("app.sqlite3.v55-backup-")
     with contextlib.closing(sqlite3.connect(backup)) as saved:

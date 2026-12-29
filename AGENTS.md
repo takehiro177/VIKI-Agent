@@ -56,7 +56,8 @@ steps in `CONTRIBUTING.md`. The Project Owner can merge by hand.
   names and explain non-obvious reasons. Keep desktop code in plain ES modules with JSDoc,
   React in function components and plain CSS with `frontend/src/styles/tokens.css`.
   Use Python dataclasses for app models, including in modules exempt from Ruff import checks.
-- Design chat features for every provider. Use `drivers/provider.py` and
+- Design chat features for every provider. Add the table answer, the line in CONTRIBUTING.md
+  under "Add a chat provider" and the test in the same pull request. Use `drivers/provider.py` and
   `frontend/src/state/chatAgents.ts` for capabilities. The server asks
   `ChatProvider` in that provider's `chats.py` for the rest. Keep provider-specific decisions
   inside that provider's folder. A control can claim success only for implemented behavior.
@@ -259,10 +260,11 @@ Violations block review.
 
    Only Bot sessions, workers and Decision ideas get SDK hooks. Preserve Bot write fencing,
    taint checks (including refusal without marking for app card runs), per-call MCP switches
-   and push protection. Workers get write fencing, all MCP off and push protection without
-   taint. Restrict worker writes to their assigned folders and session scratch. Protect vault
-   records, Claude homes and app data outside scratch. Deny recognized pushes, unsafe Git
-   transports, non-read-only GitHub CLI commands and commands naming protected locations.
+   and push protection. Workers get write fencing and all MCP off, without taint or a push
+   check: their rights are the asking chat's. Restrict worker writes to their assigned folders
+   and session scratch. Protect vault records, Claude homes and app data outside scratch. Deny
+   commands naming protected locations and, for Bots, recognized pushes, unsafe Git transports
+   and non-read-only GitHub CLI commands.
    Check off the event loop and deny on deadline or error. The shell guard sees command text
    only. Indirection, aliases, scripts and filesystem links can evade it. Never treat it as
    isolation. Hooks may deny or defer to normal permissions. Ideas deny every tool.
@@ -274,9 +276,10 @@ Violations block review.
 
    The owner's handover setting controls worker starts and modes. Off refuses starts. The
    caller cannot choose a mode. Cap handovers at the lesser of that setting and the asking
-   mode, never above auto. Show a card unless both allow auto. Recheck worker authority on
-   spawn, resume and each turn, including the asking chat's current authority for handed-over
-   auto or auto-review work.
+   mode, never above auto. Show a card unless both allow auto. Start a worker in a worktree in
+   auto only when both allow auto, else in its agent's ask mode. Recheck worker authority on
+   spawn, resume and each turn, including the asking chat's current authority for auto or
+   auto-review work.
 
    A chat asked for a check has one mode, `Provider.reader_mode`, whatever the asking mode is.
    Hold Codex to the `readOnly` sandbox and approval policy `never` on every turn. Read the role

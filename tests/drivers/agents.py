@@ -1,4 +1,4 @@
-"""The chat agents as fakes that share one small vocabulary, for `test_contract.py`.
+"""The chat agents as fakes that share one small vocabulary, for chat and account tests.
 
 A test says what the agent does with a prompt (`Turn`) and how its chat starts (`Chat`). Each
 class here turns that into its own agent's frames and builds the real driver over them, so only
@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -19,9 +19,14 @@ import anyio
 import pytest
 from claude_agent_sdk import ClaudeSDKError
 
+from tests.app import test_codex_account as account_frames
 from tests.conversations.test_session import interrupt_ack, interrupt_in
+from tests.drivers import test_claude_app_tools as claude_tools
+from tests.drivers import test_codex_app_tools as codex_tools
 from viki_agent import protection, winproc
 from viki_agent.app.settings import McpOff
+from viki_agent.drivers.account import AccountWindows, AskedAccount
+from viki_agent.drivers.app_tools import AppTools
 from viki_agent.drivers.base import (
     AgentDriver,
     ContextDriver,
@@ -39,10 +44,19 @@ from viki_agent.drivers.base import (
 )
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import AUTH_FAILED, ClaudeDriver, DriverConfig
+from viki_agent.drivers.codex import account as codex_account
 from viki_agent.drivers.codex import driver as codex_driver
 from viki_agent.drivers.codex import transport as codex_transport
 from viki_agent.drivers.codex.driver import CodexDriver
-from viki_agent.events import AgentProvider, Event, SessionStarted, TurnDone
+from viki_agent.drivers.setup import provider_account
+from viki_agent.events import (
+    AgentProvider,
+    CodexModelOption,
+    Event,
+    Question,
+    SessionStarted,
+    TurnDone,
+)
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
 
 from replay import (
@@ -68,20 +82,27 @@ STEER = "22222222-2222-4222-8222-222222222222"
 RESETS_AT = 1_800_000_000
 LATE = out({"type": "fake.sleep", "s": SOON_S})
 
-Gap = Literal["record", "failure reason", "copy"]
-Heard = Literal["prompt", "answer", "stop", "model", "chat", "folder"]
+Gap = Literal["record", "failure reason", "copy", "question"]
+Heard = Literal[
+    "targets turn", "prompt", "answer", "choice", "result", "stop", "model", "chat", "folder"
+]
+Tool = Literal["command", "edit", "web", "MCP"]
 
 
 @dataclass(frozen=True)
 class Turn:
-    """What the agent does with one prompt: it says something, and it may then ask to run a
-    command and meet a message sent while it works, before it ends. `late`: it takes a moment to
-    pick the prompt up. It ends `unchecked` when it runs a command it never asked about, which
-    stops a checked Bot's turn."""
+    """What the agent does with one prompt: it says something, and it may then call an app tool,
+    use a tool of its own without asking, ask to run a command or ask the owner a question, and
+    meet a message sent while it works, before it ends. `late`: it takes a moment to pick the
+    prompt up. It ends `unchecked` when it runs a command it never asked about, which stops a
+    checked Bot's turn."""
 
     says: str = "Done."
     late: bool = False
     asks: str | None = None
+    question: Question | None = None
+    uses: Tool | None = None
+    calls: Literal["hand_over"] | None = None
     steer: Literal["takes", "refuses"] | None = None
     ends: Literal[
         "done", "failed", "signed out", "limit", "stopped", "ignores stop", "unchecked", "never"
@@ -89,18 +110,32 @@ class Turn:
 
     @property
     def waits_for_answer(self) -> bool:
-        return self.asks is not None and self.ends not in ("stopped", "never")
+        asked = self.asks is not None or self.question is not None
+        return asked and self.ends not in ("stopped", "never")
+
+    def question_input(self) -> Frame:
+        assert self.question
+        return {
+            "header": self.question.header,
+            "question": self.question.question,
+            "options": [
+                {"label": o.label, "description": o.description} for o in self.question.options
+            ],
+        }
 
 
 @dataclass(frozen=True)
 class Chat:
     """How a chat starts. `gone`: the agent no longer has the saved chat. `silent`: it never
-    answers the handshake. With `stays` its process ignores a closed input."""
+    answers the handshake. With `stays` its process ignores a closed input. `tools` are the app's
+    own, and `check_roots` is what an agent that pins its folders asks before it sends."""
 
     turns: tuple[Turn, ...] = ()
     start: Literal["new", "saved", "copy", "gone", "silent"] = "new"
     folder: Path | None = None
     stays: bool = False
+    tools: AppTools | None = None
+    check_roots: Callable[[], Awaitable[tuple[Path, ...]]] | None = None
 
 
 class Run:
@@ -159,6 +194,24 @@ class Run:
         return [value for name, value in said if name == kind]
 
 
+AccountScript = Literal["no CLI", "signed out", "ready", "signs in"]
+
+
+@dataclass(frozen=True)
+class Account:
+    """The real service, what its process reports and the sign-in it was asked to start."""
+
+    service: AskedAccount
+    version: str
+    models: list[CodexModelOption]
+    windows: AccountWindows | None
+    opened: list[str]
+    login_started: Callable[[], bool]
+    complete: Callable[[], None]
+    wait_closed: Callable[[], Awaitable[bool]]
+    closed: Callable[[], bool]
+
+
 class Agent(ABC):
     name: ClassVar[AgentProvider]
     mode: ClassVar[str]  # the permission mode in which it asks before a command
@@ -171,6 +224,10 @@ class Agent(ABC):
         self._root = root
         self.folder = root / "project"
         self.folder.mkdir()
+
+    @abstractmethod
+    def account(self, says: AccountScript) -> Account | None:
+        """The agent's own account over a scripted process, if it has one."""
 
     @abstractmethod
     def start(self, chat: Chat) -> Run:
@@ -224,6 +281,9 @@ class ClaudeAgent(Agent):
     }
     gone = ClaudeSDKError  # the SDK's own; a new driver raises SendError
 
+    def account(self, says: AccountScript) -> None:
+        assert provider_account(self.name, self._root) is None
+
     def start(self, chat: Chat) -> Run:
         saved_chats = self._root / "no chats" if chat.start == "gone" else None
         run = Run(self, self._script(chat), ignore_eof=chat.stays, state_dir=saved_chats)
@@ -245,6 +305,7 @@ class ClaudeAgent(Agent):
                 spawner=run.spawn,
                 grace_s=SOON_S,
                 poll_s=SOON_S,
+                app_tools=chat.tools,
             ),
             emit=run.emit,
         )
@@ -262,8 +323,20 @@ class ClaudeAgent(Agent):
         if frame["type"] == "user":
             yield "prompt", frame["message"]["content"]
             yield "chat", frame["session_id"]
+            if frame.get("uuid") == STEER:
+                # A queued user message names the command, without a turn id.
+                assert frame["priority"] == "next"
+                yield "targets turn", False
         elif frame["type"] == "control_response":
-            yield "answer", frame["response"]["response"]["behavior"] == "allow"
+            reply = frame["response"]["response"]
+            if frame["response"]["request_id"].startswith("call-"):
+                result = reply["mcp_response"]["result"]
+                yield "result", (result["content"][0]["text"], not result["isError"])
+            elif "answers" in reply.get("updatedInput", {}):
+                updated = reply["updatedInput"]
+                yield "choice", updated["answers"][updated["questions"][0]["question"]]
+            elif "behavior" in reply:
+                yield "answer", reply["behavior"] == "allow"
         elif frame["request"]["subtype"] == "interrupt":
             yield "stop", None
         elif frame["request"]["subtype"] == "set_model":
@@ -286,7 +359,10 @@ class ClaudeAgent(Agent):
             request = {"subtype": "initialize"}
             yield expect({"type": "control_request", "request_id": "hello", "request": request})
         for number, turn in enumerate(chat.turns, 1):
-            yield user_in()
+            if turn.calls:
+                yield from claude_tools.BEGIN[:-1]  # _turn sends init
+            else:
+                yield user_in()
             yield from self._turn(turn, f"msg_{number}", f"ask_{number}")
 
     def _turn(self, turn: Turn, message: str, ask: str) -> Iterator[Entry]:
@@ -296,11 +372,34 @@ class ClaudeAgent(Agent):
         start = {"type": "message_start", "message": {"id": message}}
         yield out({"type": "stream_event", "event": start, "session_id": SID})
         yield out(text_delta(turn.says))
-        if turn.asks is not None:
+        if turn.calls:
+            yield claude_tools.block()
+            yield claude_tools.call()
+            yield claude_tools.reply("call-toolu_1")
+        if turn.uses:
+            name, data = {
+                "command": ("Bash", {"command": "git status"}),
+                "edit": ("Edit", {"file_path": "note.md", "old_string": "a", "new_string": "b"}),
+                "web": ("WebSearch", {"query": "notes"}),
+                "MCP": ("mcp__notes__list", {}),
+            }[turn.uses]
+            use = {"type": "tool_use", "id": f"toolu_{ask}", "name": name, "input": data}
+            block = {"id": message, "role": "assistant", "content": [use]}
+            yield out(
+                {
+                    "type": "assistant",
+                    "message": block,
+                    "parent_tool_use_id": None,
+                    "session_id": SID,
+                }
+            )
+        if turn.asks is not None or turn.question:
             request = {
                 "subtype": "can_use_tool",
-                "tool_name": "Bash",
-                "input": {"command": turn.asks},
+                "tool_name": "AskUserQuestion" if turn.question else "Bash",
+                "input": {"questions": [turn.question_input() | {"multiSelect": False}]}
+                if turn.question
+                else {"command": turn.asks},
                 "tool_use_id": f"toolu_{ask}",
             }
             yield out({"type": "control_request", "request_id": ask, "request": request})
@@ -316,7 +415,7 @@ class ClaudeAgent(Agent):
             return
         if turn.ends == "stopped":
             yield interrupt_ack()
-            if turn.asks is not None:
+            if turn.asks is not None or turn.question:
                 yield out({"type": "control_cancel_request", "request_id": ask})
             stopped = result_frame(subtype="error_during_execution")
             yield out({**stopped, "is_error": True, "terminal_reason": "aborted_streaming"})
@@ -353,6 +452,47 @@ class CodexAgent(Agent):
     policy = "on-request"
     disk_full = False
 
+    def account(self, says: AccountScript) -> Account:
+        script = account_frames.Script(
+            None if says == "no CLI" else self._root / "codex.exe",
+            signed_in=says == "ready",
+            usage={
+                "rateLimits": {"primary": account_frames.SHORT, "secondary": account_frames.WEEKLY}
+            },
+        )
+        self._patch.setattr(codex_account, "find_cli", lambda: script.exe)
+        self._patch.setattr(codex_account, "CodexRPC", script.spawn)
+        self._patch.setattr(winproc, "open_external", script.opened.append)
+        data = self._root / "data"
+        protection.create_private_directory(data)
+        service = provider_account(self.name, data)
+        assert service is not None
+        model = CodexModelOption(
+            value="gpt-example",
+            label="GPT Example",
+            reasoning_efforts=("medium",),
+            default_reasoning_effort="medium",
+            is_default=True,
+        )
+        return Account(
+            service=service,
+            version=account_frames.FakeRPC.version,
+            models=[model],
+            windows={
+                "five_hour": {"utilization": 0.75, "resets_at": account_frames.RESET_S},
+                "seven_day": {"utilization": 0.0, "resets_at": account_frames.RESET_S},
+            },
+            opened=script.opened,
+            login_started=lambda: any(
+                method == "account/login/start"
+                for rpc in script.instances
+                for method, _ in rpc.calls
+            ),
+            complete=lambda: script.instances[-1].complete(),
+            wait_closed=lambda: script.instances[-1].closed.wait(),
+            closed=lambda: all(rpc.closed.is_set() for rpc in script.instances),
+        )
+
     def as_bot(self, folder: Path) -> dict[str, Any]:
         """What the driver is given besides, for a Bot."""
         return {}
@@ -379,6 +519,8 @@ class CodexAgent(Agent):
             save_thread=save,
             emit=run.emit,
             mode=self.mode,
+            app_tools=chat.tools,
+            check_roots=chat.check_roots,
             **self.as_bot(folder),
         )
         return run
@@ -394,6 +536,8 @@ class CodexAgent(Agent):
         if method in ("turn/start", "turn/steer"):
             yield "prompt", params["input"][0]["text"]
             yield "chat", params["threadId"]
+        if method == "turn/steer":
+            yield "targets turn", "expectedTurnId" in params
         if "model" in params:
             yield "model", params["model"]
         if "cwd" in params:
@@ -401,7 +545,14 @@ class CodexAgent(Agent):
         if method == "turn/interrupt":
             yield "stop", None
         if method is None:
-            yield "answer", frame["result"]["decision"] == "accept"
+            result = frame["result"]
+            if "answers" in result:
+                (choice,) = result["answers"]["pick"]["answers"]
+                yield "choice", choice
+            elif "contentItems" in result:
+                yield "result", (result["contentItems"][0]["text"], result["success"])
+            else:
+                yield "answer", result["decision"] == "accept"
 
     def chat_id(self, run: Run) -> str:
         return THREAD
@@ -478,6 +629,37 @@ class CodexAgent(Agent):
         for earlier in range(1, number):  # an old end, told again, must not end this one
             yield tell("turn/completed", turn={"id": f"turn-{earlier}", "status": "completed"})
         yield tell("item/agentMessage/delta", turnId=native, itemId=message, delta=turn.says)
+        if turn.calls:
+            call_id = f"call-{number}"
+            yield tell("item/started", turnId=native, item=codex_tools.item(call_id))
+            params = {
+                "threadId": THREAD,
+                "turnId": native,
+                "callId": call_id,
+                "namespace": None,
+                "tool": turn.calls,
+                "arguments": claude_tools.TASK,
+                "supportedResultFormat": "structuredContent",
+            }
+            yield out({"id": ask, "method": "item/tool/call", "params": params})
+            yield expect({"id": ask})
+        if turn.uses:
+            tool = {
+                "command": {"type": "commandExecution", "command": "git status"},
+                "edit": {"type": "fileChange", "changes": [{"path": "note.md"}]},
+                "web": {"type": "webSearch", "query": "notes"},
+                "MCP": {"type": "mcpToolCall", "server": "notes", "tool": "list"},
+            }[turn.uses]
+            yield tell("item/started", turnId=native, item={"id": f"tool-{number}", **tool})
+        if turn.question:
+            question = turn.question_input() | {"id": "pick", "isOther": True, "isSecret": False}
+            params = {
+                "threadId": THREAD,
+                "turnId": native,
+                "itemId": f"question-{number}",
+                "questions": [question],
+            }
+            yield out({"id": ask, "method": "item/tool/requestUserInput", "params": params})
         if turn.asks is not None:
             request = {
                 "threadId": THREAD,

@@ -7,13 +7,6 @@ import type { RootsSnapshot } from "./sessionRoots";
 import type { SessionView } from "./view";
 
 export type ChatAgent = AgentProvider;
-export const CODEX_MODES = ["ask", "auto_review", "full_access"] as const;
-export type CodexMode = (typeof CODEX_MODES)[number];
-
-export function defaultCodexMode(mode: unknown): CodexMode {
-  const value = defaultMode("codex", mode);
-  return CODEX_MODES.find((item) => item === value) ?? "ask";
-}
 
 export const agentLabel = (agent: ChatAgent): string => t(`chat.agent.${agent}`);
 
@@ -22,6 +15,29 @@ interface ChatMode {
   name: Key;
   detail: Key;
   botDetail: Key | null;
+}
+
+/** One agent's row of the table below. */
+export interface AgentRow {
+  setupUrl: string;
+  ownAccount: boolean;
+  defaults: { mode: string; model: string; effort: string };
+  images: boolean;
+  transcriptSearch: boolean;
+  connectedModels: boolean;
+  fork: boolean;
+  profiles: boolean;
+  botMode: string | null;
+  detailedContext: boolean;
+  mcp: "folder" | "profile";
+  modes: Record<string, ChatMode>;
+  modeUnset: string | null;
+  modeUnread: string | null;
+  modeRestarts: boolean;
+  steersByTurn: boolean;
+  skills: "commands" | "text";
+  notes: boolean;
+  replyTimes: boolean;
 }
 
 /** Every ordinary chat agent must declare its setup facts and supported composer features. */
@@ -39,6 +55,7 @@ export const CHAT_CAPABILITIES = {
     connectedModels: true,
     fork: true,
     profiles: true,
+    botMode: null,
     detailedContext: true,
     mcp: "folder",
     modes: {
@@ -88,6 +105,7 @@ export const CHAT_CAPABILITIES = {
     connectedModels: false,
     fork: false,
     profiles: false,
+    botMode: "full_access",
     detailedContext: false,
     mcp: "profile",
     modes: {
@@ -119,26 +137,8 @@ export const CHAT_CAPABILITIES = {
     replyTimes: true,
   },
 } as const satisfies {
-  [A in ChatAgent]: {
-    setupUrl: string;
-    ownAccount: A extends "claude" ? false : true;
-    defaults: { mode: string; model: string; effort: string };
-    images: boolean;
-    transcriptSearch: boolean;
-    connectedModels: boolean;
-    fork: boolean;
-    profiles: boolean;
-    detailedContext: boolean;
-    mcp: "folder" | "profile";
-    modes: Record<string, ChatMode>;
-    modeUnset: string | null;
-    modeUnread: string | null;
-    modeRestarts: boolean;
-    steersByTurn: boolean;
-    skills: "commands" | "text";
-    notes: boolean;
-    replyTimes: boolean;
-  };
+  // Only Claude Code signs in without an account of its own.
+  [A in ChatAgent]: AgentRow & { ownAccount: A extends "claude" ? false : true };
 };
 export const CHAT_AGENTS = Object.keys(CHAT_CAPABILITIES) as ChatAgent[];
 
@@ -166,6 +166,16 @@ export const ACCOUNT_AGENTS = CHAT_AGENTS.filter(hasOwnAccount);
 
 export function isChatAgent(value: unknown): value is ChatAgent {
   return CHAT_AGENTS.some((agent) => agent === value);
+}
+
+export function runsProfile(runtime: string): boolean {
+  return isChatAgent(runtime) && CHAT_CAPABILITIES[runtime].profiles;
+}
+
+export function agentModelDefault(runtime: string): string {
+  return isChatAgent(runtime) && hasOwnAccount(runtime)
+    ? t(`chat.agent.bot.default.${runtime}`)
+    : t("profiles.model.claudeDefault");
 }
 
 export function defaultMode(agent: ChatAgent, saved: unknown): string {

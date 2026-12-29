@@ -16,6 +16,7 @@ from starlette.testclient import TestClient
 from tests.test_server import BEARER, ORIGIN, TOKEN
 from viki_agent.conversations.runs_api import run_routes
 from viki_agent.drivers.base import RunStopError
+from viki_agent.drivers.provider import AgentProvider
 
 SESSION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 OTHER_SESSION = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
@@ -30,8 +31,12 @@ class Actor:
     raise a scripted `RunStopError`."""
 
     def __init__(
-        self, items: list[Any] | None = None, stop_error: RunStopError | None = None
+        self,
+        items: list[Any] | None = None,
+        stop_error: RunStopError | None = None,
+        provider: AgentProvider = "claude",
     ) -> None:
+        self.provider: AgentProvider = provider
         self._items: list[Any] = [] if items is None else items
         self._stop_error = stop_error
         self.stopped: list[str] = []
@@ -202,6 +207,22 @@ def test_stop_answers_the_runstoperror_code_and_status(code: str, status: int) -
     assert response.status_code == status
     assert response.json()["error"]["code"] == code
     assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("not_running", "Codex is not running for this chat."),
+        ("unknown_run", "This run is not running in this chat's Codex process."),
+        ("refused", "Codex did not stop this run."),
+        ("timeout", "Codex did not answer in time."),
+    ],
+)
+def test_a_codex_chats_stop_refusal_names_codex(code: str, message: str) -> None:
+    actor = Actor(stop_error=RunStopError(code), provider="codex")  # type: ignore[arg-type]
+    with TestClient(_app(Sessions({SESSION: actor}))) as client:
+        response = client.post(_stop_path(SESSION, TOOL_USE), headers=WRITE)
+    assert response.json()["error"] == {"code": code, "message": message}
 
 
 async def test_a_fifth_stop_while_four_are_held_is_overloaded() -> None:

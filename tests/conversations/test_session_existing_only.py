@@ -137,9 +137,9 @@ def test_existing_history_or_held_actor_subscribes_without_provider_start(
     ("provider", "existing_only", "exists"),
     [
         ("codex", True, True),
-        ("antigravity", True, True),
-        ("antigravity", False, True),
-        ("antigravity", False, False),
+        ("unlisted", True, True),
+        ("unlisted", False, True),
+        ("unlisted", False, False),
     ],
 )
 def test_another_provider_never_gets_a_claude_chat(
@@ -150,7 +150,7 @@ def test_another_provider_never_gets_a_claude_chat(
     exists: bool,
 ) -> None:
     """The id a new provider gets passes the wire check before its branches exist."""
-    monkeypatch.setattr(server, "CHAT_AGENTS", ("claude", "codex", "antigravity"))
+    monkeypatch.setattr(server, "CHAT_AGENTS", (*server.CHAT_AGENTS, "unlisted"))
     catalog = SyntheticCatalog(tmp_path, exists=exists)
     with running(tmp_path, catalog=catalog) as app, authed(app.client) as ws:
         assert_refused(ws, NEW, opening(ws, provider=provider, existing_only=existing_only))
@@ -250,7 +250,7 @@ def test_storage_failure_refuses_explicitly_without_actor(
         assert app.manager.get(NEW) is None
 
 
-@pytest.mark.parametrize("provider", ["claude", "codex"])
+@pytest.mark.parametrize("provider", server.CHAT_AGENTS)
 def test_new_open_answers_storage_failure_without_actor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
 ) -> None:
@@ -258,7 +258,7 @@ def test_new_open_answers_storage_failure_without_actor(
     manager = rig.manager()
     with TestClient(rig.app(manager), base_url="http://127.0.0.1:8765") as client:
         read = Mock(side_effect=StateError("busy"))
-        monkeypatch.setattr(rig.state.store, "codex_session", read)
+        monkeypatch.setattr(rig.state.store, "provider_of", read)
         with authed_profile(client) as ws:
             request = opening(ws, provider=provider, existing_only=False)
             assert_refused(ws, NEW, request, "storage_unavailable")

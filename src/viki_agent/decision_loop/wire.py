@@ -2200,7 +2200,7 @@ def _example_items() -> tuple[ItemRecord, ...]:
             "ask",
             "list",
             "A chat has waited over an hour for your OK.",
-            "Claude Code pauses that chat until you answer.",
+            "That chat is paused until you answer.",
             "2026-10-21T07:35:00.000Z",
             (),
             (

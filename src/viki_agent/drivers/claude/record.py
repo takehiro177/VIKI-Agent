@@ -40,4 +40,7 @@ CLAUDE = Provider(
     steers_by_turn=False,
     forks=True,
     own_account=False,
+    profiles=True,
+    bots=None,
+    mode_restarts=False,
 )

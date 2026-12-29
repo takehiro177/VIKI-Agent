@@ -1,8 +1,6 @@
 """The chat providers: one static table in the source, never read from disk or settings.
 
-To add one, add its id to `provider.AgentProvider` and to `AgentProvider` in the window's
-`protocol.ts`. The type checkers then name what is missing, including `chats_of` in
-`server.py` and the factories in `drivers/setup.py`.
+See "Add a chat provider" in CONTRIBUTING.md.
 """
 
 from __future__ import annotations
@@ -22,6 +20,14 @@ def provider(agent: AgentProvider) -> Provider:
             return CODEX
         case _:
             assert_never(agent)
+
+
+def lookup(agent: object) -> Provider | None:
+    """Look up a stored or sent id, which may belong to an agent this build lacks."""
+    for known in CHAT_AGENTS:
+        if agent == known:
+            return provider(known)
+    return None
 
 
 PROVIDERS: tuple[Provider, ...] = tuple(provider(agent) for agent in CHAT_AGENTS)

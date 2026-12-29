@@ -579,6 +579,8 @@ class SessionActor:
         self._runtime_id = str(uuid.uuid4())
         self._turn_id = str(uuid.uuid4())
         self._native_requests: dict[str, dict[str, str]] = {}
+        # Keep display times out of the binding the window returns with its answer.
+        self._request_times: dict[str, str] = {}
         self._answered_requests: set[str] = set()
         self._closing_pids: set[int] = set()  # replaced processes still exiting: still ours
         self._window_close: asyncio.Task[None] | None = None
@@ -740,12 +742,18 @@ class SessionActor:
         return await driver.context()
 
     def requests(self) -> list[dict[str, object]]:
-        """The live driver's pending requests, or [] with no live driver that reports them.
+        """The live driver's pending requests, using open cards when it reports no runs.
         Takes no lock: a running turn never blocks it."""
         driver = self._driver
-        if driver is None or not isinstance(driver, RunsDriver):
+        if driver is None:
             return []
-        return driver.requests()
+        if isinstance(driver, RunsDriver):
+            return driver.requests()
+        return [
+            {"tool_use_id": tool_use_id, "run": None, "raised_at": raised_at}
+            for tool_use_id, raised_at in self._request_times.items()
+            if tool_use_id not in self._answered_requests
+        ]
 
     async def stop_run(self, block_id: str) -> None:
         """Stop the run `block_id` names on the live driver.
@@ -2333,6 +2341,7 @@ class SessionActor:
             self.started = None
         pending = list(self._native_requests.items())
         self._native_requests.clear()
+        self._request_times.clear()
         self._answered_requests.clear()
         steers = list(self._steers)
         self._steers.clear()
@@ -2420,14 +2429,18 @@ class SessionActor:
                 )
                 return self._emit(Error(code="bad_request", message=message, recoverable=False))
             self._native_requests[event.tool_use_id] = native_request
+            self._request_times.pop(event.tool_use_id, None)  # a replacement arrives last
+            self._request_times[event.tool_use_id] = now_iso()
             self._answered_requests.discard(event.tool_use_id)
         elif isinstance(event, RequestAnswered | RequestCancelled):
             native_request = native_request or self._native_requests.get(event.tool_use_id)
             if self._native_requests.get(event.tool_use_id) == native_request:
                 self._native_requests.pop(event.tool_use_id, None)
+                self._request_times.pop(event.tool_use_id, None)
                 self._answered_requests.discard(event.tool_use_id)
         elif isinstance(event, ToolDone):
             self._native_requests.pop(event.block_id, None)
+            self._request_times.pop(event.block_id, None)
             self._answered_requests.discard(event.block_id)
         elif isinstance(event, TurnDone | SessionClosed):
             # A run's card outlives the turn that ends here, as it does in sessionReducer's
@@ -2445,6 +2458,7 @@ class SessionActor:
                 if tool_use_id in waiting and card is not None and card["data"].get("agent"):
                     continue
                 binding = self._native_requests.pop(tool_use_id)
+                self._request_times.pop(tool_use_id, None)
                 self._stream.drop_card(tool_use_id)
                 if card is not None and card["data"].get("agent"):
                     # The browser keeps a run's card past a turn end; close it with its binding,

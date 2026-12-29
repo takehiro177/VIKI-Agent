@@ -40,8 +40,8 @@ import { ServerTools } from "../Mcp/ServerTools";
 import { type BotMcpRowState, botMcpStateText } from "../Profiles/botMcpRows";
 import "./McpServers.css";
 
-const NOT_RUNNING_TEXT =
-  "Claude Code is not running for this chat yet. Its MCP servers show here after you send a message.";
+const notRunningText = (agent: ChatAgent) =>
+  `${agentLabel(agent)} is not running for this chat yet. Its MCP servers show here after you send a message.`;
 
 // A server this chat turned off is simply Off here; Bot settings says "Off in this vault" for the
 // same status because there the switch is the Bot's own.
@@ -69,24 +69,24 @@ function reasonText(reason: InventoryReason | undefined): string {
 // One line of fixed copy per refusal a switch or Retry can get. A code outside this
 // map (unauthorized, forbidden_origin, invalid_input, overloaded, cancelled,
 // invalid_response, unavailable) falls back to the generic line below.
-const MUTATION_ERROR_TEXT: Partial<Record<McpServersErrorCode, string>> = {
-  not_found: "Claude Code is not running for this chat.",
-  not_running: "Claude Code is not running for this chat.",
+const mutationErrorTexts = (name: string): Partial<Record<McpServersErrorCode, string>> => ({
+  not_found: `${name} is not running for this chat.`,
+  not_running: `${name} is not running for this chat.`,
   busy: "Available when this reply finishes.",
-  unknown_server: "This chat's Claude Code does not list that server.",
+  unknown_server: `This chat's ${name} does not list that server.`,
   managed: "This server comes from a profile. Change it there.",
   not_approved: "Approve this server with /mcp in a terminal first.",
   blocked: "Your organization's policy blocks this server.",
-  refused: "Claude Code did not change this server.",
+  refused: `${name} did not change this server.`,
   not_connected: "The server is on but did not connect. Try Retry.",
-  timeout: "Claude Code did not answer in time. The change may still apply.",
-};
+  timeout: `${name} did not answer in time. The change may still apply.`,
+});
 
 const GENERIC_MUTATION_ERROR = "Something went wrong changing this server. Try again.";
 
-function mutationErrorText(error: unknown): string {
+function mutationErrorText(error: unknown, agent: ChatAgent): string {
   if (error instanceof McpServersApiError) {
-    return MUTATION_ERROR_TEXT[error.code] ?? GENERIC_MUTATION_ERROR;
+    return mutationErrorTexts(agentLabel(agent))[error.code] ?? GENERIC_MUTATION_ERROR;
   }
   return GENERIC_MUTATION_ERROR;
 }
@@ -241,7 +241,7 @@ function McpServersDialog({
   const Guide = MCP_GUIDES[agent];
   const notRunning = profile
     ? `Send a message to start ${agentLabel(agent)} and see this chat's MCP servers.`
-    : NOT_RUNNING_TEXT;
+    : notRunningText(agent);
   const dialogRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const controllerRef = useRef<AbortController | null>(null);
@@ -347,7 +347,7 @@ function McpServersDialog({
     try {
       await action(sid);
     } catch (error) {
-      failure = mutationErrorText(error);
+      failure = mutationErrorText(error, agent);
     }
     onChanged?.(); // also after a refusal: a server that did not connect keeps its new setting
     // A late answer applies only while the dialog still shows the session it was sent for: once

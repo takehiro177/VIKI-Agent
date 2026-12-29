@@ -14,6 +14,7 @@ from typing import Any, cast, get_args
 
 import pytest
 
+from tests.providers.record import SAMPLE
 from viki_agent import __main__ as launcher
 from viki_agent import config, workspaces
 from viki_agent.code import git_guard, outside_worktrees
@@ -23,7 +24,7 @@ from viki_agent.drivers.claude.control import PERMISSION_MODES
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.codex import CODEX_MODES
 from viki_agent.drivers.codex.record import CODEX
-from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, ChatDefaults, Cli, Provider
+from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
 from viki_agent.vaults import vault
 
 REPO = Path(__file__).resolve().parents[1]
@@ -47,63 +48,19 @@ COMPARISON = re.compile(
 # stay for good, because the thing they name exists for one provider only (Claude Code's own
 # catalog, its model connections, unattended routines).
 HELD = {
-    "frontend/src/App.tsx": 1,
     "frontend/src/clients/media/assetsApi.ts": 1,
     "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
-    "frontend/src/clients/profiles/profileLaunchApi.ts": 2,
-    "frontend/src/components/Bots/BotAgent.tsx": 1,
-    "frontend/src/components/Bots/BotThreads.tsx": 1,
-    "frontend/src/components/Profiles/ProfileSessionReview.tsx": 1,
-    "frontend/src/components/Profiles/ProfilesView.tsx": 7,
-    "frontend/src/components/Profiles/RunningWork.tsx": 1,
     "frontend/src/components/RightRail/SkillsSummary.tsx": 2,
-    "frontend/src/components/Settings/ClaudeBotFields.tsx": 3,
     "frontend/src/components/Settings/ModelConnectionsPanel.tsx": 3,
-    "frontend/src/state/botThreads.ts": 1,
     "src/viki_agent/automation/routines.py": 1,
     "src/viki_agent/code/outside_worktrees.py": 1,
-    "src/viki_agent/code/worker_chats.py": 3,
-    "src/viki_agent/conversations/stream_state.py": 1,
     "src/viki_agent/events.py": 1,
     "src/viki_agent/llm/api.py": 1,
     "src/viki_agent/profiles/mcp_config.py": 1,
     "src/viki_agent/profiles/native_assets_api.py": 1,
-    "src/viki_agent/profiles/profile_document.py": 2,
-    "src/viki_agent/profiles/profile_launch.py": 14,
-    "src/viki_agent/server.py": 5,
+    "src/viki_agent/server.py": 1,
     "src/viki_agent/session.py": 1,
-    "src/viki_agent/storage.py": 1,
 }
-
-# A provider this app does not have, to prove a list reads the table.
-SAMPLE = Provider(
-    id="codex",
-    name="Sample",
-    home=".sample-agent",
-    cli=Cli(
-        program="sample",
-        npm=None,
-        winget=None,
-        installers=("sample-win", "sample-posix"),
-    ),
-    defaults=ChatDefaults(
-        mode="chat.sample_mode",
-        model="chat.sample_model",
-        effort="chat.sample_effort",
-        mode_unset="ask",
-        mode_unread="ask",
-    ),
-    worker_modes=None,
-    reader_mode=None,
-    modes={},
-    app_tools=False,
-    plan_pause=False,
-    watches_bot_chats=False,
-    pins_folders=False,
-    steers_by_turn=False,
-    forks=False,
-    own_account=True,
-)
 
 
 def _sources() -> list[Path]:
@@ -194,11 +151,15 @@ def test_the_table_holds_every_provider_once() -> None:
 def test_every_permission_mode_has_a_reach() -> None:
     assert set(CLAUDE.modes) == PERMISSION_MODES
     assert set(CODEX.modes) == set(CODEX_MODES)
+    for record in roster.PROVIDERS:
+        if record.bots is not None:
+            assert record.bots.mode in record.bots.checked
+            assert record.bots.checked <= record.modes.keys()
 
 
 def test_an_unknown_provider_is_refused_never_run_as_claude() -> None:
     with pytest.raises(AssertionError):
-        roster.provider("antigravity")  # pyright: ignore[reportArgumentType]
+        roster.provider("unlisted")  # pyright: ignore[reportArgumentType]
 
 
 def test_both_sides_name_the_same_providers() -> None:
@@ -215,6 +176,9 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
     assert row
     for key, expected in {
         "ownAccount": record.own_account,
+        "profiles": record.profiles,
+        "botMode": record.bots.mode if record.bots else None,
+        "modeRestarts": record.mode_restarts,
         "modeUnset": record.defaults.mode_unset,
         "modeUnread": record.defaults.mode_unread,
         "steersByTurn": record.steers_by_turn,

@@ -6,6 +6,7 @@ import type {
   NativeCatalog,
   NativeSource,
 } from "../../clients/profiles/nativeAssetsApi";
+import { en } from "../../i18n";
 import { SkillsSummary, VaultSkillReferences } from "./SkillsSummary";
 
 afterEach(cleanup);
@@ -86,7 +87,7 @@ test("vault file references accept only a matching Claude workspace, file and sa
     ),
   });
   const insert = vi.fn();
-  render(<VaultSkillReferences api={client} workspaceId="one" insert={insert} />);
+  render(<VaultSkillReferences agent="codex" api={client} workspaceId="one" insert={insert} />);
   fireEvent.click(screen.getByText("Vault skills by path"));
   const list = await screen.findByRole("list", { name: "Vault skills by path" });
   expect(client.sources).not.toHaveBeenCalled();
@@ -108,7 +109,7 @@ test("a late vault read and a personal catalog cannot offer a file after a works
   const client = api({ catalog: read });
   const insert = vi.fn();
   const panel = (id: string) => (
-    <VaultSkillReferences api={client} workspaceId={id} insert={insert} />
+    <VaultSkillReferences agent="codex" api={client} workspaceId={id} insert={insert} />
   );
   const { rerender } = render(panel("one"));
   fireEvent.click(screen.getByText("Vault skills by path"));
@@ -726,3 +727,15 @@ test.each(["api", "context"] as const)(
     expect(screen.getByText("日本語 Current")).toBeTruthy();
   },
 );
+
+test("the vault skills note names the chat's own agent", () => {
+  const name = en["chat.agent.codex"];
+  const words = en as Record<string, string>;
+  words["chat.agent.codex"] = "Sample";
+  try {
+    render(<VaultSkillReferences agent="codex" api={api()} workspaceId="one" insert={vi.fn()} />);
+    expect(document.body.textContent).toContain("This does not install a Sample skill.");
+  } finally {
+    words["chat.agent.codex"] = name;
+  }
+});

@@ -64,7 +64,9 @@ async def test_only_codex_receives_mentions_on_send_and_steer(
         ],
         tmp_path,
     )
-    binding = rig.state.store.create_codex_session(ident(), draft_scope(rig.vault), None, "2000")
+    binding = rig.state.store.create_provider_session(
+        "codex", ident(), draft_scope(rig.vault), None, "2000", mode="full_access"
+    )
     actor = chats.open_codex(
         rig.manager(),
         binding,
@@ -134,8 +136,8 @@ async def test_worker_resolves_window_skills_but_keeps_parent_follow_ups_literal
         ],
         tmp_path,
     )
-    binding = rig.state.store.create_codex_session(
-        ident(), draft_scope(rig.vault), None, "2000", mode="ask"
+    binding = rig.state.store.create_provider_session(
+        "codex", ident(), draft_scope(rig.vault), None, "2000", mode="ask"
     )
     actor = chats.open_codex(
         rig.manager(),
@@ -206,7 +208,9 @@ async def test_disconnect_during_discovery_closes_the_visible_turn(
         ],
         tmp_path,
     )
-    binding = rig.state.store.create_codex_session(ident(), draft_scope(rig.vault), None, "2000")
+    binding = rig.state.store.create_provider_session(
+        "codex", ident(), draft_scope(rig.vault), None, "2000", mode="full_access"
+    )
     actor = chats.open_codex(
         rig.manager(), binding, root=AsyncMock(return_value=rig.vault), home=rig.data / "codex"
     )

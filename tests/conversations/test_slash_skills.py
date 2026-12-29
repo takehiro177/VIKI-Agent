@@ -191,7 +191,7 @@ def test_codex_draft_and_open_chat_before_launch(
         preview.assert_not_awaited()
         assert client.get(_menu(sid, "codex"), headers=AUTH).json()["skills"] == ["daily"]
         preview.assert_awaited_once_with(rig.vault)
-        assert rig.state.store.codex_session(sid) is None
+        assert rig.state.store.provider_session(sid, "codex") is None
         _open(ws, sid, provider="codex")
         assert client.get(_menu(sid), headers=AUTH).status_code == 409
         assert client.get(_menu(sid, "codex"), headers=AUTH).json()["skills"] == ["daily"]

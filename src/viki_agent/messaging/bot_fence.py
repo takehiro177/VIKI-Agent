@@ -51,9 +51,10 @@ A worker chat (a chat VIKI started in a worktree it made) runs three of these, f
   agent folders are ordinary work there, and a worker has no taint hook;
 - the MCP gate with every server off and no own server, so it refuses every MCP call
   (`MSG_WORKER_MCP`);
-- the push guard, as for a Bot: the vault's places, the data folder and Claude Code's homes,
-  read from the command's text, while the worktree's own agent folders and instruction files
-  stay ordinary work.
+- the shell guard, as for a Bot but without its rule on pushes and GitHub (`push_reason`), as a
+  worker has the rights of the chat that asked: the vault's places, the data folder and Claude
+  Code's homes, read from the command's text, while the worktree's own agent folders and
+  instruction files stay ordinary work.
 
 A path is compared after resolving links and with letter case folded. On Windows, that
 comparison alone is not enough, two ways:
@@ -577,7 +578,7 @@ class WriteFence:
 
     def worker_hooks(self) -> dict[HookEvent, list[HookMatcher]]:
         """The `hooks` value of this worker chat's `ClaudeAgentOptions`: the fence with the
-        worker rule, the MCP gate with every server off, and the push guard."""
+        worker rule, the MCP gate with every server off, and the shell guard."""
         if not self._worker:
             raise ValueError("only a worker chat's fence gives worker_hooks()")
         return {
@@ -729,9 +730,9 @@ class WriteFence:
         self, input_data: HookInput, tool_use_id: str | None, context: HookContext
     ) -> HookJSONOutput:
         """Deny-only: `{}` lets the call go on to its permission card, never allows it. Refuses a
-        command that pushes, changes anything on GitHub or names a place the vault keeps (the
-        hook's `cwd` reads a relative name). A call with no string `command` is not its concern;
-        a check that fails refuses."""
+        command that names a place the vault keeps (the hook's `cwd` reads a relative name) and,
+        for a Bot, one that pushes or changes anything on GitHub. A call with no string `command`
+        is not its concern; a check that fails refuses."""
         data = cast(Mapping[str, Any], input_data)
         command = command_of(data.get("tool_input"))
         if command is None:
@@ -757,7 +758,8 @@ class WriteFence:
                 reason = folder_reason(cwd or "", self.roots, tainted=tainted)
                 if reason is not None:
                     return reason
-            return push_reason(command) or vault_reason(command, self.roots, cwd, tainted=tainted)
+            pushes = None if self._worker else push_reason(command)
+            return pushes or vault_reason(command, self.roots, cwd, tainted=tainted)
 
         try:
             # Off the event loop, under a deadline: a check still running is left to finish in

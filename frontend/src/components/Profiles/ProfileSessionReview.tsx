@@ -6,7 +6,14 @@ import {
   type ProfileSessionIdentity,
 } from "../../clients/profiles/profileLaunchApi";
 import { t, tf } from "../../i18n/t";
-import { defaultCodexMode } from "../../state/chatAgents";
+import {
+  agentLabel,
+  agentModelDefault,
+  agentModes,
+  defaultMode,
+  isChatAgent,
+  runsProfile,
+} from "../../state/chatAgents";
 import { modelLabel, useConnectionLabels } from "./modelLabel";
 import { problemText } from "./profileCopy";
 import "./ProfileSessionReview.css";
@@ -43,7 +50,6 @@ const CONNECTION_REASONS = new Set([
   "connections_unavailable",
   "connection_invalid",
 ]);
-const CLAUDE_DEFAULT = "Claude Code's default";
 /** Every blocker but provider_unavailable is drift: nothing brings the old launch back, so the
  * only way on is a new conversation, which only a Bot starts. A conversation this session is
  * already sending is unaffected: it keeps going until it ends on its own; only starting it again
@@ -158,22 +164,25 @@ export function ProfileSessionReview({
     );
   const preview = result.preview;
   if (!preview) return null;
-  if (preview.runtime === "codex") {
-    const mode = defaultCodexMode(preview.prefs.mode);
+  const agent = preview.runtime;
+  if (isChatAgent(agent) && !runsProfile(agent)) {
+    const label = agentLabel(agent);
+    const modeName = defaultMode(agent, preview.prefs.mode);
+    const mode = agentModes(agent).find(([name]) => name === modeName)?.[1];
     return (
       <details className="profile-session-review" open={preview.launchable ? undefined : true}>
         <summary>
-          {preview.identity?.name ?? "Bot"} · revision {preview.profile_revision} · Codex
+          {preview.identity?.name ?? "Bot"} · revision {preview.profile_revision} · {label}
         </summary>
         <p>
-          Model: {preview.prefs.model ?? "Codex default"}. Thinking level:{" "}
+          Model: {preview.prefs.model ?? agentModelDefault(agent)}. Thinking level:{" "}
           {preview.prefs.effort === "default" ? "Model default" : preview.prefs.effort}.
         </p>
         <p>
-          Codex uses this Bot’s saved instructions and team list.{" "}
-          {mode === "full_access"
+          {tf("chat.agent.bot.review", { agent: label })}{" "}
+          {mode?.reach === "full"
             ? "Full access lets it edit files, run commands and use the network without asking."
-            : t(`codex.mode.${mode}`)}{" "}
+            : mode && t(mode.detail)}{" "}
           Claude Code connections and MCP servers stay off.
         </p>
         {!preview.launchable && (
@@ -219,7 +228,7 @@ export function ProfileSessionReview({
       <p>
         Vault policy: {preview.policy}. Model:{" "}
         {preview.prefs.model === null
-          ? CLAUDE_DEFAULT
+          ? agentModelDefault(agent)
           : modelLabel(preview.prefs.model, null, connections.labels)}
         . Effort: {preview.prefs.effort}. Permission mode: {preview.prefs.mode}.
       </p>

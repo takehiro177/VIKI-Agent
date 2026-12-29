@@ -9,6 +9,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -23,7 +24,7 @@ from tests.automation.test_routines import _document_raw
 from tests.persistence.test_storage import _workspace
 from tests.persistence.test_storage_bot_code import _insert
 from tests.profiles.test_profile_document import document
-from viki_agent.app.settings import MAX_CODEX_BOTS, McpOff, SettingsConflict, codex_bots
+from viki_agent.app.settings import MAX_AGENT_BOTS, McpOff, SettingsConflict, bot_agents
 from viki_agent.automation.card_body import handoff_key_text, proof_key
 from viki_agent.automation.card_dispatch import Card, choose, digest
 from viki_agent.automation.kanban import card_key
@@ -32,6 +33,8 @@ from viki_agent.automation.tasks import Attempt, TaskStore
 from viki_agent.code import card_landing
 from viki_agent.code.card_line import CardLine, keyed_session
 from viki_agent.code.code_files import CodeError
+from viki_agent.drivers import roster
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.messaging import bots, bots_api, card_claims, card_runs
 from viki_agent.messaging.bot_episodes import Episode, EpisodeStore
 from viki_agent.messaging.bot_fence import MSG_TAINTED
@@ -616,14 +619,40 @@ def test_remove_pauses_current_owner_only_and_preserves_chats_and_runs(
         ).fetchone() == ("claimed",)
 
 
+def test_removal_forgets_only_the_removed_bot_in_an_old_document(service: bots.BotService) -> None:
+    bot = _bot(service)
+    other = _bot(service)
+    ids = [bot["bot_id"], other["bot_id"]]
+    pick = {"model": "example", "effort": "high"}
+    raw = json.dumps(
+        {
+            "bots.codex": json.dumps(ids),
+            "bots.codex_models": json.dumps(dict.fromkeys(ids, pick)),
+        }
+    )
+    with service.store._connection(write=True) as db:
+        db.execute("INSERT INTO settings VALUES ('app',1,1,?,?)", (raw, _STAMP))
+    service.remove(bot["bot_id"], 1)
+    row = service.store.get_settings()
+    assert row is not None and row["revision"] == 2
+    values = json.loads(row["document"])
+    assert set(values) == {"bots.agents", "bots.agent_models"}
+    assert json.loads(values["bots.agents"]) == {other["bot_id"]: "codex"}
+    assert json.loads(values["bots.agent_models"]) == {other["bot_id"]: {"codex": pick}}
+
+
 def test_remove_frees_a_codex_selection_and_reusing_the_id_does_not_restore_it(
     service: bots.BotService,
 ) -> None:
     bot = _bot(service)
     sibling = _bot(service, workspace_id=bot["workspace_id"])
     settings = _settings(service.store)
-    keep = [sibling["bot_id"], *(_id() for _ in range(MAX_CODEX_BOTS - 2))]
-    changes = {"bots.codex": json.dumps([*keep, bot["bot_id"]], separators=(",", ":"))}
+    keep = [sibling["bot_id"], *(_id() for _ in range(MAX_AGENT_BOTS - 2))]
+    changes = {
+        "bots.agents": json.dumps(
+            dict.fromkeys([*keep, bot["bot_id"]], "codex"), separators=(",", ":")
+        )
+    }
     command = _id()
     settings.patch(command, 0, changes)
 
@@ -631,13 +660,13 @@ def test_remove_frees_a_codex_selection_and_reusing_the_id_does_not_restore_it(
     _bot(service, bot_id=bot["bot_id"], workspace_id=bot["workspace_id"])
     latest, replayed = settings.patch(command, 0, changes)
     assert replayed and latest.document.revision == 2
-    assert codex_bots(latest.effective["bots.codex"]) == set(keep)
+    assert bot_agents(latest.effective["bots.agents"]) == dict.fromkeys(keep, "codex")
     with pytest.raises(SettingsConflict):
         settings.patch(_id(), 1, changes)
     fresh = _bot(service)
-    picks = [*keep, fresh["bot_id"]]
-    saved, _ = settings.patch(_id(), 2, {"bots.codex": json.dumps(picks, separators=(",", ":"))})
-    assert codex_bots(saved.effective["bots.codex"]) == set(picks)
+    picks = dict.fromkeys([*keep, fresh["bot_id"]], "codex")
+    saved, _ = settings.patch(_id(), 2, {"bots.agents": json.dumps(picks, separators=(",", ":"))})
+    assert bot_agents(saved.effective["bots.agents"]) == picks
 
 
 def test_new_bot_does_not_inherit_a_stale_choice_from_another_window(
@@ -648,9 +677,9 @@ def test_new_bot_does_not_inherit_a_stale_choice_from_another_window(
     revision = settings.read().document.revision
     service.remove(bot["bot_id"], 1)
     # The old window still knows the ID even though the first Bot never started.
-    settings.patch(_id(), revision, {"bots.codex": json.dumps([bot["bot_id"]])})
+    settings.patch(_id(), revision, {"bots.agents": json.dumps({bot["bot_id"]: "codex"})})
     _bot(service, bot_id=bot["bot_id"], workspace_id=bot["workspace_id"])
-    assert settings.read().effective["bots.codex"] == "[]"
+    assert settings.read().effective["bots.agents"] == "{}"
 
 
 def test_removing_a_bot_also_forgets_a_model_saved_before_switching_to_claude(
@@ -658,10 +687,10 @@ def test_removing_a_bot_also_forgets_a_model_saved_before_switching_to_claude(
 ) -> None:
     bot = _bot(service)
     settings = _settings(service.store)
-    models = {bot["bot_id"]: {"model": "gpt-x", "effort": None}}
-    settings.patch(_id(), 0, {"bots.codex_models": json.dumps(models)})
+    models = {bot["bot_id"]: {"codex": {"model": "gpt-x", "effort": None}}}
+    settings.patch(_id(), 0, {"bots.agent_models": json.dumps(models)})
     service.remove(bot["bot_id"], 1)
-    assert settings.read().effective["bots.codex_models"] == "{}"
+    assert settings.read().effective["bots.agent_models"] == "{}"
 
 
 def test_reset_drops_only_its_codex_selections_in_one_settings_revision(
@@ -682,8 +711,8 @@ def test_reset_drops_only_its_codex_selections_in_one_settings_revision(
         _id(),
         1,
         {
-            "bots.codex": json.dumps(ids),
-            "bots.codex_models": json.dumps(dict.fromkeys(ids, pick)),
+            "bots.agents": json.dumps(dict.fromkeys(ids, "codex")),
+            "bots.agent_models": json.dumps(dict.fromkeys(ids, {"codex": pick})),
         },
     )
 
@@ -691,9 +720,9 @@ def test_reset_drops_only_its_codex_selections_in_one_settings_revision(
     after = settings.read().document
     assert after.revision == 3
     assert after.values == {
-        "bots.codex": json.dumps([other["bot_id"]]),
-        "bots.codex_models": json.dumps(
-            {other["bot_id"]: pick}, sort_keys=True, separators=(",", ":")
+        "bots.agents": json.dumps({other["bot_id"]: "codex"}, separators=(",", ":")),
+        "bots.agent_models": json.dumps(
+            {other["bot_id"]: {"codex": pick}}, sort_keys=True, separators=(",", ":")
         ),
         "future.key": {"preserve": True},
     }
@@ -707,7 +736,7 @@ def test_a_newer_settings_document_blocks_only_removal_that_would_change_it(
     service: bots.BotService, selected: bool
 ) -> None:
     bot = _bot(service)
-    raw = json.dumps({"bots.codex": json.dumps([bot["bot_id"]])}) if selected else "{}"
+    raw = json.dumps({"bots.agents": json.dumps({bot["bot_id"]: "codex"})}) if selected else "{}"
     with service.store._connection(write=True) as connection:
         connection.execute("INSERT INTO settings VALUES ('app',2,1,?,?)", (raw, _STAMP))
     if selected:
@@ -728,7 +757,7 @@ def test_a_newer_settings_document_blocks_only_removal_that_would_change_it(
 
 
 @pytest.mark.parametrize(
-    "raw", ["not json", '{"bots.codex":"broken"}', '{"bots.codex_models":"!"}']
+    "raw", ["not json", '{"bots.agents":"broken"}', '{"bots.agent_models":"!"}']
 )
 def test_unreadable_codex_selection_aborts_deletion(service: bots.BotService, raw: str) -> None:
     bot = _bot(service)
@@ -749,7 +778,7 @@ def test_remove_failure_rolls_back_pauses_and_receipt_delete(
     routine_id = _routine(service, bot)
     attempt = _attempt(service, routine_id)
     assert _receipt(service, attempt, bot)
-    _settings(service.store).patch(_id(), 0, {"bots.codex": json.dumps([bot["bot_id"]])})
+    _settings(service.store).patch(_id(), 0, {"bots.agents": json.dumps({bot["bot_id"]: "codex"})})
     before = service.store.path.read_bytes()
     connect = sqlite3.connect
 
@@ -1733,6 +1762,35 @@ def test_a_new_verifier_can_check_again_after_the_old_one_is_removed(
         assert [row[0] for row in kept] == [None]
 
 
+def test_a_bot_chat_of_an_unknown_agent_holds_back_landing(service: bots.BotService) -> None:
+    bot = _bot(service)
+    session = _owned_chat(service, bot)
+    with service.store._connection(write=True) as db:
+        db.execute("UPDATE sessions SET mode='ask' WHERE session_id=?", (session,))
+        db.execute(
+            "UPDATE session_profile_bindings SET runtime='unknown' WHERE session_id=?", (session,)
+        )
+        assert bots.unchecked_bots(db, bot["workspace_id"])
+
+
+def test_landing_uses_the_agents_checked_modes(
+    service: bots.BotService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot = _bot(service)
+    session = _owned_chat(service, bot)
+    with service.store._connection(write=True) as db:
+        db.execute("UPDATE sessions SET mode='ask' WHERE session_id=?", (session,))
+        db.execute(
+            "UPDATE session_profile_bindings SET runtime='codex' WHERE session_id=?", (session,)
+        )
+        assert CODEX.bots is not None
+        launch = replace(CODEX.bots, checked=frozenset({"full_access"}))
+        monkeypatch.setattr(roster, "CODEX", replace(CODEX, bots=launch))
+        assert bots.unchecked_bots(db, bot["workspace_id"])
+        db.execute("DELETE FROM sessions WHERE session_id=?", (session,))
+        assert bots.unchecked_bots(db, bot["workspace_id"])
+
+
 def test_only_an_unchecked_codex_chat_of_the_vaults_bots_counts(service: bots.BotService) -> None:
     bot = _bot(service)
     workspace = bot["workspace_id"]
@@ -1746,7 +1804,7 @@ def test_only_an_unchecked_codex_chat_of_the_vaults_bots_counts(service: bots.Bo
                 (runtime, session),
             )
         with service.store._connection() as db:
-            return bots.unchecked_codex(db, workspace)
+            return bots.unchecked_bots(db, workspace)
 
     assert not unchecked("auto", "claude")
     assert not unchecked("full_access")
@@ -1754,10 +1812,10 @@ def test_only_an_unchecked_codex_chat_of_the_vaults_bots_counts(service: bots.Bo
     assert unchecked("auto_review")
     assert unchecked("something else")
     with service.store._connection() as db:
-        assert not bots.unchecked_codex(db, _vault(service))
+        assert not bots.unchecked_bots(db, _vault(service))
     service.remove(bot["bot_id"], 1)
     with service.store._connection() as db:
-        assert not bots.unchecked_codex(db, workspace)
+        assert not bots.unchecked_bots(db, workspace)
 
 
 @pytest.mark.parametrize("landing", [None, "merged"], ids=["plain", "code"])

@@ -1,8 +1,8 @@
 """The files a Bot wrote: one row per file across its main chat and its listed threads.
 
 The chats are the ones the sidebar shows under the Bot (`BotService.threads`); routine runs and
-shared-thread turns are not among them. A chat that runs on Codex has no Claude transcript to
-read: it is left out, and the answer says so (`codex_chats`). The writes come from
+shared-thread turns are not among them. A chat in provider_sessions has no Claude transcript
+to read: it is left out, and the answer says so (`agent_chats`). The writes come from
 `Catalog.written_files`, one bounded scan per call, and nothing is cached or stored.
 The window route and the CLI operation both serve `BotFiles.read`'s answer as it is.
 """
@@ -36,7 +36,7 @@ _PRECEDENCE = (
     "row_cap",
     "response_budget",
     "read_failed",
-    "codex_chats",  # last: it stays true, so it would hide every other one
+    "agent_chats",  # last: it stays true, so it would hide every other one
 )
 
 
@@ -119,23 +119,24 @@ class BotFiles:
         for thread in listed["threads"]:
             titles.setdefault(thread["session_id"], thread["title"])
         with self.bots.store._connection() as connection:
-            codex = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT session_id FROM codex_sessions "
+            excluded = {
+                session_id: provider
+                for session_id, provider in connection.execute(
+                    "SELECT session_id, provider FROM provider_sessions "
                     "WHERE session_id IN (SELECT value FROM json_each(?))",
                     (json.dumps(list(titles)),),
                 )
             }
-        read = [chat for chat in titles if chat not in codex]
+        agents = sorted(set(excluded.values()))
+        read = [chat for chat in titles if chat not in excluded]
         scan = self.catalog.written_files(read, cancelled=cancelled, clock=clock)
         flags: set[str] = {scan.reason} if scan.reason else set()
-        if codex:
-            flags.add("codex_chats")
+        if agents:
+            flags.add("agent_chats")
         if listed["has_more"]:
             flags.add("chat_cap")
         if scan.reason == "cancelled":
-            return self._answer(bot["bot_id"], [], _reason(flags), scan.scanned, scan.total)
+            return self._answer(bot["bot_id"], [], _reason(flags), agents, scan.scanned, scan.total)
 
         newest: dict[tuple[str, str, str], dict[str, Any]] = {}
         for written in scan.files:
@@ -170,13 +171,16 @@ class BotFiles:
         if len(rows) > FILES_LIMIT:
             rows = rows[:FILES_LIMIT]
             flags.add("row_cap")
-        return self._answer(bot["bot_id"], rows, _reason(flags), scan.scanned, scan.total, flags)
+        return self._answer(
+            bot["bot_id"], rows, _reason(flags), agents, scan.scanned, scan.total, flags
+        )
 
     @staticmethod
     def _answer(
         bot_id: str,
         rows: list[dict[str, Any]],
         reason: str,
+        agents: list[str],
         scanned: int,
         total: int,
         flags: set[str] | None = None,
@@ -187,6 +191,7 @@ class BotFiles:
                 "files": files,
                 "state": "partial" if why else "ready",
                 "reason": why,
+                "agents": agents,
                 "scanned": scanned,
                 "total": total,
             }

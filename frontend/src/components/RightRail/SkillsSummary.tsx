@@ -5,6 +5,7 @@ import type {
   NativeCatalog,
   NativeSource,
 } from "../../clients/profiles/nativeAssetsApi";
+import { agentLabel, type ChatAgent } from "../../state/chatAgents";
 import { isSkillPath } from "../../state/skillProposalsApi";
 import { Loading } from "../Loading/Loading";
 import { RailSection } from "./RailSection";
@@ -153,12 +154,14 @@ export async function readVaultSkills(
   return { workspaceId, skills, partial: catalog.partial };
 }
 
-/** A separate opt-in reference to a file, never a native Codex skill or a personal source. */
+/** A separate opt-in reference to a file, never a native skill of `agent` or a personal source. */
 export function VaultSkillReferences({
+  agent,
   api,
   workspaceId,
   insert,
 }: {
+  agent: ChatAgent;
   api: NativeAssetsApi;
   workspaceId: string;
   insert: (request: string) => void;
@@ -194,7 +197,7 @@ export function VaultSkillReferences({
       <summary>Vault skills by path</summary>
       <p>
         Add a request to use a Claude Code skill file in this vault. Review it before sending. This
-        does not install a Codex skill.
+        does not install a {agentLabel(agent)} skill.
       </p>
       {result === "error" ? (
         <>

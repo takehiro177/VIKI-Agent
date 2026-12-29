@@ -71,7 +71,7 @@ test("observeSessions leaves out only the chat of a provider it does not know", 
   const listed = [
     sessionRow({ session_id: "a" }),
     sessionRow({ session_id: "b", provider: "codex" }),
-    { ...sessionRow({ session_id: "c" }), provider: "antigravity" },
+    { ...sessionRow({ session_id: "c" }), provider: "unlisted" },
   ];
   const observed = observeSessions({ sessions: listed, state: "ready", reason: "", omitted: 0 });
   expect(observed).toEqual({

@@ -1,5 +1,5 @@
-"""SessionActor.requests() and stop_run(): the pass-through to the live driver's RunsDriver
-capability, beside inventory(). No real provider; GatedDriver fakes plus the actor's own setup().
+"""SessionActor.requests() and stop_run(): the live driver's RunsDriver capability and the
+actor's open cards. No real provider; GatedDriver fakes plus the actor's own setup().
 Also a background run's open request across a turn end: which bindings the actor keeps.
 """
 
@@ -21,6 +21,7 @@ from tests.conversations.test_session import (
     watch,
     with_cards,
 )
+from viki_agent import session
 from viki_agent.conversations.approvals import PermissionChoice
 from viki_agent.drivers.base import PermissionAnswer, RunsDriver, RunStopError
 from viki_agent.events import (
@@ -100,6 +101,48 @@ async def test_the_actor_has_no_requests_and_refuses_stop_run_for_a_driver_witho
         with pytest.raises(RunStopError) as excinfo:
             await actor.stop_run("tu-1")
         assert excinfo.value.code == "not_running"
+    finally:
+        await actor.close()
+
+
+async def test_an_open_card_is_listed_for_a_driver_that_reports_no_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager, driver, emits = with_cards(tmp_path)
+    actor = manager.create(SID)
+    seen = watch(actor)
+    try:
+        assert await actor.start()
+        assert not isinstance(driver, RunsDriver)
+        driver.cards = ["toolu_P", "toolu_Q"]
+        monkeypatch.setattr(session, "now_iso", lambda: RAISED_AT)
+        emits[0](PermissionRequested(tool_use_id="toolu_P", kind="tool", tool="Bash", summary="ls"))
+        binding = seen[-1]["native_request"]
+        assert set(binding) == {"runtime_id", "request_id", "turn_id"}
+        later = "2026-10-09T00:01:00.000Z"
+        monkeypatch.setattr(session, "now_iso", lambda: later)
+        emits[0](QuestionAsked(tool_use_id="toolu_Q", questions=[]))
+        question = {"tool_use_id": "toolu_Q", "run": None, "raised_at": later}
+        assert actor.requests() == [
+            {"tool_use_id": "toolu_P", "run": None, "raised_at": RAISED_AT},
+            question,
+        ]
+        assert actor.respond(
+            "toolu_P",
+            PermissionAnswer(allow=False),
+            expected_generation=actor.generation,
+            native_request=binding,
+        )
+        assert actor.requests() == [question]  # even before the driver's answered event
+        emits[0](RequestAnswered(tool_use_id="toolu_P"))
+        driver.cards.remove("toolu_Q")
+        emits[0](RequestCancelled(tool_use_id="toolu_Q"))
+        assert actor.requests() == []
+        driver.cards.append("toolu_P")
+        emits[0](QuestionAsked(tool_use_id="toolu_P", questions=[]))
+        assert actor.requests() == [{"tool_use_id": "toolu_P", "run": None, "raised_at": later}]
+        emits[0](TurnDone(status="success", usage=Usage()))
+        assert actor.requests() == []
     finally:
         await actor.close()
 

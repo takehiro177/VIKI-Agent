@@ -2,7 +2,8 @@
 
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -12,12 +13,15 @@ from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.continuation import MAX_QUOTE_BYTES
 from viki_agent.conversations.inventory_api import SkillQuery
 from viki_agent.domain import CanonicalRoot
+from viki_agent.drivers.base import SessionTargetUnavailable, StartError
 from viki_agent.drivers.claude.chats import ClaudeChats
 from viki_agent.drivers.codex import chats as codex
+from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.own_chats import OwnServices
 from viki_agent.events import SessionRow, SessionsResult, UserMessage
 from viki_agent.server import _joined
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import SessionStore
+from viki_agent.storage import SessionStore, StateError
 
 SCOPE = "a" * 64
 SINCE = "2026-01-01T00:00:00Z"
@@ -36,25 +40,101 @@ def CodexChats(store: SessionStore, history: CodexConversations, scope: str) -> 
     """Build the adapter for reads with a real store and stand-ins for launch services."""
     manager = Mock()
     manager.app_state.store = store
-    return codex.CodexChats(
-        manager,
-        history,
-        scope,
-        home=Path("codex"),
+    services = OwnServices(
+        manager=manager,
+        scope=scope,
+        data_dir=Path("."),
         login=Mock(),
         workspaces=Mock(),
         settings=None,
         launch_root=Mock(),
         roots=lambda: None,
         projects=lambda: None,
-        workers=lambda: None,
+        workers=lambda: Mock(),
         profiles=lambda: None,
     )
+    return codex.CodexChats(history, services)
 
 
 @pytest.fixture
 def store(tmp_path: Path) -> SessionStore:
     return AppState(tmp_path / "state.json", Prefs()).store
+
+
+async def test_the_shared_chats_follow_the_record(store: SessionStore) -> None:
+    record = replace(
+        CODEX,
+        name="Example",
+        modes={"ask": "ask", "auto_review": "auto"},
+        defaults=replace(CODEX.defaults, mode_unset="ask", mode_unread="auto_review"),
+        worker_modes={"ask": "ask"},
+    )
+    parent, worker = str(uuid4()), str(uuid4())
+    stamp = "2026-01-01T00:00:00.000Z"
+    binding = store.create_provider_session("codex", parent, SCOPE, None, stamp, mode="full_access")
+    with patch.object(codex, "CODEX", record), patch.object(codex, "open_codex") as opened:
+        chats = CodexChats(store, Mock(), SCOPE)
+        chats.attach_row({**binding, "rooted": True})
+        assert opened.call_args.kwargs["mode"] == "auto_review"
+        with pytest.raises(StartError) as refused:
+            await opened.call_args.kwargs["root"](parent)
+        assert refused.value.message == "Example needs this chat's trusted project or worktree."
+
+        store.create_provider_session("codex", worker, SCOPE, None, stamp, mode="auto_review")
+        with store._connection(write=True) as connection:
+            connection.execute(
+                "INSERT INTO worker_chats (session_id,parent_session,vault_id,created_at,role) "
+                "VALUES (?,?,?,?,'work')",
+                (worker, parent, str(uuid4()), stamp),
+            )
+        with pytest.raises(SessionTargetUnavailable):
+            chats.attach(worker)
+        opened.assert_called_once()
+
+
+def test_review_workers_use_only_the_reader_mode(store: SessionStore) -> None:
+    record = replace(CODEX, modes={**CODEX.modes, "inspect": "read"}, reader_mode="inspect")
+    sid, stamp = str(uuid4()), "2026-01-01T00:00:00.000Z"
+    store.create_provider_session(record.id, sid, SCOPE, None, stamp, mode="inspect")
+    with store._connection(write=True) as connection:
+        connection.execute(
+            "INSERT INTO worker_chats (session_id,parent_session,vault_id,created_at,role) "
+            "VALUES (?,?,?,?,'review')",
+            (sid, str(uuid4()), str(uuid4()), stamp),
+        )
+    with patch.object(codex, "CODEX", record), patch.object(codex, "open_codex") as opened:
+        chats = CodexChats(store, Mock(), SCOPE)
+        chats.attach(sid)
+        assert opened.call_args.kwargs["reader"] is True
+        assert opened.call_args.kwargs["mode"] == "inspect"
+        store.save_provider_mode(record.id, sid, "ask")
+        with pytest.raises(SessionTargetUnavailable):
+            chats.attach(sid)
+        opened.assert_called_once()
+
+
+def test_a_chat_is_found_only_for_its_own_agent(store: SessionStore) -> None:
+    binding = store.create_provider_session(
+        "codex", "stored", SCOPE, "example", SINCE, mode="ask", effort="high"
+    )
+    assert binding["provider"] == "codex"
+    assert store.provider_session("stored") == store.provider_session("stored", "codex") == binding
+    assert store.provider_session("stored", "claude") is None
+    for operation in (
+        lambda: store.provider_preferences("claude", "stored"),
+        lambda: store.save_provider_preferences("claude", "stored", "other", "low"),
+        lambda: store.save_provider_mode("claude", "stored", "plan"),
+        lambda: store.bind_provider_thread("claude", "stored", "wrong"),
+    ):
+        with pytest.raises(StateError) as failure:
+            operation()
+        assert failure.value.code == "conflict"
+    assert store.get("stored") == {"mode": "ask", "model": "example", "effort": "codex:high"}
+    assert store.provider_preferences("codex", "stored") == ("example", "high")
+    assert store.provider_session("stored") == binding
+    store.bind_provider_thread("codex", "stored", "thread")
+    assert store.provider_sessions("claude", SCOPE, 1) == []
+    assert store.provider_sessions("codex", SCOPE, 1) == [{**binding, "thread_id": "thread"}]
 
 
 async def test_window_page_stops_at_the_start_of_this_launch(store: SessionStore) -> None:
@@ -99,8 +179,8 @@ def test_joined_replaces_a_shared_id_and_keeps_the_first_failure() -> None:
 
 
 async def test_worker_last_page_refuses_another_scope(store: SessionStore) -> None:
-    store.create_codex_session("worker", SCOPE, None, SINCE)
-    store.bind_codex_thread("worker", "thread")
+    store.create_provider_session("codex", "worker", SCOPE, None, SINCE, mode="full_access")
+    store.bind_provider_thread("codex", "worker", "thread")
     history = Mock(spec=CodexConversations)
     assert store.provider_of("worker") == "codex"
     assert store.provider_of("unknown") is None
@@ -121,8 +201,9 @@ async def test_rows_report_the_cut_after_4096_bindings(store: SessionStore) -> N
             [(sid,) for sid in ids],
         )
         connection.executemany(
-            "INSERT INTO codex_sessions(session_id, scope, rooted, created_at, thread_id) "
-            "VALUES (?, ?, 0, ?, ?)",
+            "INSERT INTO provider_sessions "
+            "(session_id, provider, scope, rooted, created_at, thread_id) "
+            "VALUES (?, 'codex', ?, 0, ?, ?)",
             [(sid, SCOPE, sid, sid) for sid in ids],
         )
     history = Mock(spec=CodexConversations)
@@ -145,7 +226,9 @@ async def test_whole_without_a_thread_never_asks_codex(store: SessionStore) -> N
 
 async def test_stored_codex_preview_requires_matching_rooted(store: SessionStore) -> None:
     history = Mock(spec=CodexConversations)
-    binding = store.create_codex_session("stored", SCOPE, None, SINCE)
+    binding = store.create_provider_session(
+        "codex", "stored", SCOPE, None, SINCE, mode="full_access"
+    )
     assert not binding["rooted"]
     chats = CodexChats(store, history, SCOPE)
     query = SkillQuery("codex", None, None)

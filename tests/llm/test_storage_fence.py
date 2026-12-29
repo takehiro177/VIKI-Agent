@@ -55,9 +55,9 @@ def test_upgrade_from_36_keeps_all_rows_and_a_verified_backup(
     # A first run stopped at 37 leaves a v37 backup: the store as step 36 made it.
     _upgrade_stopping_at(tmp_path, monkeypatch, 37)
     migrated = AppState(tmp_path / "state.json", Prefs())
-    assert storage.SCHEMA_VERSION == 60
+    assert storage.SCHEMA_VERSION == 61
     with migrated.store._connection() as sql:
-        assert sql.execute("PRAGMA user_version").fetchone() == (60,)
+        assert sql.execute("PRAGMA user_version").fetchone() == (61,)
         assert _every_row(sql) == _after_steps_50_to_60(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )
@@ -93,7 +93,7 @@ def test_upgrade_from_37_keeps_bot_memory_binding_and_verified_backup(rig) -> No
         sql.commit()
     migrated = AppState(state.database_path.parent / "state.json", Prefs())
     with migrated.store._connection() as sql:
-        assert sql.execute("PRAGMA user_version").fetchone() == (60,)
+        assert sql.execute("PRAGMA user_version").fetchone() == (61,)
         assert _every_row(sql) == _after_steps_50_to_60(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )

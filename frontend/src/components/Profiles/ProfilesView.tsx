@@ -32,11 +32,20 @@ import {
 } from "../../clients/profiles/profileLaunchApi";
 import { t, tf } from "../../i18n/t";
 import { ACCENT_LABELS } from "../../state/accentLabels";
+import {
+  type AccountAgent,
+  agentLabel,
+  agentModes,
+  CHAT_CAPABILITIES,
+  hasOwnAccount,
+  isChatAgent,
+  runsProfile,
+} from "../../state/chatAgents";
 import { useReportUnsavedWork } from "../../state/unsavedWork";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { Avatar } from "../Avatar/Avatar";
 import { AvatarField } from "../Avatar/AvatarField";
-import { BotAgentHint, BotAgentSelect, type BotAgents, CodexBotFields } from "../Bots/BotAgent";
+import { AgentBotFields, BotAgentHint, BotAgentSelect, type BotAgents } from "../Bots/BotAgent";
 import { BotAvatar } from "../Bots/BotAvatar";
 import { BotHuesContext } from "../Bots/botHues";
 import { seatProfile } from "../Bots/seatBots";
@@ -305,7 +314,8 @@ export function ProfilesView({
   workspaceId,
   workspaces,
   onPrepared,
-  onCodexRole,
+  roleAgents,
+  onRole,
   initialSelectedId,
   bots,
   onOpenBot,
@@ -345,8 +355,9 @@ export function ProfilesView({
   mcpServersApi?: McpServersApi;
   /** Bot settings' per-server switches. Without it the section is not drawn. */
   mcpOff?: BotMcpOffStore;
-  /** Opens an ordinary, editable Codex chat. Bot authority and model settings stay here. */
-  onCodexRole?(context: string): void;
+  roleAgents?: readonly AccountAgent[];
+  /** Opens an ordinary, editable chat. Bot authority and model settings stay here. */
+  onRole?(agent: AccountAgent, context: string): void;
   /** The prepared session and the identity it is bound to, from the prepare answer itself. */
   onPrepared?(sessionId: string, identity: ProfileSessionIdentity | null): void;
 }): ReactElement {
@@ -487,15 +498,20 @@ export function ProfilesView({
       ? team.bots.find((bot) => bot.profile_id === id && bot.workspace_id === workspaceId)
       : undefined;
   const bot = definition && !newId ? botOf(definition.profile_id) : undefined;
-  const codex = !!(bot && botAgents?.ids?.includes(bot.bot_id));
+  const picked = bot && botAgents?.picked?.get(bot.bot_id);
+  const botAgent = hasOwnAccount(picked) ? picked : null;
+  const initialMode = botAgent
+    ? agentModes(botAgent).find(([key]) => key === CHAT_CAPABILITIES[botAgent].botMode)?.[1]
+    : null;
   const readingAgent = botAgents && !newId && team.state === "loading";
-  const unknownAgent = botAgents && !newId && (team.state === "error" || !botAgents.ids);
-  const showClaude = !codex && !readingAgent && !unknownAgent;
+  const unknownAgent = botAgents && !newId && (team.state === "error" || !botAgents.picked);
+  const showClaude = !botAgent && !readingAgent && !unknownAgent;
   const claudeBot = !!(
     botAgents &&
     bot &&
     showClaude &&
-    definition?.document.runtime.provider === "claude"
+    definition &&
+    runsProfile(definition.document.runtime.provider)
   );
   const providerName = showClaude ? (document?.runtime.provider ?? null) : null;
   const evidenceProfile = definition?.profile_id ?? null;
@@ -532,8 +548,8 @@ export function ProfilesView({
       setEvidencePhase("unknown");
       return;
     }
-    if (providerName !== "claude") {
-      // No adapter evidence exists outside claude; let prepare's own refusal show the blocker.
+    if (!runsProfile(providerName)) {
+      // No adapter evidence exists for this runtime; let prepare's own refusal show the blocker.
       setEvidencePhase("ready");
       return;
     }
@@ -1316,18 +1332,19 @@ export function ProfilesView({
                     name={document.identity.name}
                     disabled={dirty || mutating || !!definition?.archived}
                   />
-                ) : document.runtime.provider === "claude" ? (
+                ) : isChatAgent(document.runtime.provider) ? (
                   <>
-                    <AgentIcon agent="claude" size={14} />
-                    {t("profiles.runtime.claudeCode")}
+                    <AgentIcon agent={document.runtime.provider} size={14} />
+                    {agentLabel(document.runtime.provider)}
                   </>
                 ) : (
                   document.runtime.provider
                 )}
               </dd>
             </div>
-            {codex && botAgents && bot ? (
-              <CodexBotFields
+            {botAgent && botAgents && bot ? (
+              <AgentBotFields
+                agent={botAgent}
                 agents={botAgents}
                 id={bot.bot_id}
                 name={document.identity.name}
@@ -1356,8 +1373,8 @@ export function ProfilesView({
               </div>
             )}
             <div>
-              <dt>{codex ? "Initial permissions" : t("profiles.overview.permissionSetting")}</dt>
-              <dd>{codex ? "Full access" : permissionLabel}</dd>
+              <dt>{botAgent ? "Initial permissions" : t("profiles.overview.permissionSetting")}</dt>
+              <dd>{initialMode ? t(initialMode.name) : permissionLabel}</dd>
             </div>
           </dl>
         )}
@@ -1372,7 +1389,7 @@ export function ProfilesView({
           <p className="bot-agent-hint">{profileDefaultHelp(defaultModel, modelsForField)}</p>
         )}
         {botAgents && bot && !unknownAgent && (
-          <BotAgentHint agents={botAgents} codex={codex} claudeProfile={claudeBot} />
+          <BotAgentHint agents={botAgents} ids={[bot.bot_id]} claudeProfile={claudeBot} />
         )}
         {botAgents &&
           definition &&
@@ -1570,10 +1587,8 @@ export function ProfilesView({
                 const runtime =
                   readingAgent || unknownAgent
                     ? null
-                    : row && botAgents?.ids
-                      ? botAgents.ids.includes(row.bot_id)
-                        ? "Codex"
-                        : "Claude Code"
+                    : row && botAgents?.picked
+                      ? agentLabel(botAgents.picked.get(row.bot_id) ?? "claude")
                       : profile.runtime.provider;
                 return (
                   <button
@@ -1877,10 +1892,10 @@ export function ProfilesView({
                       />
                     )}
                   </Field>
-                  {botSettings && (showClaude || codex) ? (
+                  {botSettings && (showClaude || botAgent) ? (
                     <p className="profiles-note" role="note">
-                      {codex
-                        ? "Codex receives these instructions when a new Bot chat starts."
+                      {botAgent
+                        ? tf("chat.agent.bot.instructions", { agent: agentLabel(botAgent) })
                         : t("profiles.botMemoryRule")}
                     </p>
                   ) : null}
@@ -1889,15 +1904,15 @@ export function ProfilesView({
                   <fieldset disabled={mutating || Boolean(definition?.archived)}>
                     <legend>{claudeBot ? "Permissions" : t("profiles.modelPermissions")}</legend>
                     <p className="profile-runtime-line">
-                      {document.runtime.provider === "claude" ? (
-                        <AgentIcon agent="claude" size={16} />
+                      {isChatAgent(document.runtime.provider) ? (
+                        <AgentIcon agent={document.runtime.provider} size={16} />
                       ) : null}
                       {t("profiles.runtime.runsOn")}:{" "}
-                      {document.runtime.provider === "claude"
-                        ? t("profiles.runtime.claudeCode")
+                      {isChatAgent(document.runtime.provider)
+                        ? agentLabel(document.runtime.provider)
                         : document.runtime.provider}
                     </p>
-                    {document.runtime.provider !== "claude" ? (
+                    {!runsProfile(document.runtime.provider) ? (
                       <button
                         type="button"
                         className="btn alt sm"
@@ -2080,32 +2095,32 @@ export function ProfilesView({
                 </button>
                 {!runtimeStatus && mutationError ? <p role="alert">{mutationError}</p> : null}
               </form>
-              {botSettings && onCodexRole && definition && !newId ? (
-                <details className="profile-codex-role">
-                  <summary>
-                    <AgentIcon agent="codex" size={16} /> Use this role in Codex
-                  </summary>
-                  <p>
-                    Copy the saved name, purpose and instructions to a separate Codex chat. The
-                    Bot's agent stays the same.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn alt sm"
-                    disabled={dirty || definition.archived || mutating}
-                    onClick={() => {
-                      const { identity, instructions } = definition.document;
-                      onCodexRole(
-                        [`Role: ${identity.name}`, identity.purpose, instructions]
-                          .filter(Boolean)
-                          .join("\n\n"),
-                      );
-                    }}
-                  >
-                    Open Codex chat
-                  </button>
-                </details>
-              ) : null}
+              {botSettings && onRole && definition && !newId
+                ? roleAgents?.map((agent) => (
+                    <details key={agent} className="profile-agent-role">
+                      <summary>
+                        <AgentIcon agent={agent} size={16} /> {t(`chat.agent.bot.role.${agent}`)}
+                      </summary>
+                      <p>{tf("chat.agent.bot.copy", { agent: agentLabel(agent) })}</p>
+                      <button
+                        type="button"
+                        className="btn alt sm"
+                        disabled={dirty || definition.archived || mutating}
+                        onClick={() => {
+                          const { identity, instructions } = definition.document;
+                          onRole(
+                            agent,
+                            [`Role: ${identity.name}`, identity.purpose, instructions]
+                              .filter(Boolean)
+                              .join("\n\n"),
+                          );
+                        }}
+                      >
+                        {t(`chat.agent.bot.open.${agent}`)}
+                      </button>
+                    </details>
+                  ))
+                : null}
 
               {!botSettings || definition ? (
                 <details className="profile-advanced">
@@ -2235,10 +2250,9 @@ export function ProfilesView({
                   <h3>{t("profiles.tryChat")}</h3>
                   <p>
                     {tf("profiles.savedRuntimeLine", {
-                      provider:
-                        definition.document.runtime.provider === "claude"
-                          ? t("profiles.runtime.claudeCode")
-                          : definition.document.runtime.provider,
+                      provider: isChatAgent(definition.document.runtime.provider)
+                        ? agentLabel(definition.document.runtime.provider)
+                        : definition.document.runtime.provider,
                       model: definition.document.runtime.model
                         ? modelText(definition.document.runtime.model)
                         : t("profiles.model.appDefault"),

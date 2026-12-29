@@ -31,31 +31,42 @@ from tests.drivers.agents import (
     CodexBotAgent,
     Gap,
     Run,
+    Tool,
     Turn,
 )
+from tests.drivers.test_claude_app_tools import CARD, TASK, Tools, ask_first
+from viki_agent.decision_loop.chat_watch import _EDITS, _SHELLS
 from viki_agent.drivers import base
 from viki_agent.drivers.base import (
     AgentDriver,
     ChatProvider,
     PermissionAnswer,
+    PermissionDetailsDriver,
+    QuestionAnswer,
     SendError,
     StartError,
     SteerDriver,
     SteerRefused,
 )
+from viki_agent.drivers.roster import provider
 from viki_agent.events import (
     AgentProvider,
     Error,
     PermissionRequested,
+    Question,
+    QuestionAsked,
+    QuestionOption,
     RateLimit,
     RequestAnswered,
     RequestCancelled,
     SteerEnded,
     TextDelta,
     TextDone,
+    ToolStarted,
     TurnDone,
     TurnStarted,
 )
+from viki_agent.messaging.bot_taint import taint_source
 from viki_agent.turn_input import TurnInput
 
 HANG_GUARD_S = 30  # ends a test that hangs; no test waits this long for real work
@@ -69,9 +80,12 @@ def agent(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_p
     return request.param(monkeypatch, tmp_path)
 
 
+def only(agents: list[type[Agent]]) -> pytest.MarkDecorator:
+    return pytest.mark.parametrize("agent", agents, ids=lambda agent: agent.__name__, indirect=True)
+
+
 def offering(what: Gap) -> pytest.MarkDecorator:
-    able = [agent for agent in KINDS if what not in agent.gaps]
-    return pytest.mark.parametrize("agent", able, ids=lambda agent: agent.__name__, indirect=True)
+    return only([agent for agent in KINDS if what not in agent.gaps])
 
 
 @asynccontextmanager
@@ -124,6 +138,109 @@ def keeps_promises(run: Run) -> None:
 
 def test_every_chat_provider_is_held_to_this() -> None:
     assert [agent.name for agent in AGENTS] == list(get_args(AgentProvider))
+    for agent in AGENTS:
+        assert agent in KINDS
+        if provider(agent.name).bots:
+            assert any(kind.name == agent.name and kind not in AGENTS for kind in KINDS)
+    for kind in KINDS:
+        assert all(reason.strip() for reason in kind.gaps.values())
+
+
+@offering("question")
+async def test_a_question_waits_for_one_answer_and_the_agent_hears_it(agent: Agent) -> None:
+    question = Question(
+        header="Format",
+        question="Which format?",
+        options=[
+            QuestionOption(label="Text", description="Plain text"),
+            QuestionOption(label="Markdown", description="With headings"),
+        ],
+    )
+    turn = Turn(question=question)
+    async with chatting(agent, turn) as run:
+        assert isinstance(run.driver, PermissionDetailsDriver)
+        await run.send("Export the note")
+        card = await run.until(QuestionAsked)
+        assert card.questions == [question]
+        key = card.tool_use_id
+        assert run.driver.busy and run.driver.pending() == [key]
+        details = run.driver.permission_details(key)
+        assert details
+        (native,) = details["input"]["questions"]
+        for field, expected in turn.question_input().items():
+            assert native[field] == expected
+        answer = QuestionAnswer(answers={question.question: "Markdown"})
+        assert not run.driver.respond("another card", answer)
+        assert run.driver.permission_details(key) == details
+        assert run.driver.respond(key, answer)
+        assert not run.driver.respond(key, QuestionAnswer(answers={question.question: "Text"}))
+        assert run.driver.permission_details(key) is None
+        assert (await run.until(TurnDone)).status == "success"
+        assert run.of(QuestionAsked) == [card] and not run.of(PermissionRequested)
+        assert run.of(RequestAnswered) == [RequestAnswered(tool_use_id=key)]
+        assert not run.of(RequestCancelled)
+        assert run.heard("choice") == ["Markdown"]
+
+
+@only([agent for agent in AGENTS if provider(agent.name).app_tools])  # a Bot gets none
+@pytest.mark.parametrize("allow", [True, False])
+async def test_an_app_tool_call_reaches_the_app_and_asks_on_a_card(
+    agent: Agent, allow: bool
+) -> None:
+    tools = Tools(ask_first)
+    async with chatting(agent, Turn(calls="hand_over"), tools=tools) as run:
+        await run.send("Hand over the tests")
+        card = await run.until(PermissionRequested)
+        (call,) = tools.calls
+        assert (call.name, call.arguments) == ("hand_over", TASK)
+        assert card.from_app and card.tool_use_id == call.call_id
+        assert (card.tool, card.summary, card.question) == (CARD.label, CARD.text, CARD.question)
+        assert run.driver.pending() == [call.call_id] and not run.heard("result")
+        assert run.driver.respond(call.call_id, PermissionAnswer(allow=allow))
+        assert not run.driver.respond(call.call_id, PermissionAnswer(allow=not allow))
+        assert (await run.until(TurnDone)).status == "success"
+        assert run.of(PermissionRequested) == [card] and tools.calls == [call]
+        assert run.of(RequestAnswered) == [RequestAnswered(tool_use_id=call.call_id)]
+        assert run.heard("result") == [("allowed" if allow else "declined", allow)]
+
+
+@only([agent for agent in KINDS if provider(agent.name).pins_folders])
+async def test_nothing_is_sent_once_the_folders_have_changed(agent: Agent) -> None:
+    changed = False
+    checks: list[bool] = []
+
+    async def check_roots() -> tuple[Path, ...]:
+        checks.append(changed)
+        if changed:
+            raise StartError("bad_request", "The folders changed.")
+        return ()
+
+    async with chatting(agent, Turn(), check_roots=check_roots) as run:
+        assert checks
+        before = list(run.received)
+        changed = True
+        with pytest.raises(SendError) as refused:
+            await run.send("File the note")
+        assert checks[-1] and refused.value.unsent and not run.driver.busy
+        assert run.received == before and not run.heard("prompt")
+
+
+@pytest.mark.parametrize("tool", get_args(Tool))
+async def test_a_tool_has_a_name_the_app_acts_on(agent: Agent, tool: Tool) -> None:
+    async with chatting(agent, Turn(uses=tool)) as run:
+        await run.send("Check the note")
+        assert (await run.until(TurnDone)).status == "success"
+        (started,) = run.of(ToolStarted)
+        name = started.tool
+        match tool:
+            case "command":
+                assert name in _SHELLS
+            case "edit":
+                assert name in _EDITS
+            case "web":
+                assert taint_source(name) == "web"
+            case "MCP":
+                assert name == "MCP" or taint_source(name) == "mcp"
 
 
 @pytest.mark.parametrize("start", ["new", "saved"])
@@ -367,6 +484,7 @@ async def test_a_message_to_a_working_agent_joins_its_turn_or_is_refused(
         assert (await run.until(TurnDone)).status == "success"
         assert run.of(SteerEnded) == ended and isinstance(run.events[-1], TurnDone)
         assert run.heard("prompt") == ["Review the plan", "Check the dates too"]
+        assert run.heard("targets turn") == [provider(agent.name).steers_by_turn]
 
 
 @offering("copy")

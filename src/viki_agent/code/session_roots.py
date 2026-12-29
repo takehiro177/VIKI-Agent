@@ -441,7 +441,7 @@ class SessionRoots:
         is skipped, with its work-home folder."""
         return await asyncio.to_thread(self._folders, session_id)
 
-    async def codex_folders(self, session_id: str) -> tuple[Path, ...]:
+    async def pinned_folders(self, session_id: str) -> tuple[Path, ...]:
         """Only the additional roots validated for this chat or the launch's shared folders."""
         paths = await asyncio.to_thread(self.beside, session_id)
         if await asyncio.to_thread(self._store.get_session_root, session_id) is not None:

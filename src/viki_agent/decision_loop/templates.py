@@ -855,7 +855,7 @@ _CHAT_WAITING_WHAT: Mapping[str, str] = {
     "plan": "A plan has waited {} for your approval.",
     "question": "A question has waited {} for your answer.",
 }
-_CHAT_WAITING_WHY = "Claude Code pauses that chat until you answer."
+_CHAT_WAITING_WHY = "That chat is paused until you answer."
 _SEND_UNCERTAIN_SENTENCES = (
     "A message you sent may not have arrived.",
     "Check the chat before resending. Find the message in Send history.",

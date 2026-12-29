@@ -312,6 +312,9 @@ While the chat's agent waits, the chat reads "Waiting for Codex" or "Waiting for
 you write in the chat then, the wait ends and the agent reads your message first. The other agent
 goes on working.
 
+When the work fails or stops at a usage limit, the chat's agent also reads the last error the other
+chat showed. VIKI Agent keeps that error only until it closes.
+
 If the reply ends before the other agent does, the result comes back by itself. A line in the chat
 names the work that ended, then the chat's agent reads the result and answers. That reply uses your
 plan like any other. The result waits on the card instead, with **Give to this chat**, when:
@@ -346,6 +349,9 @@ mode no wider than the asking chat's, and never in **Full access**. For example,
 **Manual** starts Codex in **Ask for approval**, and a Codex chat in **Ask for approval** starts
 Claude Code in **Manual**, whatever the setting says. Codex can edit files in the folder in each of
 its modes, as in a chat of its own. From a chat in **Plan**, only Claude Code can take work.
+In **Auto** or **Approve for me**, the other agent can push commits or change GitHub without you
+seeing it first. It is told to do so only when the task asks for it. Protect important branches on
+GitHub.
 
 - **Where it works:** in your chat's folder, at the same time as the chat. It can change what the
   chat can. For a chat that runs in your vault, that includes the projects with **Share with vault
@@ -844,7 +850,7 @@ A Bot's own servers are added and removed in **Bot settings › MCP servers** on
 
 ### Ask a chat to change settings
 
-A chat you opened in the VIKI Agent window can change your settings and manage your routines, Bots
+A Claude Code chat you opened in the VIKI Agent window can change your settings and manage your routines, Bots
 and Bot profiles when you ask it to, by running its own command. It can:
 
 - read status and settings, and change settings;
@@ -1583,7 +1589,8 @@ nothing unless noted:
 - **The merge could not be aborted.**
 - **A Bot's copy changes only through its Bot.**
 
-A chat can read and change the same state with `viki-agent` commands:
+A Claude Code chat you opened in the VIKI Agent window can read and change the same state
+with these `viki-agent` commands.
 
 ```text
 viki-agent project health <slug> | project fetch <slug>
@@ -2066,8 +2073,10 @@ project list` shows them.
   - Claude Code workers use Manual for **Ask** and auto mode for **Auto**.
   - Codex workers can edit their worktree in both modes. **Ask** sends approval requests
     to you. **Auto** lets Codex review them. Workers don't inherit **Full access**.
-    If Codex starts reviewing a command the push guard refuses, VIKI Agent asks Codex
-    to stop the turn. [Worker safeguards](security.md#worker-chats) differ by agent.
+  - A worker has the rights of the chat that asked. It runs in **Auto** only while that chat is in
+    **Auto** too. From a chat in another mode, it starts as under **Ask**. In **Auto** it can push
+    commits or change GitHub without you seeing it first, so protect important branches on GitHub.
+    [Worker safeguards](security.md#worker-chats) differ by agent.
   - Open **Decision › Running chats** to open or stop a worker. **Stop all** ends them all.
     Both also end the agents and commands a worker left running in the background, which closes
     its chat. You can open it again.
@@ -2080,8 +2089,9 @@ project list` shows them.
   version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
   actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
   cards with recorded runs approved. Version 57 records work a chat hands to another agent, 58
-  the parts of a chat whose agent changed, 59 which handed-over chats only read a copy, and 60 card
-  proof. Checks made before version 60 have no recorded proof, so review those cards yourself. An
+  the parts of a chat whose agent changed, 59 which handed-over chats only read a copy, 60 card
+  proof, and 61 one table for the chats of every agent with its own sign-in.
+  Checks made before version 60 have no recorded proof, so review those cards yourself. An
   upgrade from 57 leaves `app.sqlite3.v57-backup-<id>.sqlite3`. An older VIKI Agent refuses a
   newer database. Restoring the backup loses changes made since the upgrade.
 - Going back to a version before schema 49 also drops every worker's record. Don't reopen worker

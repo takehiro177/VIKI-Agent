@@ -130,7 +130,7 @@ export const catalog = defineCatalog({
       "Paused after 24 Bot turns. Review the log and send a message to continue.",
     "bots.thread.failed":
       "The thread paused because a Bot or send could not be confirmed. Open its chat to review the result and any saved draft before continuing.",
-    "bots.thread.codexImages":
+    "bots.thread.text_only.codex":
       "Codex can't receive images in this thread. Remove the images or choose a Bot that uses Claude Code to go first.",
     "bots.thread.contextChanged":
       "Thread paused because the active vault or app availability changed.",
@@ -360,7 +360,7 @@ export const catalog = defineCatalog({
       "From {scanned} of {total} chats: the rest are too large to read now.",
     "bots.files.partial.scan_budget.one":
       "From {scanned} of {total} chat: the rest is too large to read now.",
-    "bots.files.partial.codex_chats": "Files written in Codex chats are not listed.",
+    "bots.files.partial.agent_chats": "Files written in {agents} chats are not listed.",
     "bots.files.partial.chat_cap": "From the main chat and the newest 50 threads.",
     "bots.files.partial.file_budget": "Long chats were read from their newest part only.",
     "bots.files.partial.row_cap": "The newest 100 files.",

@@ -421,6 +421,8 @@ def _entry(view: HandoverView, text: str, *, more: bool) -> dict[str, Any]:
         entry["minutes"] = minutes
     if until := clock_time(view.resets_at):
         entry["resets_at"] = until
+    if view.reason:
+        entry["reason"] = view.reason
     return {**entry, "result": text, "more": more}
 
 

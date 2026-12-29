@@ -184,6 +184,7 @@ def test_one_row_per_file_with_its_newest_write_and_the_summed_count(
         ],
         "state": "ready",
         "reason": "",
+        "agents": [],
         "scanned": 2,
         "total": 2,
     }
@@ -318,7 +319,7 @@ def test_the_reason_is_the_first_that_applies(
     service: bots.BotService, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """cancelled, time_budget, scan_budget, chat_cap, file_budget, row_cap, response_budget,
-    read_failed, codex_chats."""
+    read_failed, agent_chats."""
     bot = _bot(service)
     threads = [_thread(service, bot) for _ in range(2)]
     writes = [_write(f"m{n}", VAULT / f"f{n:03d}.md", n) for n in range(FILES_LIMIT + 1)]
@@ -355,6 +356,7 @@ def test_the_reason_is_the_first_that_applies(
         "files": [],
         "state": "partial",
         "reason": "cancelled",
+        "agents": [],
         "scanned": 0,
         "total": 2,
     }
@@ -409,19 +411,41 @@ def test_a_codex_chat_is_left_out_and_named(
     _put(home, bot["chat_session_id"], _write("m1", VAULT / "a.md", 1), root=VAULT)
     with service.store._connection(write=True) as connection:  # noqa: SLF001
         connection.execute(
-            "INSERT INTO codex_sessions(session_id,scope,rooted,created_at) VALUES (?,?,0,?)",
+            "INSERT INTO provider_sessions(session_id,provider,scope,rooted,created_at) "
+            "VALUES (?,'codex',?,0,?)",
             (thread, "0" * 64, _at(1)),
         )
 
     answer = _files(service, bot, home).read(bot["bot_id"])
 
     assert [row["path"] for row in answer["files"]] == ["a.md"]
-    assert (answer["state"], answer["reason"]) == ("partial", "codex_chats")
+    assert (answer["state"], answer["reason"]) == ("partial", "agent_chats")
+    assert answer["agents"] == ["codex"]
     assert (answer["scanned"], answer["total"]) == (1, 1)
 
     # It is always true of this Bot, so a chat that cannot be read is told first.
     monkeypatch.setattr(catalog_module, "_stat_for_read", lambda _path: "unreadable")
-    assert _files(service, bot, home).read(bot["bot_id"])["reason"] == "read_failed"
+    failed = _files(service, bot, home).read(bot["bot_id"])
+    assert failed["reason"] == "read_failed"
+    assert failed["agents"] == ["codex"]
+
+
+def test_a_cancelled_scan_still_names_each_excluded_agent_once(
+    service: bots.BotService, home: Path
+) -> None:
+    bot = _bot(service)
+    threads = [_thread(service, bot) for _ in range(2)]
+    with service.store._connection(write=True) as connection:  # noqa: SLF001
+        connection.executemany(
+            "INSERT INTO provider_sessions(session_id,provider,scope,rooted,created_at) "
+            "VALUES (?,'codex',?,0,?)",
+            [(thread, "0" * 64, _at(1)) for thread in threads],
+        )
+
+    answer = _files(service, bot, home).read(bot["bot_id"], lambda: True)
+    assert answer["reason"] == "cancelled"
+    assert answer["agents"] == ["codex"]
+    assert (answer["scanned"], answer["total"]) == (0, 1)
 
 
 def test_more_threads_than_listed_says_chat_cap(
@@ -448,6 +472,7 @@ def test_an_unprepared_main_chat_is_skipped_and_the_answer_is_ready(
         "files": [],
         "state": "ready",
         "reason": "",
+        "agents": [],
         "scanned": 0,
         "total": 1,
     }

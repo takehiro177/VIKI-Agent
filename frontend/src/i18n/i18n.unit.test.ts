@@ -279,7 +279,8 @@ describe("a counted noun has a singular row", () => {
     "vault.count.at_least",
     // Every button shows eight topics first, so the total is nine or more.
     "decision_page.data.topics.show_all",
-    // {agent} is a name, not a count.
+    // These placeholders name agents.
+    "bots.files.partial.agent_chats",
     "chat.agent.send.text_only",
   ];
 

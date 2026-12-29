@@ -1,6 +1,7 @@
 /** Bounded client for provider evidence and profile draft preparation. */
 
 import type { Accent, Shape } from "../../components/Avatar/identity";
+import { runsProfile } from "../../state/chatAgents";
 import { boundedJson } from "../boundedResponse";
 import { ACCENTS, SHAPES } from "./profileApi";
 import { createCatalogCache } from "./providerCatalogCache";
@@ -356,6 +357,11 @@ function codeCopy(value: unknown): boolean {
       nullableText(value.branch, 512))
   );
 }
+function validEffort(runtime: string, effort: unknown): boolean {
+  return runsProfile(runtime)
+    ? text(effort, 16)
+    : text(effort, 512) && Array.from(effort).length <= 128;
+}
 function preview(
   value: unknown,
   status: number,
@@ -413,8 +419,7 @@ function preview(
     !HEX.test(value.capability_key) ||
     !exact(value.prefs, ["mode", "effort", "model"]) ||
     !text(value.prefs.mode, 64) ||
-    !text(value.prefs.effort, value.runtime === "codex" ? 512 : 16) ||
-    (value.runtime === "codex" && Array.from(value.prefs.effort).length > 128) ||
+    !validEffort(value.runtime, value.prefs.effort) ||
     !nullableText(value.prefs.model, MAX_PREFS_MODEL) ||
     !exact(value.draft, ["key", "revision", "text", "saved_at", "attachments"]) ||
     value.draft.key !== value.session_id ||

@@ -50,7 +50,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Never
+from typing import Any, Literal
 
 import anyio
 from anyio.to_thread import run_sync
@@ -91,7 +91,8 @@ from viki_agent.app.settings import (
     McpOff,
     SettingsError,
     SettingsService,
-    codex_bots,
+    bot_agent_models,
+    bot_agents,
     proof_commands,
 )
 from viki_agent.app.settings_api import settings_routes
@@ -159,7 +160,7 @@ from viki_agent.code.terminal_socket import TerminalSocket
 from viki_agent.code.terminals import TerminalService
 from viki_agent.code.worker_chats import (
     MSG_WORKERS_UNAVAILABLE,
-    CodexWorkers,
+    AgentWorkers,
     WorkerChats,
     worker_row,
     worker_sessions,
@@ -185,7 +186,6 @@ from viki_agent.conversations.chat_archives import ConversationArchiveService
 from viki_agent.conversations.chat_archives_api import conversation_archive_routes
 from viki_agent.conversations.chat_parts import ChatLabels, ChatParts
 from viki_agent.conversations.chat_reader import ChatReader
-from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.command_api import command_routes
 from viki_agent.conversations.command_runtime import CommandRunner, storage_call
 from viki_agent.conversations.commands import (
@@ -246,15 +246,15 @@ from viki_agent.decision_loop.stats import DecisionLoopStats
 from viki_agent.decision_loop.store import DecisionLoopStore
 from viki_agent.decision_loop.vault_look import VaultLookReader
 from viki_agent.domain import CanonicalRoot, Capabilities, StorageReadiness, Workspace
-from viki_agent.drivers.account import AccountUsage, AskedAccount
+from viki_agent.drivers.account import AccountUsage, AskedAccount, valid_reasoning_effort
 from viki_agent.drivers.base import ChatProvider, SessionTargetUnavailable, StartError, StartFacts
 from viki_agent.drivers.claude.account import ClaudeAccount
 from viki_agent.drivers.claude.chats import ClaudeChats
 from viki_agent.drivers.claude.control import Launch
-from viki_agent.drivers.codex.chats import CodexChats
-from viki_agent.drivers.codex.transport import valid_reasoning_effort
+from viki_agent.drivers.own_chats import OwnServices
 from viki_agent.drivers.provider import CHAT_AGENTS
 from viki_agent.drivers.roster import provider as provider_record
+from viki_agent.drivers.setup import provider_chats
 from viki_agent.events import (
     OtherSession,
     SearchResult,
@@ -284,7 +284,7 @@ from viki_agent.messaging.bot_threads import BotThreadService
 from viki_agent.messaging.bot_usage import BotUsage
 from viki_agent.messaging.bot_usage_api import UsageViews, bot_usage_routes, turn_end_capture
 from viki_agent.messaging.bot_usage_report import Names
-from viki_agent.messaging.bots import BotError, BotService, unchecked_codex
+from viki_agent.messaging.bots import BotError, BotService, unchecked_bots
 from viki_agent.messaging.bots_api import bot_routes
 from viki_agent.messaging.card_run_watch import CardRunWatch
 from viki_agent.messaging.discord_channel import DiscordChannel
@@ -591,12 +591,6 @@ def _log_dropped(raw: Any) -> None:
     # a bad message from killing the socket.
     shown = type_ if isinstance(type_, str) and type_ in events.CLIENT_MESSAGES else "?"
     logger.warning("dropped invalid client message: type=%s", shown)
-
-
-def _refuse_unbranched(provider: Never) -> Never:
-    """The end of a branch per provider. A new provider fails the type check at the call, and an
-    app built without its branch answers the window that the chat is unavailable."""
-    raise SessionTargetUnavailable
 
 
 def existing_session_source(
@@ -1103,9 +1097,6 @@ def create_app(
     magpie = Magpie(config.data_dir, host=window_host, opener=opener)
     supplied_accounts = dict(provider_accounts or {})
     enabled_accounts = supplied_accounts if workspaces is not None else {}
-    codex_account = enabled_accounts.get("codex")
-    codex_enabled = codex_account is not None
-    codex_history = CodexConversations(config.data_dir)
     hub = _VaultHub(live=lambda: [actor.session_id for actor in manager.live()])
     background: set[asyncio.Task[None]] = set()
     # Bot learning (ADR-087, ADR-088): built with the vault services below, when there are any.
@@ -1265,35 +1256,36 @@ def create_app(
         inspector=lambda: native_inspector,
         personal=lambda: native_home,
     )
-    codex_chats = (
-        CodexChats(
-            manager,
-            codex_history,
-            scope,
-            home=config.data_dir / "codex",
-            login=codex_account,
-            workspaces=workspaces,
-            settings=settings,
-            launch_root=lambda service: launch_root(service),
-            roots=lambda: session_roots,
-            projects=lambda: project_service,
-            workers=lambda: worker_chats,
-            profiles=lambda: profile_launch,
-        )
-        if codex_account is not None and workspaces is not None
-        else None
-    )
+
+    def build_chat_providers() -> dict[events.AgentProvider, ChatProvider]:
+        chat_providers: dict[events.AgentProvider, ChatProvider] = {"claude": claude_chats}
+        if workspaces is not None:
+            for agent, login in enabled_accounts.items():
+                services = OwnServices(
+                    manager=manager,
+                    scope=scope,
+                    data_dir=config.data_dir,
+                    login=login,
+                    workspaces=workspaces,
+                    settings=settings,
+                    launch_root=lambda service, chat: launch_root(service, chat),
+                    roots=lambda: session_roots,
+                    projects=lambda: project_service,
+                    workers=lambda: worker_chats,
+                    profiles=lambda: profile_launch,
+                )
+                adapter = provider_chats(agent, services)
+                if adapter is not None:
+                    chat_providers[agent] = adapter
+        return chat_providers
+
+    chat_providers = build_chat_providers()
 
     def chats_of(agent: events.AgentProvider) -> ChatProvider:
-        match agent:
-            case "claude":
-                return claude_chats
-            case "codex":
-                if codex_chats is None:
-                    raise SessionTargetUnavailable
-                return codex_chats
-            case _:
-                _refuse_unbranched(agent)
+        chats = chat_providers.get(agent)
+        if chats is None:
+            raise SessionTargetUnavailable
+        return chats
 
     def available_chats() -> Iterator[ChatProvider]:
         for agent in CHAT_AGENTS:
@@ -1306,16 +1298,20 @@ def create_app(
 
     def with_history(sessions: set[str]) -> set[str]:
         """Those a chat can go on in, asked in a worker thread: one that had a turn in this launch,
-        or whose history its agent keeps. Without Codex its chats are not listed either."""
+        or whose history its agent keeps. A disabled agent's chats are not listed either."""
         store = manager.app_state.store
         found = {sid for sid in sessions if (held := manager.get(sid)) is not None and held.turns}
         claude: list[str] = []
         with store.shared_read():
             for session_id in sessions - found:
-                binding = store.codex_session(session_id)
+                binding = store.provider_session(session_id)
                 if binding is None:
                     claude.append(session_id)
-                elif codex_enabled and binding["scope"] == scope and binding["thread_id"]:
+                elif (
+                    binding["provider"] in enabled_accounts
+                    and binding["scope"] == scope
+                    and binding["thread_id"]
+                ):
                     found.add(session_id)
         return found | {sid for sid, path in catalog.paths_for(claude).items() if path.is_file()}
 
@@ -2398,11 +2394,11 @@ def create_app(
             )
         return Response(body, status_code=200, media_type="application/json")
 
-    def launch_root(workspace_service: WorkspaceService) -> Path:
+    def launch_root(workspace_service: WorkspaceService, chat: str = "This chat") -> Path:
         active = workspace_service.resolve_active()
         workspace = active.workspace
         if active.cwd != vault:
-            raise StartError("bad_request", "This Codex chat's folder has changed.")
+            raise StartError("bad_request", f"{chat}'s folder has changed.")
         try:
             if active.chat_only:
                 protection.require_private_directory(active.cwd)
@@ -2419,7 +2415,7 @@ def create_app(
                     return active.cwd
         except OSError, ProtectionError, WorkspaceError:
             pass
-        raise StartError("bad_request", "This Codex chat's folder is unavailable.")
+        raise StartError("bad_request", f"{chat}'s folder is unavailable.")
 
     async def _actor_for(
         session_id: str,
@@ -2447,8 +2443,8 @@ def create_app(
                     raise SessionTargetUnavailable
                 return await attach(functools.partial(chats_of(owner).attach, session_id))
         chats = chats_of(provider or "claude")
-        # Only Claude Code keeps a chat this app holds no binding for.
-        unbound = provider in (None, "claude")
+        # An agent with its own account needs a binding to reopen a chat.
+        unbound = provider is None or not provider_record(provider).own_account
         if existing_only and not unbound:
             raise SessionTargetUnavailable
         if existing_only:
@@ -2527,9 +2523,9 @@ def create_app(
             require_private_store(manager.app_state.store)
             manager.app_state.store.get_settings()  # prove the admitted store still answers
             if workspaces is not None:
-                row = manager.app_state.store.codex_session(session_id)
+                row = manager.app_state.store.provider_session(session_id)
                 if row is not None:
-                    if row["scope"] != scope:
+                    if row["provider"] not in enabled_accounts or row["scope"] != scope:
                         raise SessionTargetUnavailable
                     return
             existing_session_source(manager.app_state.store, catalog, profile_launch, session_id)
@@ -2668,7 +2664,8 @@ def create_app(
                 if exc.code == "conflict":
                     refuse("unavailable")
                     return
-                if msg.get("provider") == "codex":
+                named = msg.get("provider")
+                if named is not None and provider_record(named).own_account:
                     refuse("storage_unavailable")
                     return
                 if expected_model is not MODEL_UNSPECIFIED:
@@ -3771,8 +3768,8 @@ def create_app(
             raise AgentChangeError("unavailable", 503, "Storage isn't available.")
         return await storage_report.answer()
 
-    async def codex_worker_ready() -> bool:
-        return codex_account is not None and (await codex_account.status()).state == "ready"
+    async def worker_ready(account: AskedAccount) -> bool:
+        return (await account.status()).state == "ready"
 
     async def worker_history(session_id: str) -> HistoryPage:
         # The agent route verifies parent ownership before asking for a transcript.
@@ -4054,7 +4051,7 @@ def create_app(
             manager.app_state.store,
             workspaces,
             exists=lambda sid: (
-                catalog.exists(sid) or manager.app_state.store.codex_session(sid) is not None
+                catalog.exists(sid) or manager.app_state.store.provider_of(sid) is not None
             ),
             actor=manager.get,
             ticked=settings.workspace_ids if settings is not None else tuple,
@@ -4355,9 +4352,10 @@ def create_app(
                     document = settings.read()
                     if document.document.read_only:
                         raise CodeError("auto_off")
-                    picks = codex_bots(document.effective["bots.codex"])
+                    picks = bot_agents(document.effective["bots.agents"])
+                    models = bot_agent_models(document.effective["bots.agent_models"])
                     with manager.app_state.store._connection() as connection:
-                        if picks is None or unchecked_codex(connection, vault_id):
+                        if picks is None or models is None or unchecked_bots(connection, vault_id):
                             raise CodeError("unguarded")
                     policy = proof_commands(document.effective["bots.proof_commands"]).get(
                         folder_id
@@ -4737,6 +4735,11 @@ def create_app(
                 notify=landing_changed,
             )
         if worktree_service is not None and settings is not None:
+            worker_agents: dict[events.AgentProvider, AgentWorkers | None] = {"claude": None}
+            for agent, service in enabled_accounts.items():
+                worker_agents[agent] = AgentWorkers(
+                    agent, scope, functools.partial(worker_ready, service), chats_of(agent).attach
+                )
             worker_chats = WorkerChats(
                 manager.app_state.store,
                 workspaces,
@@ -4747,9 +4750,7 @@ def create_app(
                 settings,
                 config.data_dir,
                 exists=catalog.exists,
-                codex=CodexWorkers(scope, codex_worker_ready, codex_chats.attach_row)
-                if codex_chats is not None
-                else None,
+                agents=worker_agents,
                 claude_homes=claude_homes,
                 account_of=account_of,
                 copies=review_folders,

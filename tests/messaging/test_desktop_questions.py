@@ -205,8 +205,8 @@ async def test_codex_desktop_question_is_relayed_and_the_pick_reaches_the_server
         ],
         tmp_path,
     )
-    binding = rig.state.store.create_codex_session(
-        str(uuid.uuid4()), draft_scope(tmp_path), None, "2000-01-01"
+    binding = rig.state.store.create_provider_session(
+        "codex", str(uuid.uuid4()), draft_scope(tmp_path), None, "2000-01-01", mode="full_access"
     )
 
     async def root(_sid: str) -> Path:

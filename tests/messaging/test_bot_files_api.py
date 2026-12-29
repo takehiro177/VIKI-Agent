@@ -41,6 +41,7 @@ def _answer(bot_id: str) -> dict[str, Any]:
         ],
         "state": "ready",
         "reason": "",
+        "agents": [],
         "scanned": 1,
         "total": 1,
     }
@@ -111,7 +112,15 @@ def test_files_route_is_private_and_answers_the_callables_body_exactly(service: 
         response = client.get(path, headers={**BEARER, "Origin": ORIGIN})
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     assert response.json() == body
-    assert list(response.json()) == ["bot_id", "files", "state", "reason", "scanned", "total"]
+    assert list(response.json()) == [
+        "bot_id",
+        "files",
+        "state",
+        "reason",
+        "agents",
+        "scanned",
+        "total",
+    ]
     assert seen.calls == [(rig.bot["bot_id"], False)]
     assert rig.prepare_calls == 0 and rig.inspected == []
 

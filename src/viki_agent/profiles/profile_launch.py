@@ -18,8 +18,8 @@ from viki_agent.app.settings import (
     SettingsError,
     SettingsService,
     auto_project_ids,
-    codex_bot_models,
-    codex_bots,
+    bot_agent_models,
+    bot_agents,
     vault_switched_off,
 )
 from viki_agent.conversations.drafts import (
@@ -32,7 +32,8 @@ from viki_agent.conversations.drafts import (
 )
 from viki_agent.domain import CARD_VAULT_POLICIES, ProviderReadiness, Workspace
 from viki_agent.drivers.base import StartFacts
-from viki_agent.drivers.codex import CODEX_MODES
+from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import PROVIDERS, lookup, provider
 from viki_agent.llm.connections import PREFIX, ConnectionError, Connections
 from viki_agent.messaging import bot_memory_rule, bot_team
 from viki_agent.messaging.bot_memory import app_memory_directory, memory_ref, write_settings
@@ -67,12 +68,12 @@ from viki_agent.profiles.service import (
     _one,
     _revision,
 )
-from viki_agent.state import CODEX_BOT_PREFS, Prefs
+from viki_agent.state import Prefs, bot_prefs
 from viki_agent.storage import (
     MAX_SESSION_METADATA,
     StateError,
-    decode_codex_effort,
-    encode_codex_effort,
+    decode_effort,
+    encode_effort,
 )
 from viki_agent.turn_input import TurnInput
 from viki_agent.workspaces import WorkspaceError, WorkspaceService
@@ -83,13 +84,18 @@ MAX_TITLES = MAX_SESSION_METADATA
 # a cap frees, so the next ones need not look again.
 SPENT_AFTER = timedelta(days=30)
 SPENT_BATCH = 64
+# Cleanup deletes, so it takes only runs whose transcript `transcript_gone` can judge: an agent
+# that runs the profile itself. A chat with its own agent's row stays as well.
+_JUDGED = ",".join(f"'{record.id}'" for record in PROVIDERS if record.profiles)
 # The routine runs of one vault that nothing can need again once their transcript is gone. A run
 # that took a card, holds a Bot worktree or sits in a Bot thread keeps its row: the card line reads
 # it as the proof that a session was used.
 _SPENT = (
     "FROM session_profile_bindings b "
     "JOIN session_metadata m ON m.session_id=b.session_id AND m.scope=? "
-    "WHERE b.launch_origin='routine' AND b.runtime<>'codex' AND b.created_at<? AND m.pinned=0 "
+    "WHERE b.launch_origin='routine' AND b.created_at<? AND m.pinned=0 "
+    f"AND b.runtime IN ({_JUDGED}) "
+    "AND NOT EXISTS (SELECT 1 FROM provider_sessions p WHERE p.session_id=b.session_id) "
     "AND NOT EXISTS (SELECT 1 FROM task_attempts t "
     "WHERE t.session_id=b.session_id AND t.state<>'done') "
     "AND NOT EXISTS (SELECT 1 FROM card_runs c WHERE c.session_id=b.session_id) "
@@ -118,25 +124,34 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _codex_prefs(settings: EffectiveSettings, bot_id: str) -> Prefs | None:
-    """The new chat's Codex choices, or None for a Claude Bot."""
-    selected = codex_bots(settings.effective["bots.codex"])
+def _runs_profile(runtime: object) -> bool:
+    record = lookup(runtime)
+    if record is None:
+        raise ProfileError("corrupt")
+    return record.profiles
+
+
+def _own_launch(settings: EffectiveSettings, bot_id: str) -> tuple[AgentProvider, Prefs] | None:
+    """The new chat's agent and choices, or None to run the profile itself."""
+    selected = bot_agents(settings.effective["bots.agents"])
     if selected is None:
         raise ProfileError("settings_unavailable")
-    if bot_id not in selected:
+    agent = selected.get(bot_id)
+    if agent is None:
         return None
-    picks = codex_bot_models(settings.effective["bots.codex_models"])
+    picks = bot_agent_models(settings.effective["bots.agent_models"])
     if picks is None:
         raise ProfileError("settings_unavailable")
-    pick = picks.get(bot_id)
+    prefs = bot_prefs(agent)
+    pick = picks.get(bot_id, {}).get(agent)
     if pick is None:
-        return CODEX_BOT_PREFS
+        return agent, prefs
     # Hash the stored representation, including the tag distinguishing an explicit
-    # Codex choice from a legacy placeholder. Keep the original default for old chats.
-    return replace(
-        CODEX_BOT_PREFS,
+    # agent choice from a legacy placeholder. Keep the original default for old chats.
+    return agent, replace(
+        prefs,
         model=pick["model"],
-        effort=encode_codex_effort(pick["effort"]) or CODEX_BOT_PREFS.effort,
+        effort=encode_effort(agent, pick["effort"]) or prefs.effort,
     )
 
 
@@ -291,14 +306,14 @@ class ProfileLaunchService:
             and _numbers(readiness.version) >= _numbers(PROVEN_VERSIONS[0])
         )
 
-    def _codex_catalog(self) -> dict[str, Any]:
+    def _fixed_catalog(self, agent: AgentProvider) -> dict[str, Any]:
         # A fixed contract, checked at each driver start. No model or Claude capability
         # observation, and no eviction of a saved menu from the bounded catalog store.
-        return self.catalogs.preview("codex", "bot-v1", "app-server", [], [])
+        return self.catalogs.preview(agent, "bot-v1", "app-server", [], [])
 
     def _bound_catalog(self, binding: dict[str, Any]) -> dict[str, Any] | None:
-        if binding["runtime"] == "codex":
-            catalog = self._codex_catalog()
+        if not _runs_profile(binding["runtime"]):
+            catalog = self._fixed_catalog(binding["runtime"])
             return catalog if binding["capability_key"] == catalog["catalog_key"] else None
         return self.catalogs.get(binding["capability_key"])
 
@@ -318,9 +333,13 @@ class ProfileLaunchService:
             {item.name: _plain(getattr(field, item.name)) for item in dataclass_fields(field)}
             for field in evaluation.fields
         ]
-        if catalog is not None and catalog["provider"] == "codex":
+        if (
+            catalog is not None
+            and not _runs_profile(catalog["provider"])
+            and provider(catalog["provider"]).bots is not None
+        ):
             # The shared profile retains its Claude runtime and app MCP servers for
-            # other sessions. Only the common restrictions apply to this Codex chat.
+            # other sessions. Only the common restrictions apply on the Bot's own agent.
             fields = [
                 field
                 for field in fields
@@ -474,7 +493,7 @@ class ProfileLaunchService:
         if settings.document.read_only:
             raise ProfileError("settings_unavailable")
         runtime = document["runtime"]
-        codex_prefs = None
+        own_launch = None
         with self.store._connection() as connection:
             routine = (
                 connection.execute(
@@ -496,10 +515,11 @@ class ProfileLaunchService:
                     "SELECT 1 FROM card_runs WHERE session_id=?", (session_id,)
                 ).fetchone()
             ):
-                codex_prefs = _codex_prefs(settings, bot_id)
+                own_launch = _own_launch(settings, bot_id)
         workspace = self._workspace(workspace_id)
-        if codex_prefs is not None:
-            launch_document, prefs, catalog = document, codex_prefs, self._codex_catalog()
+        if own_launch is not None:
+            agent, prefs = own_launch
+            launch_document, catalog = document, self._fixed_catalog(agent)
         else:
             connection_ref = isinstance(runtime["model"], str) and runtime["model"].startswith(
                 PREFIX
@@ -611,7 +631,7 @@ class ProfileLaunchService:
                     connection, "SELECT * FROM workspaces WHERE workspace_id=?", (workspace_id,)
                 )
                 saved_catalog = (
-                    codex_prefs is not None
+                    own_launch is not None
                     or connection.execute(
                         "SELECT 1 FROM provider_catalogs WHERE catalog_key=?",
                         (catalog["catalog_key"],),
@@ -681,7 +701,7 @@ class ProfileLaunchService:
                     "VALUES (?,?,?,?,'profile')",
                     (session_id, prefs.mode, prefs.effort, prefs.model),
                 )
-                if codex_prefs is not None:
+                if own_launch is not None:
                     if connection.execute(
                         "SELECT 1 FROM card_runs WHERE session_id=? "
                         "UNION ALL SELECT 1 FROM session_roots WHERE session_id=? "
@@ -691,9 +711,10 @@ class ProfileLaunchService:
                     ).fetchone():
                         raise ProfileError("conflict")
                     connection.execute(
-                        "INSERT INTO codex_sessions(session_id,scope,rooted,created_at) "
-                        "VALUES (?,?,0,?)",
-                        (session_id, self.scope, now),
+                        "INSERT INTO provider_sessions "
+                        "(session_id,provider,scope,rooted,created_at) "
+                        "VALUES (?,?,?,0,?)",
+                        (session_id, own_launch[0], self.scope, now),
                     )
                 connection.execute(
                     "INSERT INTO session_profile_bindings "
@@ -815,9 +836,10 @@ class ProfileLaunchService:
             raise ProfileError("settings_unavailable")
         document, workspace = profile["document"], self._workspace(owner[1])
         model = document["runtime"]["model"]
-        codex_prefs = None if card else _codex_prefs(settings, bot_id)
-        if codex_prefs is not None:
-            catalog, prefs = self._codex_catalog(), codex_prefs
+        own_launch = None if card else _own_launch(settings, bot_id)
+        if own_launch is not None:
+            agent, prefs = own_launch
+            catalog = self._fixed_catalog(agent)
         else:
             prefs = Prefs()
             connection_ref = isinstance(model, str) and model.startswith(PREFIX)
@@ -998,11 +1020,11 @@ class ProfileLaunchService:
                 binding["bot_id"],
             )
         )
-        codex = binding["runtime"] == "codex"
+        own = not _runs_profile(binding["runtime"])
         # A launch blocker must not hide a revoked server or expose its preview.
         try:
             self._require_unrevoked(
-                binding["profile_id"], None if codex else document["tools"]["mcp_configuration"]
+                binding["profile_id"], None if own else document["tools"]["mcp_configuration"]
             )
         except ProfileError as error:
             if error.code not in warnings:
@@ -1026,9 +1048,11 @@ class ProfileLaunchService:
                 connection, binding["profile_id"], binding["profile_revision"], document
             )
         identity = document["identity"]
-        if codex:
+        if own:
             prefs = replace(
-                prefs, effort=decode_codex_effort(prefs.effort) or CODEX_BOT_PREFS.effort
+                prefs,
+                effort=decode_effort(binding["runtime"], prefs.effort)
+                or bot_prefs(binding["runtime"]).effort,
             )
         return {
             **evaluation,
@@ -1059,9 +1083,7 @@ class ProfileLaunchService:
                 "saved_at": draft.saved_at if draft else None,
                 "attachments": [item.data() for item in draft.attachments] if draft else [],
             },
-            "mcp_config": None
-            if codex or "mcp_revoked" in warnings
-            else self._mcp_preview(document),
+            "mcp_config": None if own or "mcp_revoked" in warnings else self._mcp_preview(document),
             **self._bot_memory_preview(binding),
             **({"code_copy": code_copy} if code_copy is not None else {}),
         }
@@ -1105,7 +1127,7 @@ class ProfileLaunchService:
             ).fetchone()
         if bound is None:
             return None
-        if binding["runtime"] == "codex":
+        if not _runs_profile(binding["runtime"]):
             raise ProfileError("launch_changed")
         bot, folder_id, worktree_state, branch = bound
         interactive = binding["launch_origin"] == "interactive" and routine is None
@@ -1168,7 +1190,7 @@ class ProfileLaunchService:
         and refuses a revoked server (`_require_unrevoked`).
         """
         binding, document, _prefs = self._binding(session_id)
-        if binding["runtime"] == "codex":
+        if not _runs_profile(binding["runtime"]):
             return None
         pinned = document["tools"]["mcp_configuration"]
         if pinned is None:
@@ -1195,7 +1217,7 @@ class ProfileLaunchService:
             binding, document, _prefs = self._binding(session_id)
         except ProfileError:
             return frozenset()
-        if binding["runtime"] == "codex":
+        if not _runs_profile(binding["runtime"]):
             return frozenset()
         pinned = document["tools"]["mcp_configuration"]
         if pinned is None:
@@ -1213,8 +1235,9 @@ class ProfileLaunchService:
             )
             binding = _one(
                 connection,
-                "SELECT b.*,c.scope AS codex_scope,c.rooted,c.thread_id "
-                "FROM session_profile_bindings b LEFT JOIN codex_sessions c USING (session_id) "
+                "SELECT b.*,c.provider,c.scope AS provider_scope,c.rooted,c.thread_id "
+                "FROM session_profile_bindings b LEFT JOIN provider_sessions c "
+                "ON c.session_id=b.session_id "
                 "WHERE b.session_id=?",
                 (session_id,),
             )
@@ -1240,14 +1263,16 @@ class ProfileLaunchService:
                 ).fetchone()
                 is not None
             )
-            codex = binding["runtime"] == "codex"
-            if codex != (binding["codex_scope"] is not None):
+            own = not _runs_profile(binding["runtime"])
+            if binding["provider"] != (binding["runtime"] if own else None):
                 raise ProfileError("corrupt")
-            if codex and (
+            if own and provider(binding["runtime"]).bots is None:
+                raise ProfileError("launch_changed")
+            if own and (
                 binding["bot_id"] is None
                 or binding["launch_origin"] != "interactive"
                 or binding["routine"]
-                or binding["codex_scope"] != self.scope
+                or binding["provider_scope"] != self.scope
                 or binding["rooted"]
                 or connection.execute(
                     # A relay or task can be linked to a card after preparation by bind_run.
@@ -1267,7 +1292,7 @@ class ProfileLaunchService:
             ):
                 raise ProfileError("launch_changed")
         document = _decode(row)
-        if not codex and binding["runtime"] != document["runtime"]["provider"]:
+        if not own and binding["runtime"] != document["runtime"]["provider"]:
             raise ProfileError("corrupt")
         if binding["request_hash"] != _hash(
             [
@@ -1294,7 +1319,7 @@ class ProfileLaunchService:
 
     def bot_memory_settings_path(self, session_id: str) -> str | None:
         binding, _document, _prefs = self._binding(session_id)
-        if binding["bot_id"] is None or binding["runtime"] == "codex":
+        if binding["bot_id"] is None or not _runs_profile(binding["runtime"]):
             return None
         workspace = self._bot_workspace(binding)
         directory = self.bot_settings_directory
@@ -1314,15 +1339,17 @@ class ProfileLaunchService:
 
     def bot_system_prompt(self, session_id: str) -> str | None:
         """Pinned instructions, rules and team on every Bot start and resume. Claude Code
-        also gets memory recall (ADR-087). Keep vault file contents out of Codex developer
+        also gets memory recall (ADR-087). Keep vault file contents out of other agents' developer
         instructions."""
         binding, document, _prefs = self._binding(session_id)
         if binding["bot_id"] is None:
             return None
         workspace = self._bot_workspace(binding)
-        codex = binding["runtime"] == "codex"
-        if codex:
-            text = bot_memory_rule.codex_bot_prompt(document["instructions"])
+        own = not _runs_profile(binding["runtime"])
+        if own:
+            text = bot_memory_rule.own_bot_prompt(
+                document["instructions"], provider(binding["runtime"])
+            )
         else:
             text = bot_memory_rule.bot_system_prompt(
                 document["instructions"],
@@ -1336,7 +1363,7 @@ class ProfileLaunchService:
         )
         # The approved memory this Bot recalls (ADR-087), as data after the rules; none until
         # the server binds recall, and none when the vault's records can't be read now.
-        if not codex and self._recall is not None:
+        if not own and self._recall is not None:
             recalled = self._recall(binding["workspace_id"], binding["bot_id"], session_id)
             if recalled:
                 text = f"{text}\n\n{recalled}"
@@ -1368,10 +1395,14 @@ class ProfileLaunchService:
         if owner != (binding["profile_id"], binding["workspace_id"]):
             raise ProfileError("launch_changed")
 
-    def codex_bot_owner(self, session_id: str, workspace_id: str) -> str:
+    def own_bot_owner(self, agent: AgentProvider, session_id: str, workspace_id: str) -> str:
         """Recheck the live Bot for dispatch. Historical bindings outlast Bot removal."""
         binding, _, _ = self._binding(session_id)
-        if binding["runtime"] != "codex" or binding["workspace_id"] != workspace_id:
+        if (
+            binding["runtime"] != agent
+            or _runs_profile(binding["runtime"])
+            or binding["workspace_id"] != workspace_id
+        ):
             raise ProfileError("launch_changed")
         self._require_bot(binding)
         return binding["bot_id"]
@@ -1415,17 +1446,19 @@ class ProfileLaunchService:
         self._require_bot(binding)
         if prefs != stored_prefs:
             raise ProfileError("launch_changed")
-        if binding["runtime"] == "codex":
-            if prefs.mode not in CODEX_MODES or (prefs.model and prefs.model.startswith(PREFIX)):
+        if not _runs_profile(binding["runtime"]):
+            if prefs.mode not in provider(binding["runtime"]).modes or (
+                prefs.model and prefs.model.startswith(PREFIX)
+            ):
                 raise ProfileError("launch_changed")
-            self._require_codex_source(binding, self.transcript_exists(session_id))
+            self._require_own_source(binding, self.transcript_exists(session_id))
             workspace = self._workspace(binding["workspace_id"])
             catalog = self._bound_catalog(binding)
             if catalog is None:
                 raise ProfileError("capability_changed")
-            # The header may change this chat's Codex permission between turns. Verify
+            # The header may change this chat's permission between turns. Verify
             # the original launch hash with its initial mode and all other values intact.
-            initial = replace(prefs, mode=CODEX_BOT_PREFS.mode)
+            initial = replace(prefs, mode=bot_prefs(binding["runtime"]).mode)
             self._require_unchanged(binding, document, initial, workspace, catalog)
             if not self._evaluation(document, catalog, workspace, prefs, binding["bot_id"])[
                 "launchable"
@@ -1472,7 +1505,7 @@ class ProfileLaunchService:
             # every bound field, including the label of an older version.
             for version in older:
                 previous = {
-                    "provider": "claude",
+                    "provider": binding["runtime"],
                     "adapter_version": ADAPTER_VERSION,
                     "native_version": version,
                     "catalog_key": binding["capability_key"],
@@ -1487,7 +1520,8 @@ class ProfileLaunchService:
         else:
             if (
                 catalog is None
-                or (catalog["provider"], catalog["adapter_version"]) != ("claude", ADAPTER_VERSION)
+                or catalog["provider"] != binding["runtime"]
+                or catalog["adapter_version"] != ADAPTER_VERSION
                 or (not update and not same_evidence_class(catalog["native_version"], label))
                 or _reviewed(catalog["capabilities"])
                 != _reviewed(
@@ -1597,8 +1631,8 @@ class ProfileLaunchService:
         no report at all. Connection refs do not require a native-menu entry.
         """
         binding, document, prefs = self._binding(session_id)
-        if binding["runtime"] == "codex":
-            # Codex persists the native thread only on first send. bind_codex_thread
+        if not _runs_profile(binding["runtime"]):
+            # The agent persists its thread only on first send. bind_provider_thread
             # records native_started in that same transaction.
             self.validate_launch(session_id, prefs)
             return
@@ -1670,8 +1704,8 @@ class ProfileLaunchService:
             raise ProfileError("mcp_config_unconfirmed")
 
     @staticmethod
-    def _require_codex_source(binding: dict[str, Any], exists: bool) -> None:
-        # The Claude transcript index must not claim a Codex Bot's VIKI session id.
+    def _require_own_source(binding: dict[str, Any], exists: bool) -> None:
+        # The Claude transcript index must not claim another agent's Bot session id.
         if exists:
             raise ProfileError("session_exists")
         if bool(binding["native_started"]) != (binding["thread_id"] is not None):
@@ -1681,8 +1715,8 @@ class ProfileLaunchService:
 
     def reopenable(self, session_id: str, exists: bool) -> None:
         binding, _document, _prefs = self._binding(session_id)
-        if binding["runtime"] == "codex":
-            self._require_codex_source(binding, exists)
+        if not _runs_profile(binding["runtime"]):
+            self._require_own_source(binding, exists)
             return
         if bool(binding["native_started"]) != exists:
             raise ProfileError("session_exists" if exists else "transcript_missing")

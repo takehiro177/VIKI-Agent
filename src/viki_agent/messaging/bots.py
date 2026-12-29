@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, get_args
 
-from viki_agent.app.settings import SettingsError, forget_codex_bots, landing_configured
+from viki_agent.app.settings import SettingsError, forget_bot_agents, landing_configured
 from viki_agent.automation.routines import (
     LISTED_ROUTINES,
     MAX_ROUTINES,
@@ -23,6 +23,7 @@ from viki_agent.automation.routines import (
 )
 from viki_agent.conversations.drafts import require_private_store
 from viki_agent.decision_loop.rules import ELIGIBLE, REASONS
+from viki_agent.drivers.roster import lookup
 from viki_agent.events import BotRole
 from viki_agent.messaging.card_runs import (
     LANDING_HOLDS_SQL,
@@ -162,21 +163,23 @@ def _delivery_values(attention: str, reason: str, state: str, delivery_reason: s
         raise BotError("invalid_input")
 
 
-def unchecked_codex(connection: sqlite3.Connection, workspace_id: str) -> bool:
-    """Whether a Codex chat of one of the vault's Bots can run without VIKI Agent's checks. Every
-    new Codex Bot chat starts in a checked mode, and no Codex Bot process starts without them;
-    only "Approve for me" (`auto_review`), saved per chat, turns them off."""
-    return (
-        connection.execute(
-            "SELECT 1 FROM bots b JOIN session_bot_memory m ON m.bot_id=b.bot_id "
-            "JOIN session_profile_bindings p ON p.session_id=m.session_id "
-            "LEFT JOIN sessions s ON s.session_id=m.session_id "
-            "WHERE b.workspace_id=? AND p.workspace_id=b.workspace_id AND p.runtime='codex' "
-            "AND coalesce(s.mode,'') NOT IN ('ask','full_access') LIMIT 1",
-            (workspace_id,),
-        ).fetchone()
-        is not None
+def unchecked_bots(connection: sqlite3.Connection, workspace_id: str) -> bool:
+    """Hold landing if any Bot chat in this vault can run without VIKI Agent's checks."""
+    rows = connection.execute(
+        "SELECT DISTINCT p.runtime,s.mode FROM bots b "
+        "JOIN session_bot_memory m ON m.bot_id=b.bot_id "
+        "JOIN session_profile_bindings p ON p.session_id=m.session_id "
+        "LEFT JOIN sessions s ON s.session_id=m.session_id "
+        "WHERE b.workspace_id=? AND p.workspace_id=b.workspace_id",
+        (workspace_id,),
     )
+    for runtime, mode in rows:
+        record = lookup(runtime)
+        if record is None:
+            return True
+        if not record.profiles and (record.bots is None or mode not in record.bots.checked):
+            return True
+    return False
 
 
 class BotService:
@@ -689,7 +692,7 @@ class BotService:
     @staticmethod
     def _clear_agent_choices(connection: sqlite3.Connection, ids: set[str], now: str) -> None:
         try:
-            forget_codex_bots(connection, ids, now)
+            forget_bot_agents(connection, ids, now)
         except SettingsError:
             raise BotError("settings_unavailable") from None
 

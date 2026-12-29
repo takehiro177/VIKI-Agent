@@ -1,9 +1,9 @@
 """The WorkerChats service (E3): a chat holding the agent CLI key starts, reads, sends to and stops
 worker chats in ready worktrees it made, at most 3 live across every chat, one per tree and 12 in
-all per chat; the
-mode comes only from Settings › Chat › Worker chats; Stop and Stop all reach workers; and the spawn
-check names every worker row, ended or not, so every spawn of a worker is guarded. A real store
-(schema 49); fakes for the manager, roots, worktrees, vaults and settings."""
+all per chat; the mode comes from Settings › Chat › Worker chats and the asking chat's own mode;
+Stop and Stop all reach workers; and the spawn check names every worker row, ended or not, so every
+spawn of a worker is guarded. A real store (schema 49); fakes for the manager, roots,
+worktrees, vaults and settings."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -43,6 +43,8 @@ from viki_agent.domain import (
 )
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.claude.record import CLAUDE
+from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import provider
 from viki_agent.session import WorkerLaunch
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import SessionRootRow, SessionStore, StateError
@@ -326,6 +328,7 @@ class Rig:
         self.order: list[tuple[Any, ...]] = []
         self.host = FakeHost()
         self.state = FakeState(self.order)
+        self.state.modes.update(dict.fromkeys((CALLER, OTHER), "auto"))  # the asking chats
         self.roots = FakeRoots(self.order)
         self.trees = FakeTrees(tmp_path / "trees")
         self.vaults = FakeVaults(tmp_path / "vault")
@@ -343,12 +346,12 @@ class Rig:
         for n in range(1, 6):
             self.trees.add(n)
 
-    def make(self, *, codex: module.CodexWorkers | None = None) -> WorkerChats:
+    def make(self, *accounts: module.AgentWorkers) -> WorkerChats:
         return WorkerChats(
             self.store, self.vaults, self.roots, self.host, self.state, self.trees,
             self.settings, self.tmp_path / "data",
             exists=lambda session_id: session_id not in self.missing,
-            codex=codex,
+            agents={"claude": None, **{a.agent: a for a in accounts}},
             account_of="account of {}".format,
             copies=self.copies,
         )  # fmt: skip
@@ -455,17 +458,18 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
 
     rig.settings.worker_agent = "codex"
     rig.service = rig.make(
-        codex=module.CodexWorkers(
+        module.AgentWorkers(
+            "codex",
             "scope",
             ready,
-            lambda row: rig.host.open(row["session_id"], profile=False, agent_cli=False),
+            lambda sid: rig.host.open(sid, profile=False, agent_cli=False),
         )
     )
     rig.service.bind_hold(rig.hold, lambda: rig.stops)
     sid = insert(rig.store, 1) if reopen else ""
     if reopen:
-        rig.store.create_codex_session(sid, "scope", None, STAMP, mode="auto_review")
-        rig.store.bind_codex_thread(sid, uid(800))
+        rig.store.create_provider_session("codex", sid, "scope", None, STAMP, mode="auto_review")
+        rig.store.bind_provider_thread("codex", sid, uid(800))
 
     async def full(_but: str = "") -> bool:
         # The last capacity check runs under the lock, after the account and admission checks.
@@ -494,7 +498,7 @@ async def test_worker_rechecks_permissions_after_waiting_for_the_lock(
 async def test_worker_without_a_launch_branch_is_refused(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    agent: Any = "antigravity"
+    agent: Any = "unlisted"
     record = replace(CLAUDE, id=agent)
     monkeypatch.setattr(module, "PROVIDERS", (*module.PROVIDERS, record))
     monkeypatch.setattr(module, "provider", lambda agent: record)
@@ -503,9 +507,9 @@ async def test_worker_without_a_launch_branch_is_refused(
     assert not rows(rig.store) and not rig.host.calls
 
 
-async def test_codex_unavailable_does_not_claim_a_tree_or_fall_back_to_claude(rig: Rig) -> None:
+async def test_an_unavailable_agent_does_not_claim_a_tree_or_fall_back_to_claude(rig: Rig) -> None:
     rig.settings.worker_agent = "codex"
-    assert (await rig.refused(rig.start())).code == "codex_unavailable"
+    assert (await rig.refused(rig.start())).code == "agent_unavailable"
     assert not rows(rig.store) and not rig.host.calls
     rig.settings.worker_agent = "claude"
     started = await rig.start()
@@ -527,11 +531,113 @@ async def test_codex_probe_rechecks_admission_before_claiming(rig: Rig, changed:
         return True
 
     rig.settings.worker_agent = "codex"
-    rig.service = rig.make(codex=module.CodexWorkers("scope", ready, lambda _: pytest.fail()))
+    rig.service = rig.make(module.AgentWorkers("codex", "scope", ready, lambda _: pytest.fail()))
     rig.service.bind_hold(rig.hold, lambda: rig.stops)
     expected = {"agent": "worker_mode_changed", "off": "workers_off", "stop": "workers_held"}
     assert (await rig.refused(rig.start())).code == expected[changed]
     assert not rows(rig.store) and not rig.host.calls and not rig.order
+
+
+def _runs_on(rig: Rig, agent: str) -> Callable[[str], str]:
+    """Workers run on `agent`; reads a worker's stored mode."""
+
+    async def ready() -> bool:
+        return True
+
+    def attach(sid: str) -> FakeSession:
+        rig.store.bind_provider_thread(cast(AgentProvider, agent), sid, uid(800))
+        return rig.host.open(sid, profile=False, agent_cli=False)
+
+    def mode(sid: str) -> str:
+        stored = rig.store.get(sid)
+        return rig.state.modes[sid] if stored is None else stored["mode"]
+
+    rig.settings.worker_agent = agent
+    record = provider(cast(AgentProvider, agent))
+    if record.own_account:
+        rig.service = rig.make(module.AgentWorkers(record.id, "scope", ready, attach))
+        rig.service.bind_hold(rig.hold, lambda: rig.stops)
+    return mode
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize("asking", ["manual", "acceptEdits", "auto"])
+async def test_a_worker_starts_in_auto_only_for_a_chat_in_auto(
+    rig: Rig, agent: str, asking: str
+) -> None:
+    mode = _runs_on(rig, agent)
+    rig.state.modes[CALLER] = asking
+    started = await rig.start()
+    modes = provider(cast(AgentProvider, agent)).worker_modes
+    assert modes is not None
+    assert mode(started.session_id) == modes["auto" if asking == "auto" else "ask"]
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+async def test_a_start_in_auto_ends_when_its_chat_leaves_auto_meanwhile(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    _runs_on(rig, agent)
+
+    async def full(_but: str = "") -> bool:
+        rig.state.modes[CALLER] = "manual"
+        return False
+
+    monkeypatch.setattr(rig.service, "_full", full)
+    assert (await rig.refused(rig.start())).code == "worker_mode_changed"
+    assert not rig.host.calls and not rows(rig.store)
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize("reopen", [False, True])
+@pytest.mark.parametrize("default_mode", ["manual", "auto"])
+async def test_a_worker_in_auto_takes_no_turn_once_its_chat_left_auto(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, agent: str, reopen: bool, default_mode: str
+) -> None:
+    mode = _runs_on(rig, agent)
+    monkeypatch.setattr(rig.service, "_own_tree", lambda _worker: True)  # the fakes' tree
+    rig.settings.default_mode = default_mode
+    sid = await _idle(rig)
+    actor = rig.actor(sid)
+    if reopen:
+        await rig.host.close(sid)
+    before = list(rig.host.calls)
+    rig.state.modes[CALLER] = "manual"
+    assert (await rig.refused(rig.service.send(CALLER, sid, "x"))).code == "worker_mode_changed"
+    assert rig.host.calls == before and len(actor.sent) == 1
+    # A message from the window asks these two.
+    if agent == "claude":
+        launch = rig.service.spawn_guard(sid)
+        assert isinstance(launch, WorkerLaunch) and not launch.auto_allowed
+    else:
+        with pytest.raises(StartError, match="no longer in Auto"):
+            rig.service.check_worker("codex", rig.service.row(CALLER, sid), mode(sid))
+    rig.state.modes[CALLER] = "auto"
+    assert await rig.service.send(CALLER, sid, "y") == "sent"
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+async def test_a_worker_that_asks_goes_on_whatever_its_chats_mode(rig: Rig, agent: str) -> None:
+    _runs_on(rig, agent)
+    rig.state.modes[CALLER] = "manual"
+    sid = await _idle(rig)
+    assert await rig.service.send(CALLER, sid, "x") == "sent"
+
+
+async def test_a_worker_in_auto_is_not_reopened_when_its_chat_leaves_auto_at_the_lock(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = await _idle(rig)
+    await rig.host.close(sid)
+    before = list(rig.host.calls)
+
+    async def full(_but: str = "") -> bool:
+        rig.state.modes[CALLER] = "manual"
+        return False
+
+    monkeypatch.setattr(rig.service, "_full", full)
+    assert (await rig.refused(rig.service.send(CALLER, sid, "x"))).code == "worker_mode_changed"
+    assert rig.host.calls == before
 
 
 async def test_ask_maps_to_manual(rig: Rig) -> None:
@@ -552,7 +658,7 @@ def _profile(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _codex_caller(rig: Rig, _monkeypatch: pytest.MonkeyPatch) -> None:
-    rig.store.create_codex_session(CALLER, "scope", None, STAMP, mode="ask")
+    rig.store.create_provider_session("codex", CALLER, "scope", None, STAMP, mode="ask")
 
 
 def _worker_caller(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1188,7 +1294,8 @@ async def test_reads(rig: Rig) -> None:
     stamps = iter(["2026-12-07T10:00:00.000Z", "2026-12-07T10:05:00.000Z"])
     rig.service = WorkerChats(
         rig.store, rig.vaults, rig.roots, rig.host, rig.state, rig.trees, rig.settings,
-        rig.tmp_path / "data", exists=lambda _sid: True, now=lambda: next(stamps),
+        rig.tmp_path / "data", exists=lambda _sid: True, agents={"claude": None},
+        now=lambda: next(stamps),
     )  # fmt: skip
     rig.service.bind_hold(rig.hold, lambda: rig.stops)
     old = (await rig.start(1)).session_id
@@ -1248,7 +1355,7 @@ async def test_spawn_guard_gives_the_fence_claude_codes_homes(rig: Rig) -> None:
     service = WorkerChats(
         rig.store, rig.vaults, rig.roots, rig.host, rig.state, rig.trees,
         rig.settings, rig.tmp_path / "data",
-        exists=lambda _session_id: True, claude_homes=homes,
+        exists=lambda _session_id: True, agents={"claude": None}, claude_homes=homes,
     )  # fmt: skip
     launch = service.spawn_guard(insert(rig.store, 1))
     assert isinstance(launch, WorkerLaunch) and launch.fence.roots.claude_homes == homes
@@ -1278,6 +1385,7 @@ async def test_spawn_guard_retries_a_busy_store_once(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sid = insert(rig.store, 1)
+    rig.settings.worker_mode = "ask"  # so that the asking chat's mode is not read
     calls = _busy_for(rig, monkeypatch, 1)
     assert isinstance(rig.service.spawn_guard(sid), WorkerLaunch)
     assert len(calls) == 2

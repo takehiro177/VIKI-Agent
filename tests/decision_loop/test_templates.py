@@ -1456,7 +1456,7 @@ _MEMORY_WHY = (
     "Open Memory in the vault view, and Correct or Retire any memory that no longer holds."
 )
 _DECISION_WAITING_WHY = "VIKI follows a decision only once you accept it."
-_PAUSE_WHY = "Claude Code pauses that chat until you answer."
+_PAUSE_WHY = "That chat is paused until you answer."
 _MCP_WHY = (
     "Its loaded tools take a tenth or more of that chat's context. Turn it off with the chat's "
     "MCP servers button if the chat doesn't need it."

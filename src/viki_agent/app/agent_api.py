@@ -246,6 +246,7 @@ from viki_agent.code.worktrees import (
 )
 from viki_agent.conversations.command_runtime import storage_call
 from viki_agent.domain import EffectiveSettings, SettingsDocument
+from viki_agent.drivers.roster import provider
 from viki_agent.messaging import bot_usage_api, bots_api
 from viki_agent.messaging.bot_team import takes_seat
 from viki_agent.messaging.bot_usage import BotUsageError
@@ -648,13 +649,14 @@ _CHAT_MESSAGES = {
     "workers_full": f"{MAX_LIVE_WORKERS} worker chats are live. Stop a finished one first.",
     "worktree_taken": "That worktree already had a worker chat. Make a new worktree.",
     "workers_used_up": f"This chat has started its {MAX_WORKERS_PER_CHAT} worker chats.",
-    "codex_unavailable": "Codex workers are unavailable. Check Settings › Providers.",
     "worker_unsupported": "The selected agent can't start worker chats.",
     "not_sent": "The worker chat didn't get the message.",
     "chat_ended": "That worker chat has ended.",
     "chat_busy": "That worker chat is still working. Send again once it's idle.",
     "chat_missing": "That worker chat's conversation can't be found.",
-    "worker_mode_changed": "The worker settings changed. No message was sent. Tell the owner.",
+    "worker_mode_changed": (
+        "Worker settings or this chat's mode changed. Nothing was sent. Tell the owner."
+    ),
 }
 
 _Handler = Callable[[AgentGrant, str | None, dict[str, Any]], Coroutine[Any, Any, Response]]
@@ -751,7 +753,11 @@ def _refusal(error: Exception) -> tuple[str, int, str, dict[str, Any]]:
         code, status, message = _tree_refusal(error.code)
     elif isinstance(error, WorkerError):
         code, status = error.code, _CHAT_STATUS.get(error.code, 409)
-        message = _CHAT_MESSAGES.get(error.code, _CHAT_REFUSED)
+        if code == "agent_unavailable" and error.agent is not None:
+            name = provider(error.agent).name
+            message = f"{name} workers are unavailable. Check Settings › Providers."
+        else:
+            message = _CHAT_MESSAGES.get(error.code, _CHAT_REFUSED)
         if error.ended_by is not None:  # `chat_ended`: `chat`, `owner` or `failed`
             extra["ended_by"] = error.ended_by
     else:

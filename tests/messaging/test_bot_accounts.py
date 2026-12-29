@@ -150,8 +150,13 @@ async def test_the_plan_reading_is_of_the_account_the_chat_or_bot_runs_on(
     accounts.picks[folder] = SIDE
     claude, codex = ident(), ident()
     integration.manager.create(claude)
-    row = integration.rig.state.store.create_codex_session(
-        codex, draft_scope(integration.rig.vault), None, stamp(integration.clock.wall())
+    row = integration.rig.state.store.create_provider_session(
+        "codex",
+        codex,
+        draft_scope(integration.rig.vault),
+        None,
+        stamp(integration.clock.wall()),
+        mode="full_access",
     )
     chats.open_codex(integration.manager, row, root=no_root, home=integration.rig.data / "codex")
     for used, home in ((0.1, None), (0.2, str(accounts.side)), (0.3, str(accounts.work))):

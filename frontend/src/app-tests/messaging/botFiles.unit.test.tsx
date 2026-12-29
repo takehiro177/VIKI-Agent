@@ -104,6 +104,7 @@ const answer = (): BotFiles => ({
   ],
   state: "ready",
   reason: "",
+  agents: [],
   scanned: 1,
   total: 1,
 });
@@ -324,6 +325,21 @@ test("a Bot's chat with Home selected reads no written files; selecting Files re
   // Leaving Files stops reads: nothing more is read while Home is selected.
   await selectTab("Home");
   expect(app.files).toHaveBeenCalledTimes(1);
+});
+
+test("Files names Codex when the Bot's Codex chats were left out", async () => {
+  const app = setup();
+  app.files.mockResolvedValue({
+    ...answer(),
+    state: "partial",
+    reason: "agent_chats",
+    agents: ["codex"],
+  });
+  await settled();
+  await openBotChat();
+  await selectTab("Files");
+  expect(screen.getByText("report.py")).toBeTruthy();
+  expect(screen.getByText("Files written in Codex chats are not listed.")).toBeTruthy();
 });
 
 test("history that lands after Files is selected adds no read; only a live turn does", async () => {

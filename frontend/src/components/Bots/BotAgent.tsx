@@ -1,86 +1,121 @@
 /** New interactive sessions use the Bot's choice. Existing sessions keep their binding. */
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { en, type Key } from "../../i18n";
-import { t } from "../../i18n/t";
+import { t, tf } from "../../i18n/t";
 import type { AgentAccount } from "../../state/agentAccount";
-import { codexModelOption } from "../../state/chatAgents";
+import {
+  ACCOUNT_AGENTS,
+  type AccountAgent,
+  agentLabel,
+  CHAT_AGENTS,
+  CHAT_CAPABILITIES,
+  type ChatAgent,
+  codexModelOption,
+  hasOwnAccount,
+  isChatAgent,
+} from "../../state/chatAgents";
 import type { ShellSnapshot, ShellStore } from "../../state/shell";
 import { AgentIcon } from "../AgentMark/AgentMark";
 import { AccountMessage } from "../Cards/AccountSignIn";
 import "./BotAgent.css";
 
-const KEY = "bots.codex";
-const MODELS = "bots.codex_models";
+const KEY = "bots.agents";
+const MODELS = "bots.agent_models";
 
-type CodexPick = { model: string; effort: string | null };
+type ModelPick = { model: string; effort: string | null };
+type AgentPicks = Partial<Record<ChatAgent, ModelPick>>;
+type Accounts = Readonly<Partial<Record<AccountAgent, AgentAccount>>>;
 
-function readModels(raw: unknown): ReadonlyMap<string, CodexPick> | null {
-  if (typeof raw !== "string") return null;
-  try {
-    const value = JSON.parse(raw);
-    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    const choices = new Map<string, CodexPick>();
-    for (const [id, pick] of Object.entries(value)) {
-      if (
-        !pick ||
-        typeof pick !== "object" ||
-        !("model" in pick) ||
-        typeof pick.model !== "string" ||
-        !pick.model ||
-        !("effort" in pick) ||
-        !(pick.effort === null || typeof pick.effort === "string")
-      )
-        return null;
-      choices.set(id, { model: pick.model, effort: pick.effort });
-    }
-    return choices;
-  } catch {
-    return null;
-  }
+function object(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function readIds(raw: unknown): string[] | null {
+function readMap(raw: unknown): Record<string, unknown> | null {
   if (typeof raw !== "string") return null;
   try {
     const value: unknown = JSON.parse(raw);
-    return Array.isArray(value) && value.every((id) => typeof id === "string") ? value : null;
+    return object(value) ? value : null;
   } catch {
     return null;
   }
 }
 
-export function botUsesCodex(snapshot: ShellSnapshot, id: string): boolean {
-  return readIds(snapshot.settings?.effective[KEY])?.includes(id) ?? false;
+function readModels(raw: unknown): Map<string, AgentPicks> | null {
+  const value = readMap(raw);
+  if (!value) return null;
+  const choices = new Map<string, AgentPicks>();
+  for (const [id, row] of Object.entries(value)) {
+    if (!object(row) || !Object.keys(row).length) return null;
+    const picks: AgentPicks = {};
+    for (const [agent, pick] of Object.entries(row)) {
+      if (
+        !isChatAgent(agent) ||
+        CHAT_CAPABILITIES[agent].botMode === null ||
+        !object(pick) ||
+        Object.keys(pick).length !== 2 ||
+        typeof pick.model !== "string" ||
+        !pick.model ||
+        !(pick.effort === null || typeof pick.effort === "string")
+      )
+        return null;
+      picks[agent] = { model: pick.model, effort: pick.effort };
+    }
+    choices.set(id, picks);
+  }
+  return choices;
+}
+
+function readAgents(raw: unknown): Map<string, ChatAgent> | null {
+  const value = readMap(raw);
+  if (!value) return null;
+  const picked = new Map<string, ChatAgent>();
+  for (const [id, agent] of Object.entries(value)) {
+    if (!isChatAgent(agent) || CHAT_CAPABILITIES[agent].botMode === null) return null;
+    picked.set(id, agent);
+  }
+  return picked;
+}
+
+export function botAgentOf(snapshot: ShellSnapshot, id: string): ChatAgent | null {
+  const picked = readAgents(snapshot.settings?.effective[KEY]);
+  return picked ? (picked.get(id) ?? "claude") : null;
+}
+
+export function botsRunOn(snapshot: ShellSnapshot, agent: ChatAgent): boolean {
+  if (!snapshot.settings?.keys[KEY]) return false;
+  const picked = readAgents(snapshot.settings.effective[KEY]);
+  return !picked || [...picked.values()].includes(agent);
 }
 
 export interface BotAgents {
-  ids: readonly string[] | null;
+  picked: ReadonlyMap<string, ChatAgent> | null;
   writable: boolean;
   pending: string | null;
   failed: string | null;
-  account: AgentAccount | null;
-  codexModels?: ReadonlyMap<string, CodexPick> | null;
-  chooseModel?(id: string, value: CodexPick | null): Promise<void>;
+  accounts: Accounts;
+  models?: ReadonlyMap<string, AgentPicks> | null;
+  chooseModel?(id: string, value: ModelPick | null): Promise<void>;
   openProviders(): void;
-  choose(id: string, codex: boolean): Promise<void>;
+  choose(id: string, agent: ChatAgent): Promise<void>;
 }
 
 export function useBotAgents(
   store: ShellStore,
   snapshot: ShellSnapshot,
-  account: AgentAccount | null,
+  accounts: Accounts,
   openProviders: () => void,
 ): BotAgents | null {
   const [pending, setPending] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const saving = useRef(false);
   const settings = snapshot.settings;
-  if (!settings?.keys[KEY]) return null;
-  const ids = readIds(settings.effective[KEY]);
-  // Keep a way back to Claude Code even when this window can't start Codex.
-  if (!account && ids?.length === 0) return null;
-  const writable = ids !== null && !settings.read_only && !!settings.values && !snapshot.recovery;
-  const codexModels = settings.keys[MODELS] ? readModels(settings.effective[MODELS]) : undefined;
+  if (!settings?.keys[KEY] || !settings.keys[MODELS]) return null;
+  const picked = readAgents(settings.effective[KEY]);
+  // Keep a way back to Claude Code even when this window can't start another agent.
+  if (picked?.size === 0 && !ACCOUNT_AGENTS.some((agent) => accounts[agent])) return null;
+  const writable =
+    picked !== null && !settings.read_only && !!settings.values && !snapshot.recovery;
+  const models = readModels(settings.effective[MODELS]);
 
   async function save(
     id: string,
@@ -93,8 +128,9 @@ export function useBotAgents(
     setPending(id);
     setFailed(null);
     try {
-      const current = store.getSnapshot().settings;
-      if (!current || current.read_only) throw new Error("Settings unavailable");
+      const { settings: current, recovery } = store.getSnapshot();
+      if (!current?.keys[KEY] || !current.keys[MODELS] || current.read_only || recovery)
+        throw new Error("Settings unavailable");
       const patch = change(current.effective);
       if (patch) await store.patch(patch);
     } catch {
@@ -107,41 +143,44 @@ export function useBotAgents(
   }
 
   return {
-    ids,
+    picked,
     writable,
     pending,
     failed,
-    account,
+    accounts,
     openProviders,
-    ...(codexModels !== undefined ? { codexModels } : {}),
-    async choose(id, codex) {
-      if (codex && !account) return;
+    models,
+    async choose(id, agent) {
+      const { profiles, botMode } = CHAT_CAPABILITIES[agent];
+      if (!profiles && (botMode === null || !hasOwnAccount(agent) || !accounts[agent])) return;
       await save(id, (current) => {
-        const latest = readIds(current[KEY]);
-        if (!latest) throw new Error("Invalid Bot agent setting");
-        if (latest.includes(id) === codex) return null;
-        return {
-          // Sorted, as the server stores it.
-          [KEY]: JSON.stringify(
-            codex ? [...latest, id].sort() : latest.filter((row) => row !== id),
-          ),
-        };
+        const latest = readAgents(current[KEY]);
+        if (!latest || latest.get(id) !== picked?.get(id)) throw new Error("Bot settings changed");
+        if ((latest.get(id) ?? "claude") === agent) return null;
+        if (profiles) latest.delete(id);
+        else latest.set(id, agent);
+        // Sorted, as the server stores it.
+        const sorted = [...latest].sort(([a], [b]) => a.localeCompare(b));
+        return { [KEY]: JSON.stringify(Object.fromEntries(sorted)) };
       });
     },
     async chooseModel(id, value) {
-      if (!codexModels) return;
+      const agent = picked?.get(id);
+      if (!models || !agent) return;
       await save(id, (current) => {
         const latest = readModels(current[MODELS]);
-        if (!latest || !readIds(current[KEY])?.includes(id))
+        if (!latest || readAgents(current[KEY])?.get(id) !== agent)
           throw new Error("Bot settings changed");
-        const shown = codexModels.get(id);
-        const saved = latest.get(id);
+        const shown = models.get(id)?.[agent];
+        const picks = latest.get(id) ?? {};
+        const saved = picks[agent];
         if (shown?.model !== saved?.model || shown?.effort !== saved?.effort)
           throw new Error("Bot model settings changed");
-        const choices = new Map(latest);
-        if (value) choices.set(id, value);
-        else choices.delete(id);
-        return { [MODELS]: JSON.stringify(Object.fromEntries(choices)) };
+        if (value) picks[agent] = value;
+        else delete picks[agent];
+        if (Object.keys(picks).length) latest.set(id, picks);
+        else latest.delete(id);
+        return { [MODELS]: JSON.stringify(Object.fromEntries(latest)) };
       });
     },
   };
@@ -158,9 +197,9 @@ export function BotAgentSelect({
   name: string;
   disabled?: boolean;
 }) {
-  if (!agents.ids)
+  if (!agents.picked)
     return <span role="alert">Couldn't read the saved Bot agents. Reload settings.</span>;
-  const agent = agents.ids.includes(id) ? "codex" : "claude";
+  const agent = agents.picked.get(id) ?? "claude";
   return (
     <div className="bot-agent">
       <div className="bot-agent-picker">
@@ -170,12 +209,24 @@ export function BotAgentSelect({
           className="settings-select"
           value={agent}
           disabled={disabled || !agents.writable || agents.pending !== null}
-          onChange={(event) => void agents.choose(id, event.target.value === "codex")}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (isChatAgent(value)) void agents.choose(id, value);
+          }}
         >
-          <option value="claude">Claude Code</option>
-          <option value="codex" disabled={!agents.account}>
-            Codex
-          </option>
+          {CHAT_AGENTS.map((choice) => {
+            const { profiles, botMode } = CHAT_CAPABILITIES[choice];
+            if (!profiles && botMode === null) return null;
+            return (
+              <option
+                key={choice}
+                value={choice}
+                disabled={hasOwnAccount(choice) && !agents.accounts[choice]}
+              >
+                {agentLabel(choice)}
+              </option>
+            );
+          })}
         </select>
       </div>
       {agents.pending === id && <span role="status">Saving…</span>}
@@ -200,17 +251,13 @@ export function ClaudeProfileHint({ connectionFailed = false }: { connectionFail
 
 export function BotAgentHint({
   agents,
-  codex,
+  ids,
   claudeProfile,
 }: {
   agents: BotAgents;
-  codex: boolean;
+  ids: readonly string[];
   claudeProfile?: boolean;
 }) {
-  const { account } = agents;
-  const status = account?.status;
-  const needsSetup =
-    account?.error || (status && (status.state !== "ready" || status.login_pending));
   return (
     <div className="bot-agent-hint">
       <p>
@@ -218,44 +265,56 @@ export function BotAgentHint({
         settings. Routines and automatic card runs use Claude Code.
       </p>
       {claudeProfile && <ClaudeProfileHint />}
-      {(codex || account) && (
-        <p>
-          New Codex Bot chats start with Full access. Codex can edit files, run commands and use the
-          network without asking. Change permissions in the chat header.
-        </p>
-      )}
-      {codex && !account && <p role="alert">Codex is unavailable in this window.</p>}
-      {codex && account && needsSetup && (
-        <p>
-          <AccountMessage agent="codex" account={account} />{" "}
-          <button type="button" className="btn txt sm" onClick={agents.openProviders}>
-            Open Providers
-          </button>
-        </p>
-      )}
+      {ACCOUNT_AGENTS.map((agent) => {
+        const account = agents.accounts[agent];
+        const used = ids.some((id) => agents.picked?.get(id) === agent);
+        if (!used && (!account || CHAT_CAPABILITIES[agent].botMode === null)) return null;
+        const status = account?.status;
+        const needsSetup =
+          account?.error || (status && (status.state !== "ready" || status.login_pending));
+        return (
+          <Fragment key={agent}>
+            <p>{t(`chat.agent.bot.hint.${agent}`)}</p>
+            {used && !account && (
+              <p role="alert">{tf("chat.agent.bot.unavailable", { agent: agentLabel(agent) })}</p>
+            )}
+            {used && account && needsSetup && (
+              <p>
+                <AccountMessage agent={agent} account={account} />{" "}
+                <button type="button" className="btn txt sm" onClick={agents.openProviders}>
+                  Open Providers
+                </button>
+              </p>
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
 
-// Match Claude's labels for shared levels while keeping Codex's own list and wire values.
+// Match Claude's labels for shared levels while keeping the agent's own list and wire values.
 function levelLabel(level: string): string {
   const key = `profiles.effort.${level}` as Key;
   return Object.hasOwn(en, key) ? t(key) : level;
 }
 
-export function CodexBotFields({
+export function AgentBotFields({
+  agent,
   agents,
   id,
   name,
   disabled,
 }: {
+  agent: AccountAgent;
   agents: BotAgents;
   id: string;
   name: string;
   disabled?: boolean;
 }) {
-  const { account, codexModels, chooseModel } = agents;
-  const saved = codexModels?.get(id);
+  const { models: choices, chooseModel } = agents;
+  const account = agents.accounts[agent];
+  const saved = choices?.get(id)?.[agent];
   const status = account?.status;
   const ready =
     status?.state === "ready" && !status.login_pending && !account?.error && !account?.busy;
@@ -265,8 +324,9 @@ export function CodexBotFields({
   const missingModel = !!saved && !selected;
   const missingEffort = !!saved?.effort && !efforts.includes(saved.effort);
   const locked =
-    disabled || !agents.writable || agents.pending !== null || !codexModels || !chooseModel;
+    disabled || !agents.writable || agents.pending !== null || !choices || !chooseModel;
   const defaultModel = codexModelOption(models, null);
+  const label = t(`chat.agent.bot.default.${agent}`);
   return (
     <>
       <div className="profile-agent">
@@ -284,9 +344,7 @@ export function CodexBotFields({
               )
             }
           >
-            <option value="">
-              {defaultModel ? `Codex default (${defaultModel.label})` : "Codex default"}
-            </option>
+            <option value="">{defaultModel ? `${label} (${defaultModel.label})` : label}</option>
             {missingModel && (
               <option value={saved.model} disabled>
                 {saved.model}
@@ -299,12 +357,12 @@ export function CodexBotFields({
               </option>
             ))}
           </select>
-          {codexModels === null && (
+          {choices === null && (
             <span role="alert">Couldn't read the saved models. Reload settings.</span>
           )}
           {ready && !models.length && (
             <span role="status">
-              No Codex models found.{" "}
+              {tf("chat.agent.bot.no_models", { agent: agentLabel(agent) })}{" "}
               <button type="button" className="btn txt sm" onClick={account?.check}>
                 Check again
               </button>

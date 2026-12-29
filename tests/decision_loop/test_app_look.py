@@ -1,5 +1,5 @@
 """The app's Look reader: what it reads of the live chats, the send ledger and the bridges, and how
-a part that cannot be read answers None with its word. No real actor, store or clock."""
+a part that cannot be read answers None with its word. No real provider or clock."""
 
 from __future__ import annotations
 
@@ -7,10 +7,13 @@ import asyncio
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from tests.conversations.test_session import with_cards
+from viki_agent import session
 from viki_agent.conversations.commands import MAX_PAGE_SIZE, CommandError, CommandSummary
 from viki_agent.decision_loop.app_look import AppLookReader
 from viki_agent.decision_loop.contracts import (
@@ -19,6 +22,7 @@ from viki_agent.decision_loop.contracts import (
     UncertainSend,
     WaitingChat,
 )
+from viki_agent.events import QuestionAsked, RequestCancelled
 
 HANG_GUARD_S = 30.0  # bounds a wait that settles in milliseconds; it never fires in a healthy run
 WALL = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
@@ -147,6 +151,28 @@ def report(max_tokens: object, *servers: object) -> dict[str, object]:
 
 def server(name: object, loaded_tokens: object) -> dict[str, object]:
     return {"server": name, "tools": 1, "loaded": 1, "loaded_tokens": loaded_tokens}
+
+
+async def test_a_chat_with_no_runs_is_waiting_since_its_card_was_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager, driver, emits = with_cards(tmp_path)
+    actor = manager.create(S1)
+    look = AppLookReader(manager, cast(Any, Commands()), wall=lambda: WALL)
+    try:
+        assert await actor.start()
+        monkeypatch.setattr(session, "now_iso", lambda: at(-5))
+        driver.cards = ["toolu_Q"]
+        emits[0](QuestionAsked(tool_use_id="toolu_Q", questions=[]))
+        monkeypatch.setattr(session, "now_iso", lambda: at(0))
+        result = await look.read(waiting=True, heavy=False, sends=False, bridges=False)
+        assert result.waiting == (WaitingChat(S1, "toolu_Q", "question", moment(-5)),)
+        driver.cards.clear()
+        emits[0](RequestCancelled(tool_use_id="toolu_Q"))
+        result = await look.read(waiting=True, heavy=False, sends=False, bridges=False)
+        assert result.waiting == ()
+    finally:
+        await actor.close()
 
 
 async def test_the_oldest_open_card_of_each_live_chat_with_its_kind() -> None:

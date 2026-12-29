@@ -8,6 +8,7 @@ import {
   type McpServerStatus,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import type { BotMcpOff } from "../Bots/botMcpOff";
 import { type ConnectorsBot, ConnectorsTab } from "./ConnectorsTab";
 import { type RailSubject, railSubject } from "./railSubject";
@@ -693,4 +694,29 @@ test("only a current Codex chat can insert a single skill token from its enabled
     ["s-1", "/review-notes"],
     ["s-2", "/daily"],
   ]);
+});
+
+test("another agent's chat that has not started names that agent", () => {
+  // Codex with the switches a folder chat has, as a third agent might.
+  const row = CHAT_CAPABILITIES.codex as { mcp: string };
+  const { mcp } = row;
+  row.mcp = "folder";
+  try {
+    render(
+      <ConnectorsTab
+        agent="codex"
+        active
+        subject={NONE}
+        inventoryApi={pendingApi().api}
+        skills={null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Codex is not running for this chat yet. Its MCP servers show here after you send a message.",
+      ),
+    ).toBeTruthy();
+  } finally {
+    row.mcp = mcp;
+  }
 });

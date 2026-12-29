@@ -39,6 +39,7 @@ import type {
 } from "../../clients/conversations/subagentsApi";
 import { t } from "../../i18n/t";
 import type { PermissionRequestedData } from "../../protocol";
+import type { ChatAgent } from "../../state/chatAgents";
 import { canAnswerFromSummary } from "../../state/decisions";
 import { timeLabel } from "../../state/rows";
 import { type RunRow, runCounts } from "../../state/runGroups";
@@ -63,6 +64,7 @@ export interface RunPeekProps {
   pollMs?: number;
   stop?:
     | {
+        provider?: ChatAgent | undefined;
         phase: StopPhase | undefined;
         onAsk: () => void;
         onCancel: () => void;
@@ -329,6 +331,7 @@ export function RunPeek({
               <RunStop
                 agent={agent}
                 chat={chat}
+                provider={stop.provider}
                 phase={stop.phase}
                 nowMs={nowMs}
                 onAsk={stop.onAsk}

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import functools
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -23,6 +23,8 @@ from tests.app.test_agent_api_ready import FakeReady
 from viki_agent.app.agent_api import _BODIES, COVERS, OPS, agent_routes
 from viki_agent.catalog import HistoryPage
 from viki_agent.code.worker_chats import WorkerChatRow, WorkerChats, WorkerError, WorkerStart
+from viki_agent.drivers import roster
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.events import TextDone, UserMessage
 
 CHAT = "44444444-4444-4444-8444-444444444444"
@@ -397,6 +399,19 @@ def test_each_refusal_has_its_status_and_changes_nothing(
         assert response.json()["error"].keys() == {"code", "message"}
     assert journal(w.rig) == []
     assert w.history.calls == []
+
+
+def test_an_agent_that_is_off_is_named_in_the_refusal(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(roster, "CODEX", replace(CODEX, name="Sample"))
+    w.chats.refuse = WorkerError("agent_unavailable", agent="codex")
+    response = w.rig.send("POST", "chats", start_body(w.tree_id))
+    assert code(response) == (409, "agent_unavailable")
+    assert response.json()["error"]["message"] == (
+        "Sample workers are unavailable. Check Settings › Providers."
+    )
+    assert journal(w.rig) == []
 
 
 def test_worker_without_a_launch_branch_explains_the_refusal(w: World) -> None:

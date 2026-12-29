@@ -136,7 +136,7 @@ class SessionMetadataService:
                     self._transcript_exists is None
                     or self._transcript_exists(sid)
                     or self.store.session_origin(sid) == "profile"
-                    or self.store.codex_session(sid) is not None
+                    or self.store.provider_of(sid) is not None
                 ):
                     raise SessionMetadataError("conflict")
             except OSError as error:

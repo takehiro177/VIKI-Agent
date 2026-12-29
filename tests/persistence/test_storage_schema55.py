@@ -17,6 +17,7 @@ from tests.persistence.test_storage import (
     _STAMP,
     OTHER,
     SID,
+    _after_provider_sessions,
     _downgrade_handovers,
     _upgrade_stopping_at,
 )
@@ -103,8 +104,10 @@ def _row(**changes: Any) -> tuple[Any, ...]:
 def _v54_store(tmp_path: Path) -> Path:
     """A populated v54 store with an action's item row and no later tables."""
     state = AppState(tmp_path / "state.json", Prefs())
-    state.store.create_codex_session(SID, _SCOPE, "gpt-example", _STAMP, effort="high")
-    state.store.bind_codex_thread(SID, OTHER)
+    state.store.create_provider_session(
+        "codex", SID, _SCOPE, "gpt-example", _STAMP, effort="high", mode="full_access"
+    )
+    state.store.bind_provider_thread("codex", SID, OTHER)
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
         _downgrade_handovers(connection)
         connection.execute("DROP TABLE card_approvals")
@@ -134,7 +137,7 @@ def _v54_store(tmp_path: Path) -> Path:
 
 
 def test_fresh_store_has_step_55_saved_actions(tmp_path: Path) -> None:
-    assert storage.SCHEMA_VERSION == 60 and storage.DECISION_SAVED_SCHEMA_STEP == 55
+    assert storage.SCHEMA_VERSION == 61 and storage.DECISION_SAVED_SCHEMA_STEP == 55
     assert storage.CODEX_VAULT_ACCESS_SCHEMA_STEP == 53
     assert storage.CODEX_VAULT_ACCESS_SCHEMA_STEP in storage._RECOGNISED_VERSIONS
     assert storage.BOT_TAINT_ORIGIN_SCHEMA_STEP == 54
@@ -142,7 +145,7 @@ def test_fresh_store_has_step_55_saved_actions(tmp_path: Path) -> None:
     assert storage.DECISION_SAVED_SCHEMAS == {"decision_saved_actions": _DDL}
     database = AppState(tmp_path / "state.json", Prefs()).database_path
     with contextlib.closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name='decision_saved_actions' "
             "ORDER BY type,name"
@@ -166,10 +169,9 @@ def test_v54_store_upgrades_with_backup(tmp_path: Path) -> None:
 
     store = AppState(tmp_path / "state.json", Prefs()).store
     with store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         assert _every_row(connection) == {
-            **before,
-            "codex_sessions": [(*row, 0) for row in before["codex_sessions"]],
+            **_after_provider_sessions(before),
             "decision_saved_actions": [],
             "card_send_backs": [],
             "card_approvals": [],

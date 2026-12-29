@@ -719,6 +719,7 @@ function mountVault(
       reason: "",
       scanned: 0,
       total: 0,
+      agents: [],
     })),
   } satisfies BotsApi;
   const profiles: ProfileApi = {

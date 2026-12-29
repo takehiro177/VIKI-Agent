@@ -32,6 +32,8 @@ from starlette.routing import Route
 from viki_agent.api_json import failure, json_response
 from viki_agent.conversations.subagents_api import TOOL_USE_ID
 from viki_agent.drivers.base import RunStopCode, RunStopError
+from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import provider
 
 MAX_ITEMS = 64
 MAX_STOPS = 4
@@ -41,14 +43,16 @@ NOT_FOUND = "This chat is not open."
 OVERLOADED = "Too many stop requests at once."
 
 _STOP_OUTCOMES: dict[RunStopCode, tuple[int, str]] = {
-    "not_running": (409, "Claude Code is not running for this chat."),
-    "unknown_run": (409, "This run is not running in this chat's Claude Code process."),
-    "refused": (409, "Claude Code did not stop this run."),
-    "timeout": (503, "Claude Code did not answer in time."),
+    "not_running": (409, "{agent} is not running for this chat."),
+    "unknown_run": (409, "This run is not running in this chat's {agent} process."),
+    "refused": (409, "{agent} did not stop this run."),
+    "timeout": (503, "{agent} did not answer in time."),
 }
 
 
 class _Actor(Protocol):
+    provider: AgentProvider
+
     def requests(self) -> list[dict[str, object]]: ...
 
     async def stop_run(self, block_id: str) -> None: ...
@@ -115,7 +119,7 @@ def run_routes(
             await actor.stop_run(tool_use_id)
         except RunStopError as exc:
             status, message = _STOP_OUTCOMES[exc.code]
-            return failure(exc.code, message, status)
+            return failure(exc.code, message.format(agent=provider(actor.provider).name), status)
         return json_response({"status": "sent"})
 
     async def admitted(session_id: str, tool_use_id: str) -> Response:

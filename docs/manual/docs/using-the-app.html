@@ -262,6 +262,8 @@ that asked, and on the right panel&#x27;s <strong>Home</strong> tab beside the s
 <p>While the chat&#x27;s agent waits, the chat reads &quot;Waiting for Codex&quot; or &quot;Waiting for Claude Code&quot;. If
 you write in the chat then, the wait ends and the agent reads your message first. The other agent
 goes on working.</p>
+<p>When the work fails or stops at a usage limit, the chat&#x27;s agent also reads the last error the other
+chat showed. VIKI Agent keeps that error only until it closes.</p>
 <p>If the reply ends before the other agent does, the result comes back by itself. A line in the chat
 names the work that ended, then the chat&#x27;s agent reads the result and answers. That reply uses your
 plan like any other. The result waits on the card instead, with <strong>Give to this chat</strong>, when:</p>
@@ -287,7 +289,10 @@ with it.</p>
 mode no wider than the asking chat&#x27;s, and never in <strong>Full access</strong>. For example, a chat in
 <strong>Manual</strong> starts Codex in <strong>Ask for approval</strong>, and a Codex chat in <strong>Ask for approval</strong> starts
 Claude Code in <strong>Manual</strong>, whatever the setting says. Codex can edit files in the folder in each of
-its modes, as in a chat of its own. From a chat in <strong>Plan</strong>, only Claude Code can take work.</p>
+its modes, as in a chat of its own. From a chat in <strong>Plan</strong>, only Claude Code can take work.
+In <strong>Auto</strong> or <strong>Approve for me</strong>, the other agent can push commits or change GitHub without you
+seeing it first. It is told to do so only when the task asks for it. Protect important branches on
+GitHub.</p>
 <ul class="label-list">
 <li><strong class="label-term">Where it works</strong><div class="label-body">in your chat&#x27;s folder, at the same time as the chat. It can change what the
 chat can. For a chat that runs in your vault, that includes the projects with <strong>Share with vault
@@ -730,7 +735,7 @@ options and server requirements.</p>
 <p>A Bot&#x27;s own servers are added and removed in <strong>Bot settings › MCP servers</strong> on the Bots page. See
 <a href="bots.html#mcp-servers-for-a-bot">MCP servers for a Bot</a>.</p>
 <h3 id="ask-a-chat-to-change-settings">Ask a chat to change settings</h3>
-<p>A chat you opened in the VIKI Agent window can change your settings and manage your routines, Bots
+<p>A Claude Code chat you opened in the VIKI Agent window can change your settings and manage your routines, Bots
 and Bot profiles when you ask it to, by running its own command. It can:</p>
 <ul>
 <li>read status and settings, and change settings;</li>
@@ -1377,7 +1382,8 @@ status again. Choose <strong>Refresh</strong> for the latest before you try agai
 <li><strong class="label-term">The merge could not be aborted.</strong><div class="label-body"></div></li>
 <li><strong class="label-term">A Bot&#x27;s copy changes only through its Bot.</strong><div class="label-body"></div></li>
 </ul>
-<p>A chat can read and change the same state with <code>viki-agent</code> commands:</p>
+<p>A Claude Code chat you opened in the VIKI Agent window can read and change the same state
+with these <code>viki-agent</code> commands.</p>
 <pre><code class="language-text">viki-agent project health &lt;slug&gt; | project fetch &lt;slug&gt;
 viki-agent worktree health &lt;id&gt;
 viki-agent worktree update &lt;id&gt; [--from base|remote]
@@ -1849,9 +1855,11 @@ the chat <a href="#hand-work-to-another-agent">hand work to another agent</a> in
 <ul>
 <li>Claude Code workers use Manual for <strong>Ask</strong> and auto mode for <strong>Auto</strong>.</li>
 <li>Codex workers can edit their worktree in both modes. <strong>Ask</strong> sends approval requests
-to you. <strong>Auto</strong> lets Codex review them. Workers don&#x27;t inherit <strong>Full access</strong>.
-If Codex starts reviewing a command the push guard refuses, VIKI Agent asks Codex
-to stop the turn. <a href="security.html#worker-chats">Worker safeguards</a> differ by agent.</li>
+to you. <strong>Auto</strong> lets Codex review them. Workers don&#x27;t inherit <strong>Full access</strong>.</li>
+<li>A worker has the rights of the chat that asked. It runs in <strong>Auto</strong> only while that chat is in
+<strong>Auto</strong> too. From a chat in another mode, it starts as under <strong>Ask</strong>. In <strong>Auto</strong> it can push
+commits or change GitHub without you seeing it first, so protect important branches on GitHub.
+<a href="security.html#worker-chats">Worker safeguards</a> differ by agent.</li>
 <li>Open <strong>Decision › Running chats</strong> to open or stop a worker. <strong>Stop all</strong> ends them all.
 Both also end the agents and commands a worker left running in the background, which closes
 its chat. You can open it again.</li>
@@ -1867,8 +1875,9 @@ it opens it again.</li>
 version it started from. Schema 49 added worker records, 50 added lesson scores, 51 added
 actions and 55 added saved actions. Version 56 records approvals for vault cards and keeps
 cards with recorded runs approved. Version 57 records work a chat hands to another agent, 58
-the parts of a chat whose agent changed, 59 which handed-over chats only read a copy, and 60 card
-proof. Checks made before version 60 have no recorded proof, so review those cards yourself. An
+the parts of a chat whose agent changed, 59 which handed-over chats only read a copy, 60 card
+proof, and 61 one table for the chats of every agent with its own sign-in.
+Checks made before version 60 have no recorded proof, so review those cards yourself. An
 upgrade from 57 leaves <code>app.sqlite3.v57-backup-&lt;id&gt;.sqlite3</code>. An older VIKI Agent refuses a
 newer database. Restoring the backup loses changes made since the upgrade.</p>
 </li>

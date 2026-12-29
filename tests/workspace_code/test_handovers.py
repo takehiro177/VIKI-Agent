@@ -7,6 +7,7 @@ import asyncio
 import threading
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -28,37 +29,50 @@ from tests.workspace_code.test_worker_chats import (
 )
 from viki_agent import storage
 from viki_agent.code.handover_returns import AskingChat, HandoverReturns
-from viki_agent.code.handovers import MAX_HELD_CHARS, HandoverRefused, Handovers, HandoverView
+from viki_agent.code.handovers import (
+    MAX_HELD_CHARS,
+    MAX_REASON_CHARS,
+    HandoverRefused,
+    Handovers,
+    HandoverView,
+)
 from viki_agent.code.session_roots import NamedFolder
 from viki_agent.code.worker_chats import (
     MSG_WORKER_FOLDER_LOST,
-    CodexWorkers,
+    AgentWorkers,
     Role,
     WorkerChats,
     handover_mode,
     worker_row,
 )
 from viki_agent.code.worker_read import row_view
+from viki_agent.drivers import roster
 from viki_agent.drivers.base import StartError
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
 from viki_agent.messaging.bot_fence import fence_reason
 from viki_agent.session import FolderLost, WorkerLaunch
 from viki_agent.state import AppState, Prefs
-from viki_agent.storage import CodexSessionRow, SessionRootRow, SessionStore, StateError
+from viki_agent.storage import ProviderSessionRow, SessionRootRow, SessionStore, StateError
 
 HANG_GUARD_S = 30.0  # a guard on waits that end in milliseconds, not a work bound
 
 
+WORKERS: tuple[AgentProvider, ...] = tuple(
+    agent for agent in CHAT_AGENTS if provider(agent).worker_modes is not None
+)
+
+
 class Chats(Rig):
-    """The worker rig with both agents ready, an asking chat in auto mode, and the handovers."""
+    """All workers ready, an asking chat in auto mode, and the handovers."""
 
     def __init__(self, store: SessionStore, tmp_path: Path) -> None:
         super().__init__(store, tmp_path)
         self.ready = True
         self.transcripts: dict[str, str] = {}
         self.asked: list[str] = []  # whose transcript was read
-        self.bindings: list[CodexSessionRow] = []
+        self.bindings: list[ProviderSessionRow] = []
         self.calls = 0
         self.asking: dict[str, AskingChat] = {}
         self.attended = True
@@ -74,16 +88,22 @@ class Chats(Rig):
         async def ready() -> bool:
             return self.ready
 
-        def attach(binding: CodexSessionRow) -> FakeSession:
+        def attach(agent: AgentProvider, session_id: str) -> FakeSession:
+            binding = self.store.provider_session(session_id, agent)
+            assert binding is not None
             self.bindings.append(binding)
-            return self.host.open(binding["session_id"], profile=False, agent_cli=False)
+            return self.host.open(session_id, profile=False, agent_cli=False)
 
         async def last_message(session_id: str) -> str:
             self.asked.append(session_id)
             return self.transcripts[session_id]
 
-        self.codex = CodexWorkers("scope", ready, attach)
-        self.service: WorkerChats = self.make(codex=self.codex)
+        accounts = [
+            AgentWorkers(agent, "scope", ready, partial(attach, agent))
+            for agent in WORKERS
+            if provider(agent).own_account
+        ]
+        self.service: WorkerChats = self.make(*accounts)
         self.service.bind_hold(self.hold, lambda: self.stops, self.plan_of)
         self.returns = HandoverReturns(
             chat=lambda session_id: self.asking.get(session_id),
@@ -114,7 +134,7 @@ class Chats(Rig):
 
     def in_codex(self, mode: str) -> str:
         """An asking chat that runs in Codex."""
-        self.store.create_codex_session(OTHER, "scope", None, STAMP, mode=mode)
+        self.store.create_provider_session("codex", OTHER, "scope", None, STAMP, mode=mode)
         return OTHER
 
     async def ask(
@@ -217,7 +237,7 @@ async def test_a_task_starts_in_the_other_agent_and_its_last_message_comes_back(
     if chats.bindings:
         stored = chats.store.get(started.child)
         assert stored is not None and stored["mode"] == mode
-        assert chats.store.codex_preferences(started.child) == ("example-model", "high")
+        assert chats.store.provider_preferences("codex", started.child) == ("example-model", "high")
     else:
         assert chats.order == [
             (
@@ -285,6 +305,37 @@ async def test_a_usage_limit_carries_its_reset(chats: Chats) -> None:
     assert chats.view().resets_at == 1_800_000_000
     await chats.settle()
     assert chats.stored()[0][2:4] == ("limit", 1_800_000_000)
+
+
+@pytest.mark.parametrize("limited", [False, True])
+@pytest.mark.parametrize("last", ["error", "turn.done"])
+async def test_work_that_failed_says_why(chats: Chats, limited: bool, last: str) -> None:
+    child = (await chats.ask()).child
+    chats.emit(child, "turn.started", turn_id="t")
+    chats.emit(child, "error", message="An earlier trouble.")
+    if limited:
+        chats.emit(child, "rate_limit", status="rejected", resets_at=1_800_000_000)
+    if last == "turn.done":
+        chats.emit(child, "error", message="x" * (MAX_REASON_CHARS + 5))
+        chats.emit(child, "turn.done", status="error")
+    else:  # Codex names the error right after the turn's end
+        chats.emit(child, "turn.done", status="error")
+        chats.emit(child, "error", message="x" * (MAX_REASON_CHARS + 5))
+    assert await chats.wait() == [(1, "limit" if limited else "failed", "")]
+    assert chats.view().reason == "x" * MAX_REASON_CHARS
+    chats.emit(child, "error", message="Of a later message.")
+    assert chats.view().reason == "x" * MAX_REASON_CHARS
+
+
+async def test_only_the_last_turns_error_is_a_reason(chats: Chats) -> None:
+    one, two = (await chats.ask()).child, (await chats.ask("codex")).child
+    chats.emit(one, "error", message="Before the turn.")
+    chats.turn(one, status="error")
+    chats.emit(two, "turn.started")
+    chats.emit(two, "error", message="Got over it.")
+    chats.emit(two, "turn.done", status="success")
+    assert [entry[:2] for entry in await chats.wait()] == [(1, "failed"), (2, "finished")]
+    assert chats.view().reason == chats.view(2).reason == ""
 
 
 async def test_a_long_result_is_held_only_as_far_as_it_can_be_given(chats: Chats) -> None:
@@ -655,7 +706,7 @@ async def test_the_plan_pause_holds_only_an_agent_whose_plan_it_measures(chats: 
     chats.plan_held = True
     assert await chats.refusal(chats.ask("claude")) == "held"
     child = (await chats.ask("codex")).child
-    chats.store.bind_codex_thread(child, "018d1234-7777-7999-8aaa-123456789012")
+    chats.store.bind_provider_thread("codex", child, "018d1234-7777-7999-8aaa-123456789012")
     chats.turn(child, "Done.")
     await chats.settle()
     assert (await chats.follow_up()).state == "working"
@@ -700,7 +751,7 @@ async def test_before_claude_code_reported_its_plan_a_codex_chat_asks_the_owner(
     assert await chats.refusal(chats.ask(caller=caller)) == "held"
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 async def test_a_handed_over_chat_hands_over_nothing(chats: Chats, agent: AgentProvider) -> None:
     child = (await chats.ask(agent)).child
     assert await chats.refusal(chats.ask(caller=child)) == "not_allowed"
@@ -833,9 +884,9 @@ async def test_a_follow_up_is_held_to_a_codex_chats_mode_of_now(chats: Chats) ->
     child = (await chats.ask(caller=caller)).child
     chats.turn(child, "First.")
     await chats.settle()
-    chats.store.save_codex_mode(caller, "ask")
+    chats.store.save_provider_mode("codex", caller, "ask")
     assert await chats.refusal(chats.follow_up(caller=caller)) == "mode_changed"
-    chats.store.save_codex_mode(caller, "auto_review")
+    chats.store.save_provider_mode("codex", caller, "auto_review")
     assert (await chats.follow_up(caller=caller)).state == "working"
 
 
@@ -864,18 +915,49 @@ async def test_a_later_start_works_without_questions_only_while_the_asking_chat_
     if caller == CALLER:
         chats.mode(mode)
     else:
-        chats.store.save_codex_mode(caller, mode)
+        chats.store.save_provider_mode("codex", caller, mode)
     chats.settings.worker_mode, chats.settings.default_mode = setting, "auto"
     launch = chats.service.spawn_guard(claude.child)
     assert isinstance(launch, WorkerLaunch) and launch.auto_allowed is allowed
     worker = worker_row(chats.store, codex.child)
     assert worker is not None
-    chats.service.check_codex(worker, "ask")  # the owner still answers each request
+    chats.service.check_worker("codex", worker, "ask")  # the owner still answers each request
     if allowed:
-        chats.service.check_codex(worker, "auto_review")
+        chats.service.check_worker("codex", worker, "auto_review")
         return
     with pytest.raises(StartError):
-        chats.service.check_codex(worker, "auto_review")
+        chats.service.check_worker("codex", worker, "auto_review")
+
+
+async def test_a_workers_modes_come_from_the_record(
+    chats: Chats, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = replace(
+        CODEX,
+        name="Sample",
+        worker_modes={"ask": "ask", "auto": "guided"},
+        modes={"ask": "ask", "guided": "auto", "full_access": "full"},
+    )
+    monkeypatch.setattr(roster, "CODEX", record)
+    child = (await chats.ask("codex")).child
+    stored = chats.store.get(child)
+    assert stored is not None and stored["mode"] == "guided"
+    chats.store.bind_provider_thread("codex", child, uid(800))
+    chats.turn(child, "First.")
+    await chats.settle()
+    assert (await chats.follow_up()).state == "working"
+
+    [worker] = rows(chats.store)
+    chats.service.check_worker("codex", worker, "guided")
+    with pytest.raises(StartError):
+        chats.service.check_worker("codex", worker, "full_access")
+    chats.settings.worker_mode = "ask"
+    with pytest.raises(StartError):
+        chats.service.check_worker("codex", worker, "guided")
+    chats.settings.worker_mode = "auto"
+    chats.mode("manual")
+    with pytest.raises(StartError, match="Sample can't approve"):
+        chats.service.check_worker("codex", worker, "guided")
 
 
 async def test_a_mode_lowered_while_a_start_is_prepared_holds_it(chats: Chats) -> None:
@@ -883,8 +965,11 @@ async def test_a_mode_lowered_while_a_start_is_prepared_holds_it(chats: Chats) -
         chats.mode("manual")  # during the look at Codex's account
         return True
 
-    assert chats.codex is not None
-    chats.service._codex = replace(chats.codex, ready=ready)
+    agents = dict(chats.service._agents)
+    codex = agents["codex"]
+    assert codex is not None
+    agents["codex"] = replace(codex, ready=ready)
+    chats.service._agents = agents
     assert await chats.refusal(chats.ask("codex")) == "mode_changed"
     assert rows(chats.store) == [] and not chats.host.actors
 
@@ -1028,14 +1113,14 @@ async def test_the_other_chat_runs_in_the_asking_chats_folder(chats: Chats) -> N
     launch = chats.service.spawn_guard(child)
     assert isinstance(launch, WorkerLaunch) and launch.fence.roots.cwd == root
     [worker] = rows(chats.store)
-    chats.service.check_codex(worker, "auto_review")
+    chats.service.check_worker("codex", worker, "auto_review")
     chats.settings.worker_mode = "ask"
     with pytest.raises(StartError):
-        chats.service.check_codex(worker, "auto_review")
+        chats.service.check_worker("codex", worker, "auto_review")
     assert row_view(worker, chats.actor(child), None)["worktree_id"] is None
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 async def test_the_other_chat_gets_the_asking_chats_other_folders(
     chats: Chats, agent: AgentProvider
 ) -> None:
@@ -1048,7 +1133,7 @@ async def test_the_other_chat_gets_the_asking_chats_other_folders(
     )
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 async def test_work_for_one_folder_is_recorded_there(chats: Chats, agent: AgentProvider) -> None:
     tree = NamedFolder(PROJECT, tree_id(1), chats.tmp_path / "tree")
     found = str(tree.path)
@@ -1072,7 +1157,7 @@ async def test_a_folder_that_went_after_the_owner_agreed_starts_nothing(
     assert chats.handovers.views(CALLER) == [] and rows(chats.store) == []
 
 
-@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("agent", WORKERS)
 @pytest.mark.parametrize("now", [None, NamedFolder(PROJECT, None, Path("project"))])
 async def test_a_chat_loses_the_one_folder_it_was_given_with_the_chat_that_asked(
     chats: Chats, agent: AgentProvider, now: NamedFolder | None
@@ -1082,13 +1167,13 @@ async def test_a_chat_loses_the_one_folder_it_was_given_with_the_chat_that_asked
     tree = NamedFolder(PROJECT, tree_id(1), Path(path))
     chats.roots.folders = {path: tree}
     child = (await chats.ask(agent, folder=path)).child
-    if agent == "codex":
-        chats.store.bind_codex_thread(child, "thread")
+    if provider(agent).own_account:
+        chats.store.bind_provider_thread(agent, child, "thread")
     _runs_in(chats, child, tree_id(1))
     [worker] = rows(chats.store)
     checks = [
         lambda: chats.service.spawn_guard(child),
-        lambda: chats.service.check_codex(worker, "auto_review"),
+        lambda: chats.service.check_worker("codex", worker, "auto_review"),
     ]
     for check in checks:
         check()

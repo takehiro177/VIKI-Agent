@@ -48,7 +48,7 @@ def test_v38_upgrade_has_a_valid_backup_and_keeps_every_existing_row(
     reopened = AppState(tmp_path / "state.json", Prefs())
     assert reopened.prefs(ordinary).model == qualified
     with reopened.store._connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         assert _every_row(connection) == _after_steps_50_to_60(
             _after_step_49(_after_step_48(_after_step_46(before)))
         )

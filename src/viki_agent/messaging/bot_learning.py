@@ -35,7 +35,7 @@ from anyio.to_thread import run_sync
 from viki_agent.app.settings import McpOff
 from viki_agent.automation.routines import stamp
 from viki_agent.domain import CanonicalRoot, PolicyKind
-from viki_agent.drivers.roster import PROVIDERS
+from viki_agent.drivers.roster import lookup
 from viki_agent.messaging import card_runs
 from viki_agent.messaging.bot_episodes import EpisodeRecorder, EpisodeStore
 from viki_agent.messaging.bot_fence import MSG_CHECK_HELD, MSG_CHECK_NOTE, FenceRoots, WriteFence
@@ -163,7 +163,7 @@ class BotLearning:
             raise LearningError("binding_unavailable") from None
         if info is None:
             return None
-        agent = next((record for record in PROVIDERS if record.id == info.runtime), None)
+        agent = lookup(info.runtime)
         if agent is None:
             raise LearningError("binding_unavailable")
         try:

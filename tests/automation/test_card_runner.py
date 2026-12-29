@@ -19,7 +19,7 @@ from tests.messaging.test_card_runs import _seed
 from tests.profiles import test_profile_launch_api
 from tests.profiles.test_profile_document import document
 from tests.profiles.test_profile_launch_api import AUTH, WRITE, FakeDriver
-from viki_agent import server
+from viki_agent import server, storage
 from viki_agent.automation import card_runner
 from viki_agent.automation.card_body import handoff_key_text, proof_key
 from viki_agent.automation.card_dispatch import digest
@@ -34,6 +34,14 @@ from viki_agent.messaging.bot_team import SEATS
 from viki_agent.profiles.service import ProfileService
 from viki_agent.turn_input import TurnInput
 from viki_agent.window import WindowManager
+
+
+@pytest.fixture(autouse=True)
+def _patient_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app writes the store from its own threads while these tests read and write it on the
+    event loop, where the store hardly waits. A loaded machine can hold the write lock for
+    longer, which no test here is about."""
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", HANG_GUARD_S)
 
 
 def ident() -> str:
@@ -134,7 +142,7 @@ async def test_card_loop_without_window(
         fix = author.replace("note.md", "revised.md") + "\n" + author
         # A card a chat or a Bot wrote waits for the owner's first Start.
         await runner.tick()
-        assert sent.empty() and runner.plans(vault) == []
+        assert sent.empty() and await asyncio.to_thread(runner.plans, vault) == []
         stack.approve("kanban/Release note.md")
         stack.approve("kanban/Earlier.md")
         stack.held = True
@@ -148,6 +156,14 @@ async def test_card_loop_without_window(
             assert not runner.probed
             with stack.store._connection() as db:
                 assert not db.execute("SELECT 1 FROM card_runs").fetchall()
+
+        def set_manual_vault() -> None:
+            runner.settings.patch(
+                ident(),
+                runner.settings.read().document.revision,
+                {"bots.manual_vaults": json.dumps([vault])},
+            )
+
         if stop in ("cancel_card", "reassign", "manual_vault"):
             lookup = runner.commands.service.lookup
             seen: list[str] = []
@@ -156,11 +172,7 @@ async def test_card_loop_without_window(
                 if not seen:
                     seen.append(value.command_id)
                     if stop == "manual_vault":
-                        runner.settings.patch(
-                            ident(),
-                            runner.settings.read().document.revision,
-                            {"bots.manual_vaults": json.dumps([vault])},
-                        )
+                        set_manual_vault()
                     elif stop == "cancel_card":
                         card.write_text(body("cancelled"), encoding="utf8")
                     else:
@@ -192,14 +204,15 @@ async def test_card_loop_without_window(
             ],
             strict=True,
         ):
-            plans = runner.plans(vault)
+            plans = await asyncio.to_thread(runner.plans, vault)
             assert [a.kind for _, a, _ in plans] == [kind]
             if kind == "start" and not manual:
                 # One card that cannot prepare must not starve another on every sweep.
                 first = card.with_name("Earlier.md")
                 first.write_text(body("todo"), encoding="utf8")
                 os.utime(first, (1_700_000_000, 1_700_000_000))
-                assert runner.plans(vault)[0][0].ref.endswith("Earlier.md")
+                plans = await asyncio.to_thread(runner.plans, vault)
+                assert plans[0][0].ref.endswith("Earlier.md")
                 attempts = 0
 
                 async def fail_first(profile_id: str, raw: dict[str, Any]) -> dict[str, Any]:
@@ -252,7 +265,7 @@ async def test_card_loop_without_window(
                         await stack.manager.close(writer_session, reason="requested")
                         stack.held = False
                         # The stopped chat is still waiting for a card lookup.
-                        assert runner.plans(vault) == []
+                        assert await asyncio.to_thread(runner.plans, vault) == []
                         await runner.tick()
                         assert sent.empty()
                     return
@@ -271,7 +284,7 @@ async def test_card_loop_without_window(
                 else:
                     driver.emit(TurnDone(status="cancelled", usage=Usage()))
                 await asyncio.wait_for(runner.changed.wait(), HANG_GUARD_S)
-                assert runner.plans(vault) == []
+                assert await asyncio.to_thread(runner.plans, vault) == []
                 await runner.tick()
                 assert sent.empty()
                 with stack.store._connection() as db:
@@ -316,12 +329,7 @@ async def test_card_loop_without_window(
                 # The project switch is independent from the owner's explicit Start.
                 with stack.store._connection(write=True) as db:
                     db.execute("UPDATE card_runs SET auto_kind=NULL WHERE session_id=?", (session,))
-                settings = runner.settings
-                settings.patch(
-                    ident(),
-                    settings.read().document.revision,
-                    {"bots.manual_vaults": json.dumps([vault])},
-                )
+                await asyncio.to_thread(set_manual_vault)
         await runner.tick()
         assert sent.empty()
         with stack.store._connection() as db:

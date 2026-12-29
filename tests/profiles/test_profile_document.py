@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
+from viki_agent.drivers import roster
+from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.profiles.profile_document import (
     Capability,
     CapabilityCatalog,
@@ -281,6 +284,14 @@ def test_mcp_configuration_schema_failure_is_invalid_not_unproven() -> None:
     evaluated = evaluate_profile(parsed(value), catalog(Capability("mcp_config", "supported")))
     row = next(row for row in evaluated.fields if row.field == "tools.mcp_configuration")
     assert (row.status, row.reason) == ("unsupported", "mcp_config_invalid")
+
+
+def test_a_profile_needs_an_agent_that_runs_profiles(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(roster, "CLAUDE", replace(CLAUDE, profiles=False))
+    evaluated = evaluate_profile(parsed(), catalog(Capability("effort_selection", "supported")))
+    row = next(row for row in evaluated.fields if row.field == "runtime.provider")
+    assert row.reason == "provider_unsupported"
+    assert "runtime.provider" in evaluated.blockers
 
 
 def test_non_claude_catalog_cannot_make_runtime_launchable() -> None:

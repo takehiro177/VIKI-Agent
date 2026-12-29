@@ -388,6 +388,7 @@ def test_bots_files_matches_the_files_window_route(tmp_path: Path) -> None:
         "reason": "",
         "scanned": 0,
         "total": 1,
+        "agents": [],
     }
 
 

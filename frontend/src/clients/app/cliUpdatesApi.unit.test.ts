@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { CHAT_AGENTS } from "../../state/chatAgents";
 import { createCliUpdatesApi } from "./cliUpdatesApi";
 
 const row = {
@@ -12,7 +13,11 @@ const row = {
   reason: "",
   output: "",
 };
-const body = { running: false, agents: [row, { ...row, id: "codex", latest: "" }] };
+// The client requires a row for every chat agent.
+const body = {
+  running: false,
+  agents: CHAT_AGENTS.map((id) => ({ ...row, id, latest: id === "claude" ? row.latest : "" })),
+};
 
 function answering(value: unknown, status = 200) {
   return vi.fn(async (_path: string | URL | Request, _init?: RequestInit) =>

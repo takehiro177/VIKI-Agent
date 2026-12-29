@@ -46,19 +46,21 @@ from viki_agent.conversations.codex import CodexConversations
 from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.drafts import draft_scope
 from viki_agent.conversations.turn_parts import render_excerpt_block
+from viki_agent.drivers import roster
 from viki_agent.drivers.base import Answer, StartError
 from viki_agent.drivers.codex import account as codex_account
 from viki_agent.drivers.codex import chats
 from viki_agent.drivers.codex.account import CodexAccount
+from viki_agent.drivers.codex.record import CODEX
 from viki_agent.events import Event, ModelOption, SessionStarted, TextDone, TurnDone, Usage
 from viki_agent.messaging.bot_fence import WriteFence
 from viki_agent.messaging.bot_usage import BotUsage
 from viki_agent.profiles.profile_launch import ProfileLaunchService
 from viki_agent.server import create_app
-from viki_agent.storage import CodexSessionRow, StateError
+from viki_agent.storage import ProviderSessionRow, StateError
 from viki_agent.turn_input import TurnInput
 
-from replay import expect
+from replay import FakeSpawner, expect
 
 NATIVE_ID = "018d1234-7777-7999-8aaa-123456789012"
 
@@ -71,7 +73,9 @@ async def test_codex_dispatch_reads_reviewed_excerpt_from_its_selected_vault(
     manager = rig.manager()
     manager.bind_excerpts(vault(rig.vault), ACTIVE)
     sid = ident()
-    binding = rig.state.store.create_codex_session(sid, draft_scope(rig.vault), None, "2000-01-01")
+    binding = rig.state.store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), None, "2000-01-01", mode="full_access"
+    )
 
     async def root(_sid: str) -> Path:
         return rig.vault
@@ -214,15 +218,38 @@ def test_codex_cannot_create_over_an_existing_chat(
         )
     manager = rig.manager()
     monkeypatch.setattr(rig, "manager", lambda: manager)
-    create = Mock(wraps=store.create_codex_session)
-    monkeypatch.setattr(store, "create_codex_session", create)
+    create = Mock(wraps=store.create_provider_session)
+    monkeypatch.setattr(store, "create_provider_session", create)
     with _client(rig) as client, authed(client) as ws:
         frame = _open(ws, sid, provider="codex")
         assert frame["type"] == "session.open.refused"
         assert frame["data"] == {"reason": "unavailable"}
         create.assert_not_called()
         assert manager.get(sid) is None
-        assert store.codex_session(sid) is None
+        assert store.provider_session(sid, "codex") is None
+
+
+def test_a_stored_chat_cannot_open_without_its_provider_account(tmp_path: Path) -> None:
+    rig, sid = Rig(tmp_path), ident()
+    manager = rig.manager()
+    binding = rig.state.store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), None, "2000-01-01", mode="ask"
+    )
+    app = create_app(
+        config=rig.config,
+        token=TOKEN,
+        manager=manager,
+        catalog=rig.catalog,
+        static_dir=None,
+        workspaces=rig.workspaces,
+        provider_accounts=None,
+    )
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client, authed(client) as ws:
+        frame = _open(ws, sid, existing_only=True)
+        assert frame["type"] == "session.open.refused"
+        assert frame["data"] == {"reason": "unavailable"}
+        assert manager.get(sid) is None
+        assert rig.state.store.provider_session(sid) == binding
 
 
 def test_third_provider_cannot_attach_a_stored_codex_chat(
@@ -231,15 +258,17 @@ def test_third_provider_cannot_attach_a_stored_codex_chat(
     rig, sid = Rig(tmp_path), ident()
     manager = rig.manager()
     monkeypatch.setattr(rig, "manager", lambda: manager)
-    monkeypatch.setattr(server, "CHAT_AGENTS", (*server.CHAT_AGENTS, "antigravity"))
+    monkeypatch.setattr(server, "CHAT_AGENTS", (*server.CHAT_AGENTS, "unlisted"))
     store = rig.state.store
-    binding = store.create_codex_session(sid, draft_scope(rig.vault), "gpt-b", "2000-01-01")
+    binding = store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), "gpt-b", "2000-01-01", mode="full_access"
+    )
     with _client(rig) as client, authed(client) as ws:
-        frame = _open(ws, sid, provider="antigravity")
+        frame = _open(ws, sid, provider="unlisted")
         assert frame["type"] == "session.open.refused"
         assert frame["data"] == {"reason": "unavailable"}
         assert manager.get(sid) is None
-        assert store.codex_session(sid) == binding
+        assert store.provider_session(sid, "codex") == binding
 
 
 def _mutate(
@@ -330,8 +359,8 @@ def test_codex_ignores_provider_defaults_and_reloads_the_app_setting(tmp_path: P
 def test_previously_saved_modes_reopen_with_user_review(tmp_path: Path, legacy: str) -> None:
     rig = Rig(tmp_path)
     sid = ident()
-    rig.state.store.create_codex_session(
-        sid, draft_scope(rig.vault), None, session.now_iso(), mode=legacy
+    rig.state.store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), None, session.now_iso(), mode=legacy
     )
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, existing_only=True)
@@ -445,7 +474,7 @@ def test_protected_codex_refuses_a_replaced_vault(
     sid = ident()
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
-        rig.state.store.bind_codex_thread(sid, NATIVE_ID)
+        rig.state.store.bind_provider_thread("codex", sid, NATIVE_ID)
         rig.vault.rename(tmp_path / "original")
         rig.vault.mkdir()
         refused = _mutate(ws, opened, "turn.send", text="Do not edit the new folder")
@@ -453,11 +482,7 @@ def test_protected_codex_refuses_a_replaced_vault(
         assert any(f["type"] == "error" and "folder" in f["data"]["message"] for f in refused)
 
 
-@pytest.mark.parametrize("worktree", [False, True])
-def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool
-) -> None:
-    rig = Rig(tmp_path)
+def _ask_project(rig: Rig, tmp_path: Path, *, worktree: bool) -> tuple[str, Path]:
     rig.settings.patch(ident(), 0, {"chat.codex_mode": "ask"})
     project = tmp_path / "project"
     project.mkdir()
@@ -477,42 +502,88 @@ def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
             "created_at": session.now_iso(),
         }
     )
+    return sid, project
+
+
+def _pending_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    project: Path,
+    ws: WebSocketTestSession,
+    opened: dict[str, Any],
+) -> tuple[FakeSpawner, dict[str, Any]]:
+    started = _spawn(
+        monkeypatch,
+        [
+            *_setup(tmp_path),
+            _call(4, "thread/start"),
+            _reply(
+                4,
+                {
+                    **_start_result(project, WORKSPACE),
+                    "approvalPolicy": "on-request",
+                    "approvalsReviewer": "user",
+                },
+            ),
+            _call(5, "turn/start"),
+            _notify("turn/started", threadId=NATIVE_ID, turn={"id": TURN}),
+            _reply(5, {"turn": {"id": TURN}}),
+            _command_request(project),
+            _call(6, "turn/interrupt"),
+            _reply(6, {}),
+            _notify(
+                "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "interrupted"}
+            ),
+        ],
+        tmp_path,
+    )
+    sent = _mutate(ws, opened, "turn.send", text="Inspect Docker")
+    assert sent[-1]["data"]["status"] == "applied"
+    card = next((f for f in sent if f["type"] == "permission.requested"), None)
+    while card is None or card["type"] == "vault.sessions":
+        card = recv(ws, HANG_GUARD_S)
+    assert card["type"] == "permission.requested"
+    assert card["data"]["host_command"] == "docker version"
+    return started, card
+
+
+def test_an_open_codex_request_is_in_the_requests_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    sid, project = _ask_project(rig, tmp_path, worktree=False)
+    monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
+    path = f"/api/v2/sessions/{sid}/requests"
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with _client(rig) as client, authed(client) as ws:
+        opened = _open(ws, sid, provider="codex")
+        raised = "2026-10-09T00:00:00.000Z"
+        monkeypatch.setattr(session, "now_iso", lambda: raised)
+        _, card = _pending_command(tmp_path, monkeypatch, project, ws, opened)
+        monkeypatch.setattr(session, "now_iso", lambda: "2026-10-09T00:06:00.000Z")
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        assert response.json() == {
+            "requests": [
+                {"tool_use_id": card["data"]["tool_use_id"], "run": None, "raised_at": raised}
+            ]
+        }
+        stopped = _mutate(ws, opened, "turn.interrupt")
+        assert any(f["type"] == "request.cancelled" for f in stopped)
+        assert client.get(path, headers=headers).json() == {"requests": []}
+
+
+@pytest.mark.parametrize("worktree", [False, True])
+def test_codex_stops_a_pending_request_before_changing_mode_and_resuming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worktree: bool
+) -> None:
+    rig = Rig(tmp_path)
+    sid, project = _ask_project(rig, tmp_path, worktree=worktree)
     monkeypatch.setattr(chats, "find_codex_cli", lambda: tmp_path / "codex.exe")
     with _client(rig) as client, authed(client) as ws:
         opened = _open(ws, sid, provider="codex")
         assert opened["data"]["mode"] == "ask"
-        started = _spawn(
-            monkeypatch,
-            [
-                *_setup(tmp_path),
-                _call(4, "thread/start"),
-                _reply(
-                    4,
-                    {
-                        **_start_result(project, WORKSPACE),
-                        "approvalPolicy": "on-request",
-                        "approvalsReviewer": "user",
-                    },
-                ),
-                _call(5, "turn/start"),
-                _notify("turn/started", threadId=NATIVE_ID, turn={"id": TURN}),
-                _reply(5, {"turn": {"id": TURN}}),
-                _command_request(project),
-                _call(6, "turn/interrupt"),
-                _reply(6, {}),
-                _notify(
-                    "turn/completed", threadId=NATIVE_ID, turn={"id": TURN, "status": "interrupted"}
-                ),
-            ],
-            tmp_path,
-        )
-        sent = _mutate(ws, opened, "turn.send", text="Inspect Docker")
-        assert sent[-1]["data"]["status"] == "applied"
-        card = next((f for f in sent if f["type"] == "permission.requested"), None)
-        while card is None or card["type"] == "vault.sessions":
-            card = recv(ws, HANG_GUARD_S)
-        assert card["type"] == "permission.requested"
-        assert card["data"]["host_command"] == "docker version"
+        started, card = _pending_command(tmp_path, monkeypatch, project, ws, opened)
         denied = _mutate(ws, opened, "session.set_mode", mode="full_access")
         assert denied[-1]["data"] == {"status": "rejected", "reason": "turn_running"}
         stopped = _mutate(ws, opened, "turn.interrupt")
@@ -580,7 +651,9 @@ def _create_codex_bot(client: TestClient, rig: Rig, bot_id: str) -> tuple[str, d
     )
     assert response.status_code == 201, response.text
     bot = response.json()["bot"]
-    rig.settings.patch(ident(), 0, {"bots.codex": json.dumps([bot_id]), "chat.codex_mode": "ask"})
+    rig.settings.patch(
+        ident(), 0, {"bots.agents": json.dumps({bot_id: "codex"}), "chat.codex_mode": "ask"}
+    )
     return bot["chat_session_id"], {"expected_state_revision": bot["state_revision"]}
 
 
@@ -618,7 +691,7 @@ def test_bot_chat_id_is_reserved_until_preparation(
                 frame["type"] == "session.open.refused" and frame["data"]["reason"] == "unavailable"
             )
         assert manager.get(sid) is None and store.get(sid) is None and not rig.drivers
-        assert store.codex_session(sid) is None
+        assert store.provider_session(sid, "codex") is None
         assert client.get("/api/v2/bots", headers=WRITE).status_code == 200
         if source == "empty":
             result = client.post(f"/api/v2/bots/{bot_id}/chat", headers=WRITE, json=request)
@@ -732,8 +805,8 @@ def test_codex_bot_refuses_to_start_or_resume_without_its_fence(
         path = f"/api/v2/bots/{bot_id}/chat"
         assert client.post(path, headers=WRITE, json=request).status_code == 200
         if mode != "full_access":
-            rig.state.store.bind_codex_thread(sid, NATIVE_ID)
-            rig.state.store.save_codex_mode(sid, mode)
+            rig.state.store.bind_provider_thread("codex", sid, NATIVE_ID)
+            rig.state.store.save_provider_mode("codex", sid, mode)
 
     resolve = AsyncMock(return_value=None, side_effect=error)
     monkeypatch.setattr(session.SessionManager, "_resolve_bot_fence", resolve)
@@ -863,11 +936,11 @@ def test_bot_codex_model_and_effort_reach_the_thread_and_turn_after_restart(
     with _client(rig) as client:
         sid, request = _create_codex_bot(client, rig, bot_id)
         pick = {"model": "gpt-y", "effort": "high"}
-        rig.settings.patch(ident(), 1, {"bots.codex_models": json.dumps({bot_id: pick})})
+        rig.settings.patch(ident(), 1, {"bots.agent_models": json.dumps({bot_id: {"codex": pick}})})
         result = client.post(path, headers=WRITE, json=request)
         assert result.status_code == 200, result.text
         assert result.json()["preview"]["prefs"] == {"mode": "full_access", **pick}
-        rig.settings.patch(ident(), 2, {"bots.codex_models": None})
+        rig.settings.patch(ident(), 2, {"bots.agent_models": None})
 
     for resume in (False, True):
         steps = _setup(tmp_path)[:-1]
@@ -954,7 +1027,7 @@ def test_bot_chat_keeps_codex_after_changing_agent_and_restarting(
         stale_window.create(sid)
     assert refused.value.code == "conflict"
     assert stale_window.get(sid) is None
-    rig.settings.patch(ident(), 1, {"bots.codex": "[]"})
+    rig.settings.patch(ident(), 1, {"bots.agents": "{}"})
     with _client(rig) as client, authed(client) as ws:
         result = client.post(path, headers=WRITE, json=request)
         assert result.status_code == 200, result.text
@@ -990,13 +1063,13 @@ def test_codex_resumes_after_permission_changes_during_a_store_commit(
             assert "guard" not in params
         return FakeCodex(None, params["thread_id"], params["save_thread"], params["emit"])
 
-    def contended(read: Callable[[str], object]) -> Callable[[str], object]:
+    def contended[**P](read: Callable[P, object]) -> Callable[P, object]:
         # A concurrent commit outlasts the loop's short timeout but fits the worker's wait.
-        def lookup(sid: str) -> object:
+        def lookup(*args: P.args, **kwargs: P.kwargs) -> object:
             try:
                 asyncio.get_running_loop()
             except RuntimeError:
-                return read(sid)
+                return read(*args, **kwargs)
             raise StateError("busy")
 
         return lookup
@@ -1019,8 +1092,10 @@ def test_codex_resumes_after_permission_changes_during_a_store_commit(
             assert changed[-1]["data"]["status"] == "applied"
             if mode == "auto_review":
                 store = rig.state.store
-                monkeypatch.setattr(store, "codex_session", contended(store.codex_session))
-                monkeypatch.setattr(store, "codex_preferences", contended(store.codex_preferences))
+                monkeypatch.setattr(store, "provider_session", contended(store.provider_session))
+                monkeypatch.setattr(
+                    store, "provider_preferences", contended(store.provider_preferences)
+                )
             sent = _mutate(ws, opened, "turn.send", text=f"Continue in {mode}")
             assert sent[-1]["data"]["status"] == "applied", sent
             replies = [f["data"]["text"] for f in sent if f["type"] == "text.done"]
@@ -1131,9 +1206,9 @@ async def test_codex_titles_use_bound_native_previews_and_keep_them_on_a_miss(
     store = Rig(tmp_path).state.store
     scope = draft_scope(tmp_path)
     sid = ident()
-    store.create_codex_session(sid, scope, None, "2000-01-01")
-    store.bind_codex_thread(sid, NATIVE_ID)
-    bindings = store.codex_sessions(scope, 1)
+    store.create_provider_session("codex", sid, scope, None, "2000-01-01", mode="full_access")
+    store.bind_provider_thread("codex", sid, NATIVE_ID)
+    bindings = store.provider_sessions("codex", scope, 1)
     thread = {
         "id": NATIVE_ID,
         "preview": "Review  the\n report\n\n[VIKI conversation context v1]\nQuoted content",
@@ -1168,7 +1243,8 @@ async def test_codex_titles_survive_more_than_one_native_page(
 ) -> None:
     threads = [{"id": ident(), "name": f"Chat {i}", "preview": f"Prompt {i}"} for i in range(120)]
     bindings = [
-        CodexSessionRow(
+        ProviderSessionRow(
+            provider="codex",
             session_id=ident(),
             scope="scope",
             rooted=False,
@@ -1205,7 +1281,8 @@ async def test_codex_keeps_titles_read_before_the_page_or_time_limit(
 ) -> None:
     service = CodexConversations(tmp_path)
     bindings = [
-        CodexSessionRow(
+        ProviderSessionRow(
+            provider="codex",
             session_id=ident(),
             scope="scope",
             rooted=False,
@@ -1290,9 +1367,9 @@ async def test_overlapping_codex_titles_share_one_lookup(
     store = Rig(tmp_path).state.store
     scope = draft_scope(tmp_path)
     sid = ident()
-    store.create_codex_session(sid, scope, None, "2000-01-01")
-    store.bind_codex_thread(sid, NATIVE_ID)
-    bindings = store.codex_sessions(scope, 1)
+    store.create_provider_session("codex", sid, scope, None, "2000-01-01", mode="full_access")
+    store.bind_provider_thread("codex", sid, NATIVE_ID)
+    bindings = store.provider_sessions("codex", scope, 1)
     release = asyncio.Event()
 
     async def pending(*_args: object) -> dict:
@@ -1321,15 +1398,19 @@ async def test_slow_native_titles_keep_the_chat_list_and_close_the_reader(
     rig = Rig(tmp_path)
     sid = ident()
     scope = draft_scope(rig.vault)
-    rig.state.store.create_codex_session(sid, scope, None, "2000-01-01")
-    rig.state.store.bind_codex_thread(sid, NATIVE_ID)
+    rig.state.store.create_provider_session(
+        "codex", sid, scope, None, "2000-01-01", mode="full_access"
+    )
+    rig.state.store.bind_provider_thread("codex", sid, NATIVE_ID)
     rpc = AsyncMock()
     getattr(rpc, stall).side_effect = pending
     monkeypatch.setattr(codex, "find_cli", lambda: tmp_path / "synthetic.exe")
     monkeypatch.setattr(codex, "CodexRPC", lambda *_args, **_kwargs: rpc)
     monkeypatch.setattr(codex, "_LIST_DEADLINE_S", 0)
     async with asyncio.timeout(HANG_GUARD_S):
-        rows = await CodexConversations(rig.data).listing(rig.state.store.codex_sessions(scope, 1))
+        rows = await CodexConversations(rig.data).listing(
+            rig.state.store.provider_sessions("codex", scope, 1)
+        )
 
     assert [(row.session_id, row.title, row.provider) for row in rows] == [
         (sid, "Codex chat", "codex")
@@ -1343,8 +1424,10 @@ def test_a_foreign_scope_binding_refuses_without_falling_back_to_claude(tmp_path
     rig = Rig(tmp_path)
     sid = ident()
     store = rig.state.store
-    store.create_codex_session(sid, draft_scope(tmp_path / "another"), None, "2000-01-01")
-    store.bind_codex_thread(sid, NATIVE_ID)
+    store.create_provider_session(
+        "codex", sid, draft_scope(tmp_path / "another"), None, "2000-01-01", mode="full_access"
+    )
+    store.bind_provider_thread("codex", sid, NATIVE_ID)
     with _client(rig) as client, authed(client) as ws:
         assert _open(ws, sid)["type"] == "session.open.refused"
         assert _open(ws, sid, provider="codex")["type"] == "session.open.refused"
@@ -1354,11 +1437,12 @@ def test_a_foreign_scope_binding_refuses_without_falling_back_to_claude(tmp_path
 def test_a_bound_draft_reopens_without_a_native_thread(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     sid = ident()
-    rig.state.store.create_codex_session(sid, draft_scope(rig.vault), "gpt-example", "2000-01-01")
-    # A format-52 binding created by the original release has a hard-coded "high" placeholder.
-    rig.state.store.update(
-        sid, lambda _row: {"mode": "default", "model": "gpt-example", "effort": "high"}
+    rig.state.store.create_provider_session(
+        "codex", sid, draft_scope(rig.vault), "gpt-example", "2000-01-01", mode="full_access"
     )
+    # A format-52 binding created by the original release has a hard-coded "high" placeholder.
+    with rig.state.store._connection(write=True) as db:
+        db.execute("UPDATE sessions SET mode='default', effort='high' WHERE session_id=?", (sid,))
     with _client(rig) as client, authed(client) as ws:
         response = client.patch(
             f"/api/v2/sessions/{sid}/prefs",
@@ -1762,6 +1846,18 @@ def test_a_vault_chat_starts_without_a_shared_project_that_is_gone(
         assert sent[-1]["data"]["status"] == "applied"
         assert [f for f in sent if f["type"] == "error"] == []
     assert roots == [(str(project),) if state == "present" else ()]
+
+
+def test_a_failed_open_without_an_own_account_requires_model_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path)
+    with _client(rig) as client, authed(client) as ws:
+        monkeypatch.setattr(roster, "CODEX", replace(CODEX, own_account=False))
+        monkeypatch.setattr(rig.state.store, "session_origin", Mock(side_effect=StateError("busy")))
+        answer = _open(ws, ident(), provider="codex", existing_only=True, expected_model="gpt-x")
+        assert answer["type"] == "session.open.refused"
+        assert answer["data"] == {"reason": "model_review_required"}
 
 
 def test_a_new_chat_is_refused_with_an_answer_when_the_store_is_busy(

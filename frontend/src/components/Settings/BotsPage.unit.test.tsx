@@ -316,17 +316,19 @@ test("selects agents only in this vault and drops stale Claude model warnings", 
     botsApi: api([bot, elsewhere]),
     profileApi: profiles(),
     agents: {
-      ids: ["active"],
+      picked: new Map([["active", "codex"]]),
       writable: true,
       pending: null,
       failed: null,
-      account: {
-        status: { state: "signed_out", models: [], login_pending: false },
-        busy: false,
-        error: null,
-        check: vi.fn(),
-        signIn: vi.fn(),
-        cancel: vi.fn(),
+      accounts: {
+        codex: {
+          status: { state: "signed_out", models: [], login_pending: false },
+          busy: false,
+          error: null,
+          check: vi.fn(),
+          signIn: vi.fn(),
+          cancel: vi.fn(),
+        },
       },
       openProviders,
       choose,
@@ -340,7 +342,7 @@ test("selects agents only in this vault and drops stale Claude model warnings", 
   fireEvent.click(screen.getByRole("button", { name: "Open Providers" }));
   expect(openProviders).toHaveBeenCalledTimes(1);
   fireEvent.change(agent, { target: { value: "claude" } });
-  expect(choose).toHaveBeenCalledWith("active", false);
+  expect(choose).toHaveBeenCalledWith("active", "claude");
 });
 
 test("an empty vault can open Manage Bots directly, even with project routes", async () => {
@@ -363,25 +365,27 @@ test("Codex choices follow this model and reset effort when switching models", a
   setup({
     botsApi: api([{ ...stuck(), launch: null }]),
     agents: {
-      ids: ["b1"],
+      picked: new Map([["b1", "codex"]]),
       writable: true,
       pending: null,
       failed: null,
       choose: vi.fn(),
       openProviders: vi.fn(),
-      codexModels: new Map([["b1", { model: "second", effort: "high" }]]),
+      models: new Map([["b1", { codex: { model: "second", effort: "high" } }]]),
       chooseModel: save,
-      account: {
-        status: {
-          state: "ready",
-          login_pending: false,
-          models: [option("first", ["low"]), option("second", ["medium", "high"])],
+      accounts: {
+        codex: {
+          status: {
+            state: "ready",
+            login_pending: false,
+            models: [option("first", ["low"]), option("second", ["medium", "high"])],
+          },
+          busy: false,
+          error: null,
+          check: vi.fn(),
+          signIn: vi.fn(),
+          cancel: vi.fn(),
         },
-        busy: false,
-        error: null,
-        check: vi.fn(),
-        signIn: vi.fn(),
-        cancel: vi.fn(),
       },
     },
   });
@@ -535,19 +539,21 @@ test("the agent stays on Claude until a pending save settles and errors stay on 
     botsApi: api([{ ...stuck(), launch: null }]),
     profileApi,
     agents: {
-      ids: [],
+      picked: new Map(),
       writable: true,
       pending: null,
       failed: null,
       choose: vi.fn(),
       openProviders: vi.fn(),
-      account: {
-        status: null,
-        busy: false,
-        error: null,
-        check: vi.fn(),
-        signIn: vi.fn(),
-        cancel: vi.fn(),
+      accounts: {
+        codex: {
+          status: null,
+          busy: false,
+          error: null,
+          check: vi.fn(),
+          signIn: vi.fn(),
+          cancel: vi.fn(),
+        },
       },
     },
   });

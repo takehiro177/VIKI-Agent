@@ -1084,7 +1084,7 @@ _CURRENT_SCHEMA_NAMES = sorted(
         *storage.WORKER_SCHEMAS,
         *storage.WORKER_INDEXES,
         *storage.BOT_LESSON_SCORE_SCHEMAS,
-        "codex_sessions",
+        "provider_sessions",
         *storage.DECISION_SAVED_SCHEMAS,
         "card_approvals",
         *storage.HANDOVER_SCHEMAS,
@@ -1518,7 +1518,7 @@ def test_validate_expects_the_decision_tables_where_their_names_sort(tmp_path: P
     assert sorted(_CURRENT_SCHEMA_NAMES) == _CURRENT_SCHEMA_NAMES
     retro = _CURRENT_SCHEMA_NAMES.index("retro_decisions")
     assert _CURRENT_SCHEMA_NAMES[retro - 1 : retro + 2] == [
-        "provider_catalogs",
+        "provider_sessions",
         "retro_decisions",
         "routine_commands",
     ]
@@ -1757,7 +1757,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
     store in the wild means exactly these objects and their autoindexes, so a later change takes
     its own schema step. The version literal is pinned here, so the refusals elsewhere really
     describe a store one version newer than this build's."""
-    assert SCHEMA_VERSION == 60
+    assert SCHEMA_VERSION == 61
     # What the rebuild changes is read off the shipped text rather than retyped: one CHECK each.
     for current, before, widened, narrow in (
         (
@@ -1777,7 +1777,7 @@ def test_fresh_schema_13_ddl_is_frozen(tmp_path: Path) -> None:
         assert current.replace(widened, narrow) == before
     state = AppState(tmp_path / "state.json", Prefs())
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (60,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (61,)
         rows = connection.execute(
             "SELECT type,name,sql FROM sqlite_schema "
             f"WHERE tbl_name IN ({_SCHEMA_THIRTEEN_TABLES}) ORDER BY type,name"
@@ -2379,7 +2379,7 @@ _SCHEMA_SEVEN_TABLES = sorted(
             name
             for name in _CURRENT_SCHEMA_NAMES
             if name not in storage.PROJECT_SCHEMAS
-            and name not in {"workspaces_active", "task_attempts_active", "codex_sessions"}
+            and name not in {"workspaces_active", "task_attempts_active", "provider_sessions"}
             and name != "card_approvals"
             and name not in storage.HANDOVER_SCHEMAS
             and name not in storage.HANDOVER_INDEXES
@@ -2489,9 +2489,27 @@ _V45_WORKTREE_COLUMNS = "worktree_id,workspace_id,path,branch,base_oid,state,cre
 _V46_CHECK_COLUMNS = "check_id,workspace_id,body,timeout_s,created_at"
 
 
+def _downgrade_provider_sessions(connection: sqlite3.Connection) -> None:
+    """Undo step 61 on a current fixture. Older fixtures already have their own schema."""
+    if not connection.execute(
+        "SELECT 1 FROM sqlite_schema WHERE name='provider_sessions'"
+    ).fetchone():
+        return
+    assert not connection.execute(
+        "SELECT 1 FROM provider_sessions WHERE provider!='codex'"
+    ).fetchone()
+    connection.execute(storage._CODEX_SESSION_SCHEMA_V58)
+    connection.execute(
+        "INSERT INTO codex_sessions (session_id,scope,rooted,created_at,thread_id,app_tools) "
+        "SELECT session_id,scope,rooted,created_at,thread_id,app_tools FROM provider_sessions"
+    )
+    connection.execute("DROP TABLE provider_sessions")
+
+
 def _downgrade_card_proof(connection: sqlite3.Connection) -> None:
     """Undo step 60: restore the v59 card columns and remove the send-back ledger. An older fixture
     is left as it is."""
+    _downgrade_provider_sessions(connection)
     connection.execute("DROP TABLE IF EXISTS card_send_backs")
     names = {row[1] for row in connection.execute("PRAGMA table_info(card_runs)")}
     if "interrupted" in names:
@@ -2504,7 +2522,7 @@ def _downgrade_card_proof(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_reader(connection: sqlite3.Connection) -> None:
-    """Undo steps 60 and 59 on a current fixture: drop the columns step 59 added. An older
+    """Undo steps 61 to 59 on a current fixture: drop the columns step 59 added. An older
     fixture is left as it is."""
     _downgrade_card_proof(connection)
     for table, columns in (("worker_chats", ["role"]), ("handovers", ["copied_at", "moved"])):
@@ -2515,7 +2533,7 @@ def _downgrade_reader(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_chat_parts(connection: sqlite3.Connection) -> None:
-    """Undo steps 60 to 58 on a current fixture. An older fixture is left as it is."""
+    """Undo steps 61 to 58 on a current fixture. An older fixture is left as it is."""
     _downgrade_reader(connection)
     if connection.execute("SELECT 1 FROM sqlite_schema WHERE name='chat_parts'").fetchone():
         connection.execute("DROP TABLE chat_parts")  # with its index and its trigger
@@ -2523,7 +2541,7 @@ def _downgrade_chat_parts(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_handovers(connection: sqlite3.Connection) -> None:
-    """Undo steps 60 to 57 on a current fixture: drop handovers and put worker_chats back to its
+    """Undo steps 61 to 57 on a current fixture: drop handovers and put worker_chats back to its
     step-49 DDL with its rows. An older fixture is left as it is."""
     _downgrade_chat_parts(connection)
     if not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='handovers'").fetchone():
@@ -2538,7 +2556,7 @@ def _downgrade_handovers(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
-    """Undo steps 54 through 60 on a current fixture, leaving older fixtures untouched."""
+    """Undo steps 54 through 61 on a current fixture, leaving older fixtures untouched."""
     _downgrade_handovers(connection)
     connection.execute("DROP TABLE IF EXISTS card_approvals")
     connection.execute("DROP TABLE IF EXISTS decision_saved_actions")
@@ -2550,7 +2568,7 @@ def _downgrade_taint_origin(connection: sqlite3.Connection) -> None:
 
 
 def _downgrade_codex_sessions(connection: sqlite3.Connection) -> None:
-    """Undo steps 52 through 60 so a fixture validates at 51."""
+    """Undo steps 52 through 61 so a fixture validates at 51."""
     _downgrade_taint_origin(connection)
     connection.execute("DROP TABLE IF EXISTS codex_sessions")
 
@@ -2661,17 +2679,27 @@ def _after_step_49(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     return {**before, "worker_chats": []}
 
 
+def _after_provider_sessions(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    """A chat from before step 58 has no app tools. Step 61 drops only the old identity."""
+    after = before.copy()
+    after["provider_sessions"] = [
+        (sid, "codex", scope, rooted, stamp, thread, tools[0] if tools else 0)
+        for sid, scope, rooted, stamp, thread, _identity, *tools in after.pop("codex_sessions")
+    ]
+    return after
+
+
 def _after_steps_50_to_60(before: dict[str, list[Any]]) -> dict[str, list[Any]]:
     """These fixtures have no prior card runs, so step 56 adds an empty approvals table. Step 57
     adds an empty handovers table and step 58 an empty chat_parts table. Step 59 gives every
     worker chat the role `work`. Step 60 adds an empty send-back ledger, and proof fields that are
-    null on the card rows."""
+    null on the card rows. Step 61 renames the empty chat table here."""
     workers = {"worker_chats": [(*row, "work") for row in before.get("worker_chats", ())]}
     after = {
         **before,
         **(workers if "worker_chats" in before else {}),
         "bot_lesson_scores": [],
-        "codex_sessions": [],
+        "provider_sessions": [],
         "decision_saved_actions": [],
         "card_approvals": [],
         "handovers": [],

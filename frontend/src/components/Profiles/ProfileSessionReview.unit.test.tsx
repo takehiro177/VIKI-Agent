@@ -6,12 +6,15 @@ import {
   type ProfileLaunchApi,
   ProfileLaunchApiError,
 } from "../../clients/profiles/profileLaunchApi";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import { HANG_GUARD_MS } from "../../testing/hangGuard";
 import { ProfileSessionReview } from "./ProfileSessionReview";
 
 const WAIT = { timeout: HANG_GUARD_MS, interval: 1 };
 
+const codexProfiles = CHAT_CAPABILITIES.codex.profiles;
 afterEach(() => {
+  Object.assign(CHAT_CAPABILITIES.codex, { profiles: codexProfiles });
   cleanup();
 });
 const preview = (
@@ -467,6 +470,34 @@ it.each(["connection_missing", "connections_unavailable", "connection_invalid"])
     expect(alert).not.toContain("To continue after that");
   },
 );
+
+it("shows the full review when Codex can run a profile", async () => {
+  Object.assign(CHAT_CAPABILITIES.codex, { profiles: true });
+  const bot = preview("b", "Agent", {
+    runtime: "codex",
+    launchable: true,
+    blockers: [],
+    warnings: [],
+    prefs: { mode: "ask", effort: "high", model: null },
+  });
+  render(<ProfileSessionReview api={api(vi.fn().mockResolvedValue(bot))} sessionId="b" />);
+  expect(
+    await screen.findByText(/Profile instructions · Agent · revision 2/, {}, WAIT),
+  ).toBeTruthy();
+  expect(screen.getByText(/Vault policy: ordinary/)).toBeTruthy();
+  expect(screen.queryByText(/MCP servers stay off/)).toBeNull();
+});
+
+it("uses the agent's default for an unknown permission mode in the short review", async () => {
+  const bot = preview("b", "Agent", {
+    runtime: "codex",
+    prefs: { mode: "unknown", effort: "high", model: null },
+  });
+  render(<ProfileSessionReview api={api(vi.fn().mockResolvedValue(bot))} sessionId="b" />);
+  expect(await screen.findByText(/ask you before going beyond the sandbox/, {}, WAIT)).toBeTruthy();
+  expect(screen.getByText(/Model: Codex default/)).toBeTruthy();
+  expect(screen.queryByText(/without asking/)).toBeNull();
+});
 
 it("names the chat's own permission mode in a Codex Bot review", async () => {
   const bot = preview("b", "Agent", {

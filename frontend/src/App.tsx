@@ -108,7 +108,7 @@ import { connectionName, isConnectionModel, runsOn } from "./components/AgentMar
 import { createAvatarUrls } from "./components/Avatar/avatarUrls";
 import { boundIdentity, createBoundIdentityCache } from "./components/Avatar/boundIdentity";
 import { type Identity, IdentityContext } from "./components/Avatar/identity";
-import { botUsesCodex, useBotAgents } from "./components/Bots/BotAgent";
+import { botAgentOf, botsRunOn, useBotAgents } from "./components/Bots/BotAgent";
 import { BotChatBar } from "./components/Bots/BotChatBar";
 import { BotFace } from "./components/Bots/BotFace";
 import { BotMemoryDialog } from "./components/Bots/BotMemoryDialog";
@@ -467,6 +467,7 @@ import {
   continuationPlace,
   defaultChatAgent,
   hasOwnAccount,
+  runsProfile,
   sessionAgent,
   useAgentDrafts,
 } from "./state/chatAgents";
@@ -3138,14 +3139,14 @@ export function App({
         api: botsApi,
         profiles: profileApi,
         launch: profileLaunchApi,
-        usesCodex: (id) => botUsesCodex(shellStore.getSnapshot(), id),
+        agentOf: (id) => botAgentOf(shellStore.getSnapshot(), id),
         canRun: (workspaceId) => {
           const current = shellStore.getSnapshot();
           return (
             current.workspaces?.active_id === workspaceId &&
             commandFor("bots.open", current).enabled &&
             (commandFor("session.new", current).enabled ||
-              current.capabilities?.features.codex === true)
+              ACCOUNT_AGENTS.some((agent) => current.capabilities?.features[agent] === true))
           );
         },
         onPrepared: (preview) => {
@@ -3640,10 +3641,12 @@ export function App({
   }
   // The @ menu says whether an agent is signed in, so its account is read while it is up.
   const [mentioning, setMentioning] = useState(false);
-  function watchAccount(agent: AccountAgent, bots = false) {
+  function watchAccount(agent: AccountAgent) {
     return (
       (nav.view === "settings" && (nav.page === "providers" || nav.page === "chat")) ||
-      bots ||
+      (((nav.view === "settings" && nav.page === "bots") ||
+        (nav.view === "bots" && botsSection === "profiles")) &&
+        botsRunOn(shellSnapshot, agent)) ||
       (nav.view === "chat" && mentioning) ||
       (nav.view === "chat" &&
         (selectedAgent === agent ||
@@ -3657,17 +3660,7 @@ export function App({
     );
   }
   const accounts: Record<AccountAgent, AgentAccount> = {
-    codex: useAgentAccount(
-      accountApi("codex"),
-      watchAccount(
-        "codex",
-        ((nav.view === "settings" && nav.page === "bots") ||
-          (nav.view === "bots" && botsSection === "profiles")) &&
-          shellSnapshot.settings?.effective["bots.codex"] !== "[]" &&
-          !!shellSnapshot.settings?.keys["bots.codex"],
-      ),
-      authError("codex"),
-    ),
+    codex: useAgentAccount(accountApi("codex"), watchAccount("codex"), authError("codex")),
   };
   const selectedAccount = hasOwnAccount(selectedAgent) ? accounts[selectedAgent] : undefined;
   const handOverReasons: Partial<Record<ChatAgent, string | undefined>> = {
@@ -3686,11 +3679,8 @@ export function App({
     handOverReasons[agent] = accountBlockedReason(accounts[agent].status?.state);
     accountModels[agent] = accounts[agent].status?.models ?? [];
   }
-  const botAgents = useBotAgents(
-    shellStore,
-    shellSnapshot,
-    accountApi("codex") ? accounts.codex : null,
-    () => navigate({ view: "settings", page: "providers" }),
+  const botAgents = useBotAgents(shellStore, shellSnapshot, enabledAccounts, () =>
+    navigate({ view: "settings", page: "providers" }),
   );
   // One list of saved connections for the marks and tooltips of every open chat; the Composer
   // keeps its own call for the chat in front. Read only while some chat runs on a connection.
@@ -3810,7 +3800,7 @@ export function App({
     profileLaunchApi.inspect(sessionId, controller.signal).then(
       (binding) => {
         if (controller.signal.aborted) return;
-        const botId = binding.runtime === "codex" ? undefined : binding.bot_memory?.bot_id;
+        const botId = runsProfile(binding.runtime) ? binding.bot_memory?.bot_id : undefined;
         setGateBot(botId ? { sessionId, botId } : null);
       },
       () => {
@@ -9841,12 +9831,12 @@ export function App({
         botSettings={view === "bots"}
         agents={view === "bots" ? botAgents : null}
         {...(view === "bots" &&
-        agentReady("codex") &&
         activeVault?.kind === "vault" &&
         activeVault.workspace_id === activeWorkspaceId
           ? {
-              onCodexRole: (context: string) => {
-                if (navigate({ view: "chat" })) restoreText(context, [], "codex");
+              roleAgents: ACCOUNT_AGENTS.filter(agentReady),
+              onRole: (agent: AccountAgent, context: string) => {
+                if (navigate({ view: "chat" })) restoreText(context, [], agent);
               },
             }
           : {})}
@@ -11821,7 +11811,12 @@ export function App({
     );
   }
 
-  const decisionItems = collectDecisions(appSnapshot.sessions, activeWorkspaceId, botNameOf);
+  const decisionItems = collectDecisions(
+    appSnapshot.sessions,
+    activeWorkspaceId,
+    botNameOf,
+    chatAgentOf,
+  );
   const needs = needsYou({
     workspaceId: activeWorkspaceId,
     // Until the hook's effect drops them, a changed workspace still holds the old scope's items.
@@ -13618,6 +13613,7 @@ export function App({
     skillDraft(railChatId) ? (
       <VaultSkillReferences
         key={vaultSkillKey}
+        agent={selectedAgent}
         api={nativeAssetsApi}
         workspaceId={activeVault.workspace_id}
         insert={(request) => {
