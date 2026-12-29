@@ -7,7 +7,7 @@ import functools
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict, Unpack
 
@@ -32,7 +32,6 @@ from viki_agent.drivers.base import (
     NextTurn,
     SessionTargetUnavailable,
     StartError,
-    WorktreesMoved,
 )
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.provider import Provider
@@ -57,6 +56,15 @@ MAX_BINDINGS = 4096
 
 
 @dataclass(frozen=True)
+class Inside:
+    """A ready worktree within a shared folder, and what tells it from another at that path."""
+
+    worktree_id: str
+    path: Path
+    pin: tuple[object, ...]
+
+
+@dataclass(frozen=True)
 class Scope:
     """The registered folders and worktree identities for one process."""
 
@@ -64,7 +72,8 @@ class Scope:
     additional: tuple[Path, ...]
     fingerprint: str
     folders: str  # the fingerprint of the folders alone, without the worktrees inside them
-    worktree_ids: tuple[str, ...]
+    worktree_ids: tuple[str, ...]  # the chat's own roots
+    inside: tuple[Inside, ...]
     excluded: tuple[Path, ...]
 
 
@@ -398,7 +407,8 @@ class OwnChats:
                 worker_chats.check_worker(self._record.id, worker, mode)
             places = workspace_service.protected_places()
             pins: list[tuple[object, ...]] = []
-            inside: list[tuple[object, ...]] = []  # the worktrees within a shared folder
+            inside: list[Inside] = []
+            apart: list[tuple[object, ...]] = []  # as `excluded`, with what makes each one so
             admitted: list[Path] = []
             worktree_ids: list[str] = []
             excluded: list[Path] = []
@@ -450,22 +460,24 @@ class OwnChats:
                             f"This {self._record.name} chat's worktree is unavailable.",
                         )
                     created = tree["created_at"]
-                    worktree_ids.append(tree_id)
-                if not nested:
-                    admitted.append(path)
-                (inside if nested else pins).append(
-                    (
-                        workspace.workspace_id,
-                        workspace.root.key,
-                        workspace.root.physical_id,
-                        workspace.created_at,
-                        workspace.policy_revision,
-                        folder.key,
-                        folder.physical_id,
-                        tree_id,
-                        created,
-                    )
+                identity = (
+                    workspace.workspace_id,
+                    workspace.root.key,
+                    workspace.root.physical_id,
+                    workspace.created_at,
+                    workspace.policy_revision,
+                    folder.key,
+                    folder.physical_id,
+                    tree_id,
+                    created,
                 )
+                if nested and tree_id is not None:
+                    inside.append(Inside(tree_id, path, identity))
+                    return
+                if tree_id is not None:
+                    worktree_ids.append(tree_id)
+                admitted.append(path)
+                pins.append(identity)
 
             if reader:
                 # Its own copy and nothing else: no workspace, no share, no protected place. A
@@ -540,7 +552,7 @@ class OwnChats:
                                 except WorkspaceError, StartError:
                                     pass
                             excluded.append(path)
-                            inside.append((tree_id, tree["workspace_id"], tree["state"], str(path)))
+                            apart.append((tree_id, tree["workspace_id"], tree["state"], str(path)))
             if admitted != [cwd, *extra]:
                 raise StartError(
                     "bad_request", f"This {self._record.name} chat's trusted folders have changed."
@@ -560,10 +572,13 @@ class OwnChats:
                 cwd,
                 extra,
                 hashlib.sha256(
-                    json.dumps([pins, inside], separators=(",", ":")).encode()
+                    json.dumps(
+                        [pins, [tree.pin for tree in inside], apart], separators=(",", ":")
+                    ).encode()
                 ).hexdigest(),
                 hashlib.sha256(json.dumps(pins, separators=(",", ":")).encode()).hexdigest(),
                 tuple(worktree_ids),
+                tuple(inside),
                 tuple(excluded),
             )
 
@@ -579,7 +594,17 @@ class OwnChats:
                     raise StartError(
                         "bad_request", f"This {self._record.name} chat's worktree is unavailable."
                     )
-                return candidate
+                if session_roots is None:
+                    return candidate
+                going = {t.path for t in candidate.inside if session_roots.blocked(t.worktree_id)}
+                if not going:
+                    return candidate
+                # As once the row says so: out of bounds itself, and no matter to the rest.
+                return replace(
+                    candidate,
+                    inside=tuple(t for t in candidate.inside if t.path not in going),
+                    excluded=(*candidate.excluded, *sorted(going)),
+                )
             except StateError, WorkspaceError, WorkerError, OSError:
                 raise StartError(
                     "bad_request", f"This {self._record.name} chat's folder is unavailable."
@@ -691,35 +716,48 @@ def open_own(
                 )
             model, effort = prefs.model, decode_effort(record.id, prefs.effort)
         pinned: Scope | None = None
-        moved = False  # the last difference was only a worktree inside a folder
+        # Each worktree inside a shared folder as this process first met it, and the paths where
+        # nothing may be approved, which only grow while it lives.
+        met: dict[Path, tuple[object, ...]] = {}
+        barred: set[Path] = set()
 
-        async def same_scope() -> bool:
+        async def look() -> tuple[bool, Scope | None]:
+            """Whether all is as at the launch. The scope now, while the folders themselves are."""
             # Keep one fingerprint for the process, including across a pending review.
-            nonlocal pinned, moved
-            moved = False
+            nonlocal pinned
             if resolve_scope is None:
-                return await root(session_id) == cwd and (
+                same = await root(session_id) == cwd and (
                     folders is None or tuple(map(str, await folders(session_id))) == launch.add_dirs
                 )
+                return same, None
             current = await resolve_scope(session_id)
             if current.cwd != cwd or tuple(map(str, current.additional)) != launch.add_dirs:
-                return False
-            if pinned is not None and current != pinned:
-                moved = current.folders == pinned.folders
-                return False
-            pinned = current
-            return True
+                return False, None
+            if pinned is None:
+                pinned = current
+            return current == pinned, current if current.folders == pinned.folders else None
 
         async def check_roots() -> tuple[Path, ...]:
-            if not await same_scope():
-                raise (WorktreesMoved if moved else StartError)(
+            same, now = await look()
+            # Once the process runs, a worktree that only came or went inside a shared folder
+            # stops nothing: the folders it was given are the same. The pin stays, so that the
+            # next message still takes a new process (`scope_changed`).
+            if not same and (now is None or own_actor.started is None):
+                raise StartError(
                     "bad_request", "This chat's trusted folders changed. Reopen the chat."
                 )
-            return () if pinned is None else pinned.excluded
+            if now is None:
+                return ()
+            inside = {tree.path: tree.pin for tree in now.inside}
+            barred.update(now.excluded)
+            # One that is gone, or another one at its path, is not what a card was shown for.
+            barred.update(path for path, pin in inside.items() if met.setdefault(path, pin) != pin)
+            barred.update(met.keys() - inside.keys())
+            return tuple(sorted(barred))
 
         async def scope_changed() -> bool:
             try:
-                return not await same_scope()
+                return not (await look())[0]
             except StartError:
                 return False  # no longer allowed: the driver refuses the send and says why
 

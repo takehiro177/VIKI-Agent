@@ -254,9 +254,9 @@ Use **Steer** or Enter to add a message to a running reply. Codex takes a text m
 reply at once. Claude Code reads a waiting message after the current step.
 
 A message the reply does not take waits under it with "goes to Codex when this reply ends", and is
-then sent as your next message. This happens when the reply is just ending, or when a worktree in
-one of the chat's shared projects was made or removed during a Codex reply. If the list of shared
-folders itself changed, sending a message stops the reply.
+then sent as your next message. This happens, for example, when the reply is just ending. A
+worktree made or removed in one of the chat's shared projects does not stop a Codex reply. If the
+list of shared folders itself changed, sending a message stops it.
 
 - Up to eight messages can wait in a chat. They are sent in order, each after the reply before it.
 - A message still waiting when you choose **Stop** runs next.

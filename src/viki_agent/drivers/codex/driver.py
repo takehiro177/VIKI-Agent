@@ -36,7 +36,6 @@ from viki_agent.drivers.base import (
     StartError,
     SteerRefused,
     WorkerSendStopped,
-    WorktreesMoved,
 )
 from viki_agent.drivers.cards import MAX_PENDING_CARDS
 from viki_agent.drivers.codex import CODEX_MODES, DEFAULT_CODEX_MODE
@@ -552,10 +551,6 @@ class _CommandApproval:
     card_id: str
     answer: asyncio.Future[bool]
     displayed: bool = False
-
-
-class _WorktreesMoved(SendError):
-    """See `WorktreesMoved`: refused before anything was written."""
 
 
 def _take_unread(turn: _Turn | None) -> bool:
@@ -1080,20 +1075,15 @@ class CodexDriver:
         try:
             await self._validate_scope()
         except StartError as exc:
-            refusal = _WorktreesMoved if isinstance(exc, WorktreesMoved) else SendError
-            raise refusal(exc.code, exc.message, unsent=True) from None
+            raise SendError(exc.code, exc.message, unsent=True) from None
 
     async def steer(self, message: TurnInput, steer_id: str, /) -> None:
         """Add text to exactly this reply, with no turn-level permission overrides."""
         turn = self._turn
         if not turn or not turn.id or turn.steering or message.attachments or message.parts:
             raise SteerRefused
-        try:
-            await self._check_access()
-            text = await self._turn_text(turn, message.text)
-        except _WorktreesMoved:
-            # Nothing was written, and no folder lost its trust: the reply goes on.
-            raise SteerRefused from None
+        await self._check_access()
+        text = await self._turn_text(turn, message.text)
         if (
             not self.alive
             or self._closing

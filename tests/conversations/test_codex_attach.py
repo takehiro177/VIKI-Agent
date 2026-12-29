@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 from starlette.testclient import WebSocketTestSession
 
 from tests.conversations.test_codex_sessions import _client, _mutate, _open, _ready_tree
-from tests.profiles.test_profile_launch_api import Rig, authed, ident
+from tests.profiles.test_profile_launch_api import HANG_GUARD_S, WRITE, Rig, authed, ident, recv
 from viki_agent.code import review_copy
 from viki_agent.code.projects import ProjectService
 from viki_agent.code.session_roots import SessionRoots
-from viki_agent.conversations.drafts import draft_scope
+from viki_agent.conversations.drafts import DraftService, draft_scope
 from viki_agent.domain import Workspace
-from viki_agent.drivers.base import StartError, WorktreesMoved
-from viki_agent.drivers.codex.driver import CodexDriver
+from viki_agent.drivers.base import PermissionAnswer, StartError
+from viki_agent.drivers.codex.driver import CodexDriver, _Turn
 from viki_agent.events import SessionStarted, TurnDone, Usage
 from viki_agent.storage import StateError
 from viki_agent.workspaces import WorkspaceService
@@ -78,9 +81,7 @@ def _send(ws: WebSocketTestSession, opened: dict[str, Any]) -> None:
     assert not [frame for frame in sent if frame["type"] == "error"]
 
 
-def _check(
-    ws: WebSocketTestSession, driver: CodexDriver, error: str | None = None, *, moved: bool = False
-) -> None:
+def _check(ws: WebSocketTestSession, driver: CodexDriver, error: str | None = None) -> None:
     assert driver._check_roots is not None
     if error is None:
         assert ws.portal.call(driver._check_roots) == driver._excluded
@@ -89,7 +90,6 @@ def _check(
         ws.portal.call(driver._check_roots)
     assert refused.value.code == "bad_request"
     assert refused.value.message == error
-    assert isinstance(refused.value, WorktreesMoved) is moved
 
 
 def _project(rig: Rig, path: Path) -> Workspace:
@@ -297,9 +297,12 @@ def test_lost_share_is_omitted_before_launch(
         _check(ws, driver)
 
 
-@pytest.mark.parametrize("change", ["same", "new", "kept", "replace"])
+@pytest.mark.parametrize(
+    ("change", "barred"),
+    [("same", []), ("new", []), ("creating", ["new"]), ("kept", ["ready"]), ("replace", ["ready"])],
+)
 def test_nested_worktrees_are_pinned_separately_from_shared_folders(
-    tmp_path: Path, launched: list[CodexDriver], change: str
+    tmp_path: Path, launched: list[CodexDriver], change: str, barred: list[str]
 ) -> None:
     rig = Rig(tmp_path)
     project = _project(rig, tmp_path / "project")
@@ -319,18 +322,225 @@ def test_nested_worktrees_are_pinned_separately_from_shared_folders(
         assert driver._additional == (tmp_path / "project", home)
         assert sorted(driver._excluded) == [home / "foreign", home / "kept"]
         _check(ws, driver)
-        if change == "new":
-            _ready_tree(rig, project.workspace_id, home / "new")
+        if change in ("new", "creating"):
+            new = _ready_tree(rig, project.workspace_id, home / "new")
+            if change == "creating":
+                with rig.state.store._connection(write=True) as connection:
+                    connection.execute(
+                        "UPDATE worktrees SET state='creating' WHERE worktree_id=?", (new,)
+                    )
         elif change == "kept":
             rig.state.store.update_worktree_state(tree, "ready", "kept", STAMP)
         elif change == "replace":
             _replace(home / "ready")
-        if change != "same":
-            _check(ws, driver, CHANGED, moved=True)
+        # The running process goes on, and approves nothing in a worktree that is out of bounds
+        # now, or is another one than it was.
+        assert driver._check_roots is not None
+        now = ws.portal.call(driver._check_roots)
+        assert set(now) - set(driver._excluded) == {home / name for name in barred}
+        assert ws.portal.call(driver._check_roots) == now
         # On the next explicit turn the actor retires a process whose pins changed.
         _send(ws, opened)
         assert len(launched) == (1 if change == "same" else 2)
         _check(ws, launched[-1])
+
+
+class Working:
+    """A vault chat whose Codex is at work, beside the worktrees of a shared project."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.rig = rig = Rig(tmp_path)
+        self.project = _project(rig, tmp_path / "project")
+        shared = json.dumps([self.project.workspace_id])
+        rig.settings.patch(ident(), 0, {"chat.workspace_ids": shared, "chat.codex_mode": "ask"})
+        service = ProjectService(rig.state.store, rig.workspaces, configured=rig.settings.work_home)
+        self.home, _ = service.place(service.ensure(self.project.workspace_id))
+        self.own = self.tree("own")
+        self.other = self.tree("other")
+
+    def tree(self, name: str) -> str:
+        return _ready_tree(self.rig, self.project.workspace_id, self.home / name)
+
+    def begin(self, ws: WebSocketTestSession, launched: list[CodexDriver]) -> CodexDriver:
+        self.chat = _open(ws, ident(), provider="codex")
+        _send(ws, self.chat)
+        [driver] = launched
+        assert driver._mode == "ask"
+        driver._thread_id, driver._turn = "thread", _Turn(id="turn")
+        self.call = AsyncMock(return_value={"turnId": "turn"})
+        driver._rpc.call = self.call  # type: ignore[method-assign]
+        return driver
+
+    def forget(self, tree: str) -> None:
+        with self.rig.state.store._connection(write=True) as connection:
+            connection.execute("DELETE FROM worktrees WHERE worktree_id=?", (tree,))
+
+    def change(self, what: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        store, home = self.rig.state.store, self.home
+        if what == "another made":
+            self.tree("new")
+        elif what == "another removed":
+            self.forget(self.other)
+            (home / "other").rmdir()
+        elif what == "another being removed":
+            monkeypatch.setattr(SessionRoots, "blocked", lambda _self, key: key == self.other)
+        elif what == "removal begins":
+            monkeypatch.setattr(SessionRoots, "blocked", lambda _self, key: key == self.own)
+        elif what in ("removing", "kept"):
+            store.update_worktree_state(self.own, "ready", what, STAMP)
+        elif what == "made anew":  # the same folder on disk, so only the record tells
+            self.forget(self.own)
+            (home / "own").rename(home / "aside")
+            self.tree("own")
+            (home / "own").rmdir()
+            (home / "aside").rename(home / "own")
+        elif what == "gone from the app":
+            self.forget(self.own)
+        elif what == "folder replaced":
+            _replace(home / "own")
+        elif what == "unshared":
+            self.rig.settings.patch(ident(), 1, {"chat.workspace_ids": "[]"})
+        elif what == "policy":
+            _restore_policy(self.rig, self.project)
+        else:
+            assert what == "nothing"
+
+
+ELSEWHERE = ["nothing", "another made", "another removed", "another being removed"]
+
+
+@pytest.mark.parametrize("change", [*ELSEWHERE, "removing", "unshared", "policy"])
+def test_a_message_joins_the_reply_when_only_a_worktree_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launched: list[CodexDriver], change: str
+) -> None:
+    work = Working(tmp_path)
+    drafts = DraftService(work.rig.state, work.rig.vault)
+    with _client(work.rig) as client, authed(client) as ws:
+        driver = work.begin(ws, launched)
+        work.change(change, monkeypatch)
+        sid = work.chat["session_id"]
+        posted = {
+            "command_id": ident(),
+            "session_id": sid,
+            "generation": work.chat["generation"],
+            "draft_revision": drafts.save(sid, 0, "Check the dates too").revision,
+        }
+        assert client.post("/api/v2/commands", headers=WRITE, json=posted).status_code == 202
+        frames = []
+        while not frames or frames[-1]["type"] != "steer.ended":
+            frames.append(recv(ws, HANG_GUARD_S))
+        assert [f["data"].get("held") for f in frames if f["type"] == "steer.pending"] == [None]
+        if change in ("unshared", "policy"):
+            # What it may write in is no longer what it was given: it stops, as before.
+            assert frames[-1]["data"]["outcome"] == "dropped"
+            while frames[-1]["type"] != "error":
+                frames.append(recv(ws, HANG_GUARD_S))
+            assert frames[-1]["data"]["message"] == CHANGED
+            work.call.assert_not_awaited()
+        else:
+            assert frames[-1]["data"]["outcome"] == "started"
+            assert work.call.await_args is not None
+            assert work.call.await_args.args[0] == "turn/steer"
+            # The next message still gets a process that starts from the folders as they are now.
+            driver._turn = None
+            monkeypatch.setattr(SessionRoots, "blocked", lambda _self, _key: False)
+            _send(ws, work.chat)
+            assert len(launched) == (1 if change in ("nothing", "another being removed") else 2)
+
+
+@pytest.mark.parametrize(
+    ("change", "allowed"),
+    [
+        *((change, True) for change in ELSEWHERE),
+        ("removal begins", False),
+        ("removing", False),
+        ("kept", False),
+        ("made anew", False),
+        ("gone from the app", False),
+        ("folder replaced", False),
+        ("unshared", False),
+        ("policy", False),
+    ],
+)
+@pytest.mark.parametrize("when", ["before the card", "card open"])
+def test_an_approval_holds_for_the_worktree_it_was_shown_for(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    launched: list[CodexDriver],
+    when: str,
+    change: str,
+    allowed: bool,
+) -> None:
+    work = Working(tmp_path)
+    folder = work.home / "own"
+    ids = {"threadId": "thread", "turnId": "turn"}
+
+    async def review(driver: CodexDriver) -> list[str]:
+        assert driver._turn is not None
+        edit = {"path": str(folder / "a.md"), "kind": {"type": "add"}, "diff": "+a"}
+        driver._turn.edits["edit"] = [edit]
+        requests: list[tuple[str, dict[str, Any]]] = [
+            ("commandExecution", {"itemId": "run", "command": "git log", "cwd": str(folder)}),
+            ("fileChange", {"itemId": "edit"}),
+        ]
+        if when == "before the card":
+            work.change(change, monkeypatch)
+        replies = []
+        for number, (kind, params) in enumerate(requests):
+            asked = driver._request(number, f"item/{kind}/requestApproval", {**ids, **params})
+            assert callable(asked)
+            replies.append(asyncio.ensure_future(cast("Coroutine[Any, Any, Any]", asked())))
+        async with asyncio.timeout(HANG_GUARD_S):
+            while any(not card.displayed for card in driver._command_approvals.values()):
+                await asyncio.sleep(0.01)
+            if when == "card open":
+                assert len(driver.pending()) == 2
+                work.change(change, monkeypatch)
+            for card in driver.pending():
+                assert driver.respond(card, PermissionAnswer(allow=True))
+            decisions = [reply["decision"] for reply in await asyncio.gather(*replies)]
+        driver._turn = None
+        return decisions
+
+    with _client(work.rig) as client, authed(client) as ws:
+        driver = work.begin(ws, launched)
+        assert ws.portal.call(review, driver) == ["accept" if allowed else "decline"] * 2
+
+
+def test_a_chat_that_starts_during_a_removal_keeps_out_of_that_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launched: list[CodexDriver]
+) -> None:
+    """As for one whose row says so already, which does not refuse the start either."""
+    work = Working(tmp_path)
+    work.change("removal begins", monkeypatch)
+    with _client(work.rig) as client, authed(client) as ws:
+        driver = work.begin(ws, launched)
+        assert driver._excluded == (work.home / "own",)
+        assert ws.portal.call(driver._command_in_scope, str(work.home / "own")) is None
+        assert ws.portal.call(driver._command_in_scope, str(work.home / "other")) is not None
+        driver._turn = None
+        # The removal kept it: the next message starts from the folders as they are now.
+        monkeypatch.setattr(SessionRoots, "blocked", lambda _self, _key: False)
+        _send(ws, work.chat)
+        assert len(launched) == 2 and launched[1]._excluded == ()
+
+
+def test_a_worktree_that_moves_while_the_process_starts_still_stops_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launched: list[CodexDriver]
+) -> None:
+    work = Working(tmp_path)
+    opens = CodexDriver.open
+
+    async def slow(self: CodexDriver) -> SessionStarted:
+        await self._validate_scope()
+        work.tree("new")
+        return await opens(self)
+
+    monkeypatch.setattr(CodexDriver, "open", slow)
+    with _client(work.rig) as client, authed(client) as ws:
+        frames = _mutate(ws, _open(ws, ident(), provider="codex"), "turn.send", text="Hello")
+        [error] = [frame["data"] for frame in frames if frame["type"] == "error"]
+        assert error["message"] == CHANGED and not launched
 
 
 @pytest.mark.parametrize("kind", ["vault", "named", "own_tree", "review"])
