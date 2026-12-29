@@ -20,9 +20,12 @@ import { t, tf, tn } from "../../i18n/t";
 import {
   actionLabel,
   arrowWords,
+  cleanUpBody,
   createRefusalText,
+  mergeWords,
   type ProjectGroup,
   type ProjectRow,
+  removeBody,
 } from "../../state/projects";
 import { noteWorktree, refreshRoots, useRoots } from "../../state/sessionRoots";
 import { formatBytes } from "../Data/formatBytes";
@@ -159,8 +162,6 @@ function archiveRows(archives: ArchiveJson[], rows: readonly ProjectRow[]) {
   }
   return visible;
 }
-
-const confirmWords = (branch: string) => tf("projects.remove.confirm", { branch });
 
 const COLUMNS = 7;
 
@@ -621,6 +622,7 @@ export function WorktreeTable({
     const showMove = wt !== undefined && moveFor === wt.worktree_id;
     const showConfirm = wt !== undefined && confirming?.worktree_id === wt.worktree_id;
     const showCleanup = cleaning === row.key;
+    const merge = mergeWords(row);
     return (
       <tbody key={row.key} className="wtable-row" data-stage={row.stage}>
         <tr>
@@ -649,6 +651,7 @@ export function WorktreeTable({
                     {t(wt.has_archive ? "projects.table.kept_archive" : "projects.table.kept")}
                   </span>
                 )}
+                {merge !== "" && <span className="chip">{merge}</span>}
                 {bot?.released && <span className="chip">{t("worktrees.bot.released")}</span>}
                 {adopted && <span className="chip">{t("worktrees.adopted_chip")}</span>}
               </div>
@@ -798,7 +801,7 @@ export function WorktreeTable({
                   <ConfirmDialog
                     label={tf("projects.cleanup.title", { name: row.name })}
                     confirmLabel={t("projects.cleanup.confirm")}
-                    body={tf("projects.cleanup.body", { branch: row.branch })}
+                    body={cleanUpBody(row.merge, row.branch ?? "")}
                     destructive
                     irreversible
                     onConfirm={() => {
@@ -814,8 +817,8 @@ export function WorktreeTable({
                     confirmLabel={t("projects.remove.confirm_label")}
                     body={
                       bot
-                        ? `${confirmWords(wt.branch)} ${t("worktrees.bot.remove_warning")}`
-                        : confirmWords(wt.branch)
+                        ? `${removeBody(row.merge, wt.branch)} ${t("worktrees.bot.remove_warning")}`
+                        : removeBody(row.merge, wt.branch)
                     }
                     destructive
                     irreversible

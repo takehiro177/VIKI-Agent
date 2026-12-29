@@ -13,6 +13,7 @@ from viki_agent.code.merge_proof import NOT_PROVEN, Proof
 from viki_agent.code.worktree_rules import (
     ARCHIVE_DAYS,
     AUTO_BRANCH,
+    FULL_SWEEP_S,
     MAX_UNTRACKED_FILE,
     MAX_UNTRACKED_TOTAL,
     MAX_WALK_ENTRIES,
@@ -101,7 +102,8 @@ def _decide(
 
 
 def test_constants_match_the_plan() -> None:
-    assert SWEEP_INTERVAL_S == 21600
+    assert SWEEP_INTERVAL_S == 600
+    assert FULL_SWEEP_S == 21600
     assert ARCHIVE_DAYS == 30
     assert MAX_UNTRACKED_FILE == 50 * 1024 * 1024
     assert MAX_UNTRACKED_TOTAL == 200 * 1024 * 1024
@@ -642,3 +644,48 @@ def test_a_finishing_row_whose_folder_is_gone_removes_missing() -> None:
 def test_a_released_copy_whose_folder_is_gone_removes_missing() -> None:
     d = _decide(copy="released", present=False, facts=None, changed=NOW)  # no idle window
     assert (d.action, d.reason) == ("remove", "missing")
+
+
+OWN = replace(PROVEN, own_work=True, since_made=True)
+
+
+def test_own_merged_work_skips_the_idle_window_and_nothing_else_does() -> None:
+    fresh = _facts(activity=NOW - timedelta(minutes=1))
+    assert _decide(facts=fresh, proof=OWN).reason == "merged"
+    for proof in (
+        PROVEN,  # whether it made commits is not known
+        replace(PROVEN, own_work=False),
+        replace(OWN, since_made=False),  # restored from an archive
+        replace(OWN, pr_open=True),
+        replace(OWN, pr_partial=True),  # an open one may be missing
+        replace(OWN, kind=None),
+        None,
+    ):
+        assert _decide(facts=fresh, proof=proof).reason == "recent"
+    assert _decide(facts=replace(fresh, changes=1), proof=OWN).reason == "recent"
+
+
+@pytest.mark.parametrize(
+    ("fact", "reason"),
+    [
+        ({"submodule": True}, "submodule"),
+        ({"embedded": True}, "embedded_repo"),
+        ({"worktree_refs": True}, "worktree_refs"),
+        ({"hidden": True}, "hidden_changes"),
+        ({"unmerged": True}, "in_progress"),
+        ({"branch": "other"}, "branch_changed"),
+        ({"readable": False}, "unknown"),
+        ({"bytes": None}, "unknown"),
+    ],
+)
+def test_own_merged_work_inside_the_window_keeps_every_other_guard(
+    fact: dict[str, Any], reason: str
+) -> None:
+    fresh = replace(_facts(activity=NOW - timedelta(minutes=1)), **fact)
+    d = _decide(facts=fresh, proof=OWN)
+    assert (d.action, d.reason) == ("keep", reason)
+
+
+def test_a_gone_folder_waits_even_when_its_own_work_is_merged() -> None:
+    d = _decide(present=False, facts=None, changed=NOW - timedelta(minutes=1), proof=OWN)
+    assert (d.action, d.reason) == ("keep", "recent")

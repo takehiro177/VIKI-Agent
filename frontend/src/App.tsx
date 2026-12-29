@@ -587,11 +587,14 @@ import {
   arrowWords,
   type ChatActivity,
   chatProjectRow,
+  cleanUpBody,
   createProjectsStore,
   keptReasonText,
+  mergeOf,
   type ProjectRow,
   type ProjectsSnapshot,
   projectRows,
+  removeBody,
   stageLabel,
 } from "./state/projects";
 import { useDocumentVisible, usePullRefresh } from "./state/pullRefresh";
@@ -11599,7 +11602,7 @@ export function App({
           {cleanUp ? (
             <ConfirmDialog
               label={tf("projects.cleanup.title", { name: cleanUp.name })}
-              body={tf("projects.cleanup.body", { branch: cleanUp.branch ?? "" })}
+              body={cleanUpBody(mergeOf(projectGroups, cleanUp.worktreeId), cleanUp.branch ?? "")}
               confirmLabel={t("projects.cleanup.confirm")}
               destructive
               irreversible
@@ -11616,8 +11619,8 @@ export function App({
               confirmLabel={t("projects.remove.confirm_label")}
               body={
                 removing.bot_copy
-                  ? `${tf("projects.remove.confirm", { branch: removing.branch })} ${t("worktrees.bot.remove_warning")}`
-                  : tf("projects.remove.confirm", { branch: removing.branch })
+                  ? `${removeBody(mergeOf(projectGroups, removing.worktree_id), removing.branch)} ${t("worktrees.bot.remove_warning")}`
+                  : removeBody(mergeOf(projectGroups, removing.worktree_id), removing.branch)
               }
               destructive
               irreversible

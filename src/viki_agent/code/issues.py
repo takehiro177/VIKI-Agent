@@ -65,6 +65,7 @@ _REFUSED = re.compile(
     r"|(?:\S+ )?Pull request \S+ is not mergeable\b"
     r"|HTTP 4(?!08)[0-9]{2}\b)"
 )
+_NO_REPOSITORY = "GraphQL: Could not resolve to a Repository with the name "
 LIST_FIELDS = "number,title,labels,author,updatedAt,url"
 VIEW_FIELDS = "number,title,body,labels,author,updatedAt,url,state"
 
@@ -164,6 +165,10 @@ class GhTarget:
     branch: str
     head_oid: str
     git_dir: Path
+
+
+class GhNoRepository(CodeError):
+    """GitHub shows this account no such repository: renamed away, deleted or out of its reach."""
 
 
 class GhRefused(CodeError):
@@ -280,6 +285,8 @@ class GhCli:
             _LOGGER.warning("gh exited %d", done.returncode)
             if _REFUSED.search(done.stderr or ""):
                 raise GhRefused("gh_failed")
+            if (done.stderr or "").startswith(_NO_REPOSITORY):
+                raise GhNoRepository("gh_failed")
             raise CodeError("gh_failed")
         if len(done.stdout) > limit:
             raise CodeError("gh_invalid_output")

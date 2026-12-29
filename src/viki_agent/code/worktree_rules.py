@@ -15,7 +15,9 @@ if TYPE_CHECKING:
     from viki_agent.code.merge_proof import Proof
 
 AUTO_BRANCH = re.compile(r"viki/\d{8}-[0-9a-f]{4}")
-SWEEP_INTERVAL_S = 21600
+SWEEP_INTERVAL_S = 600
+# Between rounds that look at every tree on disk; the rounds between look only at merged work.
+FULL_SWEEP_S = 21600
 ARCHIVE_DAYS = 30
 MAX_UNTRACKED_FILE = 50 * 1024 * 1024
 MAX_UNTRACKED_TOTAL = 200 * 1024 * 1024
@@ -104,7 +106,10 @@ class Decision:
     """One row's cleanup verdict: `action` is `remove`, `archive` or `keep`; `reason` is one of
     `REASONS`. `idle_since` and `eligible_at` are `session.now_iso`-style stamps of the
     worktree's last activity and of when its tier makes it eligible, or None before activity is
-    known."""
+    known. `merged` tells the owner about the work, whatever `action` and `reason` say: True when
+    it is proven merged and the worktree has commits of its own, False when it was checked and is
+    not (or has none yet), None when it could not be checked. `merged_pr` is the merged pull
+    request that proved or accompanies a True."""
 
     worktree_id: str
     action: Literal["remove", "archive", "keep"]
@@ -112,6 +117,23 @@ class Decision:
     idle_since: str | None
     eligible_at: str | None
     bytes: int | None
+    merged: bool | None = None
+    merged_pr: int | None = None
+
+
+def merged_now(proof: Proof | None) -> bool:
+    """Whether the work is proven merged and the worktree's own, with no pull request open: only
+    then does a tree skip its idle window. One that never made a commit is always "merged" to Git,
+    so it waits, and so does one restored from an archive that has no commit since, or one whose
+    open pull requests are not all known."""
+    return (
+        proof is not None
+        and proof.kind is not None
+        and proof.own_work is True
+        and proof.since_made
+        and not proof.pr_open
+        and not proof.pr_partial
+    )
 
 
 def decide(
@@ -135,11 +157,13 @@ def decide(
     the app manages (its own area, or a work-home tree it made); any other row is `unknown`. A
     `pinned` row is kept right after that. `copy` is the row's Bot-copy binding: a `bound` copy is
     kept for its chat even when nothing runs in it; a `released` one skips only the idle window
-    (`recent`), and so does a `finishing` row, one its owner is done with.
+    (`recent`), and so do a `finishing` row, one its owner is done with, and one without changes
+    whose own work is merged (`merged_now`).
 
     A row whose folder is gone (`not present`) is idle since `changed`, its row's last change
     (None keeps it `unknown`): kept `recent` within its tier, as a present tree, and removed as
-    `missing` after it, its branch kept.
+    `missing` after it, its branch kept. A merged branch does not shorten that: a folder moved by
+    hand needs Git's record of it to be reconnected.
 
     Past every keep check, `proof` (None reads as not proven) decides: a tree with no changes
     whose work is proven merged is removed (`merged`), else one whose pull request is open is
@@ -157,11 +181,12 @@ def decide(
         return _keep(worktree_id, "bot_chat")
     if locked:
         return _keep(worktree_id, "locked")
+    waits = copy != "released" and not finishing
     if not present:
         if changed is None:
             return _keep(worktree_id, "unknown")
         idle_since, eligible_at = _stamp(changed), _stamp(changed + tier(row_branch))
-        if changed + tier(row_branch) > now and copy != "released" and not finishing:
+        if changed + tier(row_branch) > now and waits:
             return _keep(worktree_id, "recent", idle_since, eligible_at)
         return Decision(worktree_id, "remove", "missing", idle_since, eligible_at, None)
     if facts is None or not facts.readable or facts.activity is None or facts.bytes is None:
@@ -173,7 +198,7 @@ def decide(
     eligible_at = _stamp(eligible)
     size = facts.bytes
 
-    if eligible > now and copy != "released" and not finishing:
+    if eligible > now and waits and not (facts.changes == 0 and merged_now(proof)):
         return _keep(worktree_id, "recent", idle_since, eligible_at, size)
     if facts.submodule:
         return _keep(worktree_id, "submodule", idle_since, eligible_at, size)
