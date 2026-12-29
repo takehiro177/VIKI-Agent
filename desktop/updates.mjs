@@ -86,7 +86,7 @@ export function createUpdateChecker({
       updater.autoDownload = false;
       updater.autoInstallOnAppQuit = false;
       updater.logger = null;
-      // No install id ever leaves this machine: the pinned update library (6.8.10) would
+      // No install id ever leaves this machine: the pinned update library (6.8.11) would
       // otherwise create a persistent `<userData>/.updaterId` and send it as `x-user-staging-id`.
       updater.stagingUserIdPromise = {
         value: Promise.resolve("00000000-0000-0000-0000-000000000000"),

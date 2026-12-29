@@ -148,6 +148,21 @@ for (const [label, mediaTypes, expected] of mediaRows) {
   });
 }
 
+// Electron 45 reports a screen, window or tab capture as `display-capture`, with the media types
+// it asks for. Audio alone must not pass there the way the microphone does under `media`.
+for (const mediaTypes of [["video"], ["audio"], ["audio", "video"], []]) {
+  test(`allowsPermissionRequest refuses display-capture of [${mediaTypes}] on the app origin`, () => {
+    assert.equal(
+      allowsPermissionRequest(
+        "display-capture",
+        { requestingUrl: "http://127.0.0.1:8765/", mediaTypes },
+        APP_ORIGIN,
+      ),
+      false,
+    );
+  });
+}
+
 test("allowsPermissionRequest refuses media audio off the app origin", () => {
   assert.equal(
     allowsPermissionRequest(
@@ -382,17 +397,32 @@ test("contextMenuTemplate on non-editable empty selection offers nothing", () =>
 const pkg = JSON.parse(readFileSync(join(DESKTOP_ROOT, "package.json"), "utf8"));
 
 test("package.json pins exactly two devDependencies and one dependency", () => {
-  assert.deepEqual(pkg.devDependencies, { electron: "44.9.3", "electron-builder": "26.18.1" });
-  assert.deepEqual(pkg.dependencies, { "electron-updater": "6.8.10" });
+  assert.deepEqual(pkg.devDependencies, { electron: "45.8.2", "electron-builder": "26.18.1" });
+  assert.deepEqual(pkg.dependencies, { "electron-updater": "6.8.11" });
+});
+
+test("the licence table reviews exactly the pinned electron and electron-builder", () => {
+  // reviewProblems never checks an `extra:` row for staleness, so an old row would ship unnoticed.
+  const table = JSON.parse(readFileSync(join(DESKTOP_ROOT, "build", "licences.json"), "utf8"));
+  for (const [name, version] of Object.entries(pkg.devDependencies)) {
+    const rows = Object.entries(table.components).filter(([key]) =>
+      key.startsWith(`extra:${name}@`),
+    );
+    assert.deepEqual(
+      rows.map(([key]) => key),
+      [`extra:${name}@${version}`],
+    );
+    assert.ok(rows[0][1].note.includes(version), `${name}'s note names ${version}`);
+  }
 });
 
 test("package.json pins the reviewed packaging dependency overrides", () => {
   assert.deepEqual(pkg.overrides, {
-    "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
+    "cross-spawn@>=7.0.0 <7.1.2": "7.1.2",
     "@electron/asar@3": "4.3.4",
-    "minimatch@>=3.0.0 <11.0.10": "11.0.10",
-    "tar@>=7.0.0 <8.0.2": "8.0.2",
-    "plist@<5.0.1": "5.1.3",
+    "minimatch@>=3.0.0 <11.0.31": "11.0.31",
+    "tar@>=7.0.0 <8.2.3": "8.2.3",
+    "plist@<5.0.1": "5.2.2",
     "semver@>=7.0.0 <7.8.6": "7.8.6",
   });
 });
@@ -405,16 +435,13 @@ test("the builder uses a single, build-only brace-expansion through minimatch", 
   const expansions = Object.entries(packages)
     .filter(([path]) => path.endsWith("node_modules/brace-expansion"))
     .map(([, pkg]) => [pkg.version, pkg.dev]);
-  assert.deepEqual(expansions, [["5.1.4", true]]);
-  assert.equal(packages["node_modules/minimatch"].dependencies["brace-expansion"], "^5.0.12");
+  assert.deepEqual(expansions, [["5.1.6", true]]);
+  assert.equal(packages["node_modules/minimatch"].dependencies["brace-expansion"], "^5.1.6");
 });
 
-test("the tar and cross-spawn overrides hold only while native rebuilds stay off", () => {
+test("the tar override holds only while native rebuilds stay off", () => {
   // The tar override also reaches node-gyp, whose header download (node-gyp/lib/install.js) pipes
-  // into tar.extract() as a stream, the form tar 8 does not have. On Windows, cross-spawn 7.1.1
-  // runs a batch file it finds in PATH with the working folder in %~dp0 (fixed in 7.1.2), which
-  // breaks npm.cmd and node-gyp.cmd; the builder spawns those for a native rebuild, and otherwise
-  // only for a workspace lookup that falls back when npm fails. Neither switch below lets
+  // into tar.extract() as a stream, the form tar 8 does not have. Neither switch below lets
   // electron-builder run a rebuild.
   assert.equal(pkg.build.npmRebuild, false);
   assert.equal("nodeGypRebuild" in pkg.build, false);
@@ -441,5 +468,5 @@ const npmrc = readFileSync(join(DESKTOP_ROOT, ".npmrc"), "utf8");
 test(".npmrc pins the supply-chain gates", () => {
   assert.match(npmrc, /^ignore-scripts=true$/m);
   assert.match(npmrc, /^save-exact=true$/m);
-  assert.match(npmrc, /^before=2026-12-09T00:00:00Z$/m);
+  assert.match(npmrc, /^before=2026-12-29T17:00:00Z$/m);
 });
