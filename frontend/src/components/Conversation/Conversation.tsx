@@ -1251,7 +1251,7 @@ export function Conversation({
         );
       })}
       {tail ? <PartBreak start={tail} {...breakProps} /> : null}
-      {/* A message sent while Claude Code is still on its current step, shown here until its
+      {/* A message its agent has not read yet, or gets only after this reply, shown here until its
           steer.ended arrives (sessionReducer.ts's steer.pending/steer.ended cases). App.tsx
           renders the card column as this component's own sibling, right after it, so DOM order
           alone keeps these rows above the cards with no card knowledge needed here. */}
@@ -1271,9 +1271,11 @@ export function Conversation({
           ) : null}
           <div className="steer-waiting-caption">
             {tf(
-              CHAT_CAPABILITIES[ownAgent].steersByTurn
-                ? "chat.agent.waiting.turn"
-                : "chat.agent.waiting.step",
+              steer.held
+                ? "chat.agent.waiting.held"
+                : CHAT_CAPABILITIES[ownAgent].steersByTurn
+                  ? "chat.agent.waiting.turn"
+                  : "chat.agent.waiting.step",
               { agent: t(`chat.agent.short.${ownAgent}`) },
             )}
           </div>

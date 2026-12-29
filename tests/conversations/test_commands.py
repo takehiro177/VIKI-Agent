@@ -679,7 +679,9 @@ class _RefusingActor:
     def __init__(self, reason: DispatchReason) -> None:
         self.reason: DispatchReason = reason
 
-    async def send_command(self, *, expected_generation: str, accept: Any, dispatch_intent: Any):
+    async def send_command(
+        self, *, expected_generation: str, accept: Any, dispatch_intent: Any, on_wait: Any
+    ):
         await accept()
         await dispatch_intent()
         return CommandDispatchResult("not_dispatched", self.reason)

@@ -1172,6 +1172,14 @@ test("a Codex steer waits for acceptance", () => {
   expect(screen.getByText("Waiting for Codex to accept your message.")).toBeTruthy();
 });
 
+test("a message that waits for the reply to end says so, whatever the agent", () => {
+  const pending = steerPending("s1", "more");
+  const held: Item = { ...pending, data: { ...pending.data, held: true } };
+  const v = view([userMessage("hi"), turnStarted, held]);
+  render(<Conversation view={{ ...v, provider: "codex" }} nowMs={NOW} onOpenUrl={vi.fn()} />);
+  expect(screen.getByText("Waiting — goes to Codex when this reply ends.")).toBeTruthy();
+});
+
 test("a waiting steer with no images shows no image count", () => {
   const v = view([userMessage("hi"), turnStarted, steerPending("s2", "no attachments here", 0)]);
   const { container } = render(<Conversation view={v} nowMs={NOW} onOpenUrl={vi.fn()} />);

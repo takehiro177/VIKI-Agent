@@ -801,6 +801,10 @@ def test_a_ninth_pending_steer_is_ignored_once_eight_are_held() -> None:
     _append(state, SteerPending(steer_id="st-overflow", text="go"), seq)
     assert "st-overflow" not in state.steers
     assert len(state.steers) == stream_state.MAX_STEERS
+    # One of the eight that turns out to be held stays one row.
+    _append(state, SteerPending(steer_id="st-7", text="go", held=True), seq + 1)
+    assert len(state.steers) == stream_state.MAX_STEERS
+    assert state.steers["st-7"].item["data"]["held"] is True
 
 
 def test_eight_full_steers_fit_the_snapshot_budget_with_content_cards_and_state_near_full() -> None:

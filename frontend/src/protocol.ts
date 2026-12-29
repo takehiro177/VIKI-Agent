@@ -423,6 +423,8 @@ export interface SteerPendingData {
   at: string;
   /** As in UserMessageData. */
   sent_from?: ChatSender;
+  /** Its agent did not take it into the running reply: it goes out when that reply ends. */
+  held?: true;
 }
 export interface SteerEndedData {
   steer_id: string;

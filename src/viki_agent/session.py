@@ -34,7 +34,7 @@ import sys
 import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Iterator, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -456,6 +456,16 @@ class CommandDispatchResult:
     reason: DispatchReason | None = None
 
 
+@dataclass(eq=False)
+class _Held:
+    """A message its agent did not take during a reply. `shown` is the row the window has for it,
+    `turn` what goes out, with its excerpts read, and `ready` is set once its time may have come."""
+
+    shown: SteerPending
+    turn: TurnInput
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
+
+
 # What resolving a turn's excerpts can refuse, as a dispatch reason. Anything else from the vault
 # is a defect here, not a refusal the client has copy for, so it ends the attempt as internal.
 _EXCERPT_REASONS: Mapping[str, DispatchReason] = {
@@ -589,6 +599,9 @@ class SessionActor:
         # Steers for the running turn, held from just before their write until the driver ends
         # them, in write order, each with the echo _emit_from shows once Claude Code reads it.
         self._steers: dict[str, UserMessage] = {}
+        # Messages that wait for the running reply to end, by steer id and in the order they were
+        # sent. Each leaves as the next ordinary message, or ends dropped with the process.
+        self._held: dict[str, _Held] = {}
         # A message was sent under the current launch, so its transcript exists and the next
         # process must --resume it; until then the same launch (new id or fork) can be reused.
         self._sent = False
@@ -786,7 +799,12 @@ class SessionActor:
 
     @property
     def busy(self) -> bool:
-        """A turn runs, or a steer waits for the driver to end it."""
+        """A turn runs, a steer waits for the driver to end it, or a message waits to go next."""
+        return self._replying or bool(self._held)
+
+    @property
+    def _replying(self) -> bool:
+        """The driver runs a turn, or can still start one from a steer it was given."""
         return self._driver is not None and (self._driver.busy or bool(self._steers))
 
     @property
@@ -1050,7 +1068,7 @@ class SessionActor:
                 or self.started.additional_folders != latest
                 or (self.scope_changed is not None and await self.scope_changed())
             ):
-                await self._retire(finish_cleanup=True)
+                await self._retire(finish_cleanup=True, relaunch=True)
             if self._closed or self._interrupt_revision != interrupt_revision:
                 return False
         if self.live and self._runs_worker and explicit_send:
@@ -1067,7 +1085,7 @@ class SessionActor:
                 beside = {str(path) for path in worker.fence.roots.beside}
                 held = set(self.started.additional_folders)
                 if held - beside or (beside != held and not self.agents):
-                    await self._retire(finish_cleanup=True)
+                    await self._retire(finish_cleanup=True, relaunch=True)
                     if self._closed or self._interrupt_revision != interrupt_revision:
                         return False
         if self.live:
@@ -1555,6 +1573,7 @@ class SessionActor:
         expected_generation: str,
         accept: Callable[[], Awaitable[str | TurnInput | None]],
         dispatch_intent: Callable[[], Awaitable[None]],
+        on_wait: Callable[[], None] | None = None,
     ) -> CommandDispatchResult:
         """Commit acceptance and dispatch intent before one guarded native send attempt.
 
@@ -1568,11 +1587,46 @@ class SessionActor:
         the version its initialize reply names, else the launch check's) has steer evidence
         (`steer_supported`); a busy one without it is refused as on a driver that cannot steer:
         `turn_running` at entry, `not_dispatched`/`runtime_changed` once accepted.
+
+        With `on_wait`, a message the running reply does not take (`SteerRefused`, a driver
+        without steers, or a reply that ended or was stopped meanwhile) waits instead, and so
+        does each one after it. `on_wait` runs as it begins to wait, when certainly nothing of it
+        was written. This call goes on until the message has gone out, in order and as an
+        ordinary next message, or has ended dropped; `dispatch_intent` runs again before that
+        send. Without `on_wait` it is `not_dispatched`, and `turn_running` behind one that waits.
         """
+        result = await self._try_command(expected_generation, accept, dispatch_intent, on_wait)
+        while isinstance(result, _Held):
+            message, waits = result, False
+            try:
+                await message.ready.wait()
+                message.ready.clear()
+                result = await self._try_command(
+                    expected_generation, accept, dispatch_intent, on_wait, message
+                )
+                waits = result is message
+            finally:
+                if not waits:
+                    self._end_wait(message)
+        return result
+
+    async def _try_command(
+        self,
+        expected_generation: str,
+        accept: Callable[[], Awaitable[str | TurnInput | None]],
+        dispatch_intent: Callable[[], Awaitable[None]],
+        on_wait: Callable[[], None] | None,
+        waited: _Held | None = None,
+    ) -> CommandDispatchResult | _Held:
+        """One attempt of `send_command`, or the message when it waits: `waited`, on its turn."""
         interrupt_revision = self._interrupt_revision
         # A second window can queue a steer behind one already awaiting acknowledgment.
         steers_by_turn = provider_record(self.provider).steers_by_turn
-        steer_turn = self._turn_id if steers_by_turn and self.busy else None
+        steer_turn = self._turn_id if waited is None and steers_by_turn and self._replying else None
+
+        def joins() -> bool:
+            """A reply runs, or a message waits that this one must not overtake."""
+            return self._replying or (waited is None and bool(self._held))
 
         def same_turn() -> bool:
             return steer_turn is None or (self.busy and self._turn_id == steer_turn)
@@ -1584,22 +1638,35 @@ class SessionActor:
                 or (self.started is not None and steer_supported(self.started.cli_version))
             )
 
+        def may_join(driver: AgentDriver | None) -> bool:
+            return may_steer() and (isinstance(driver, SteerDriver) or on_wait is not None)
+
         async with self._lock:
             async with self._picks:
                 pass  # the effort picked before this message is saved first
+            if waited is not None and waited.shown.steer_id not in self._held:
+                # It ended with the process or the chat, and the window was told.
+                return CommandDispatchResult("not_dispatched", "runtime_changed")
             if expected_generation != self.generation:
                 raise CommandDispatchRejected("stale_generation")
             if self._closed:
                 raise CommandDispatchRejected("closed")
+            if waited is not None:
+                if self._replying:
+                    return waited
+                interrupt_revision = self._interrupt_revision  # a Stop until here ended the reply
             if self._interrupt_revision != interrupt_revision or not same_turn():
                 return CommandDispatchResult("not_dispatched", "runtime_changed")
             # A profile chat steers only on a Claude Code version with recorded steer evidence:
             # the one it started with (`self.started`).
-            if self.busy and (not may_steer() or not isinstance(self._driver, SteerDriver)):
+            if joins() and not may_join(self._driver):
                 raise CommandDispatchRejected("turn_running")
-            if len(self._steers) >= MAX_STEERS:
+            if waited is None and (
+                len(self._steers) + len(self._held) >= MAX_STEERS or (self._held and not on_wait)
+            ):
                 raise CommandDispatchRejected("turn_running")
             configuration = self._configuration_revision
+            during = joins()
 
             def unchanged(driver: AgentDriver | None, token: object | None) -> bool:
                 return (
@@ -1613,11 +1680,47 @@ class SessionActor:
                     # A steer driver takes the turn busy or not: the write step decides which. A
                     # profile chat without steer evidence must be idle, so no steer decision below
                     # (each one directly follows this check) picks it.
-                    and ((isinstance(driver, SteerDriver) and may_steer()) or not self.busy)
+                    and (may_join(driver) or not joins())
                 )
 
+            def hold(shown: SteerPending) -> _Held:
+                assert on_wait is not None
+                message = _Held(replace(shown, held=True), kept)
+                self._held[shown.steer_id] = message
+                on_wait()
+                self._emit(message.shown)  # wakes it at once when no reply runs any more
+                return message
+
+            def pending(echo: UserMessage) -> SteerPending:
+                # Only this copy is bounded: the driver gets the whole text and its images.
+                return SteerPending(
+                    steer_id=str(uuid.uuid4()),
+                    text=echo.text[:STEER_TEXT_CHARS],
+                    command=echo.command,
+                    images=len(echo.attachments),
+                    at=echo.at,
+                    sent_from=echo.sent_from,
+                )
+
+            def overtaken() -> CommandDispatchResult | _Held:
+                """The chat is not `unchanged`. A message for a reply that only ended or was
+                stopped since waits for its turn, as one its agent refused does."""
+                if (
+                    on_wait is None
+                    or waited is not None
+                    or not during
+                    or self._closed
+                    or driver is None
+                    or not driver.alive
+                    or self._driver is not driver
+                    or self._token is not token
+                ):
+                    return CommandDispatchResult("not_dispatched", "runtime_changed")
+                echo = UserMessage(text=kept.text, at=now_iso(), attachments=kept.attachments)
+                return hold(pending(echo))
+
             driver, token = self._driver, self._token
-            accepted = await accept()
+            accepted = await accept() if waited is None else waited.turn
             if accepted is None:
                 return CommandDispatchResult("duplicate")
             try:
@@ -1628,13 +1731,14 @@ class SessionActor:
                 return CommandDispatchResult("not_dispatched", "internal")
             if not claude_accepts(turn):
                 return CommandDispatchResult("not_dispatched", "unsupported_attachment")
+            kept = turn  # what goes out when it has to wait
             if not unchanged(driver, token):
-                return CommandDispatchResult("not_dispatched", "runtime_changed")
+                return overtaken()
             # A steer joins the turn its process runs: a pending effort waits for the next turn.
-            steering = self.busy and isinstance(driver, SteerDriver)
+            steering = joins()
             try:
                 if self._effort_due and not steering:
-                    await self._retire(finish_cleanup=True)
+                    await self._retire(finish_cleanup=True, relaunch=True)
                     if not unchanged(None, None):
                         return CommandDispatchResult("not_dispatched", "runtime_changed")
                 opened_here = not self.live
@@ -1647,7 +1751,7 @@ class SessionActor:
 
             driver, token = self._driver, self._token
             if driver is None or not driver.alive or not unchanged(driver, token):
-                return CommandDispatchResult("not_dispatched", "runtime_changed")
+                return overtaken()
             if turn.attachments and not isinstance(driver, TurnInputDriver):
                 return CommandDispatchResult("not_dispatched", "unsupported_attachment")
             if self._refuses_command(turn.text):
@@ -1675,10 +1779,11 @@ class SessionActor:
                 finally:
                     if self._interrupt_revision != interrupt_revision and opened_here:
                         await self._retire_captured(driver, token)
-                if not driver.alive or not unchanged(driver, token):
-                    return CommandDispatchResult("not_dispatched", "runtime_changed")
                 # The user's words first: the stream's clip can only eat the citations' end.
                 sent = joined_text(turn.text, blocks)
+                kept = replace(turn, text=sent, parts=())  # as quoted now: the reply may edit them
+                if not driver.alive or not unchanged(driver, token):
+                    return overtaken()
             try:
                 augmented = await self._with_root_context(sent)
                 if chat_messages.split(sent)[1] is None:
@@ -1694,7 +1799,7 @@ class SessionActor:
                 if self._interrupt_revision != interrupt_revision and opened_here:
                     await self._retire_captured(driver, token)
             if not driver.alive or not unchanged(driver, token):
-                return CommandDispatchResult("not_dispatched", "runtime_changed")
+                return overtaken()
             try:
                 await dispatch_intent()
             finally:
@@ -1703,7 +1808,7 @@ class SessionActor:
             if not driver.alive or not unchanged(driver, token):
                 # Intent can be committed without entering native send. This observation is
                 # stronger than a coordinator's conservative unknown after interruption.
-                return CommandDispatchResult("not_dispatched", "runtime_changed")
+                return overtaken()
 
             entered = False
             sent_before, launch_before = self._sent, self._launch
@@ -1711,34 +1816,35 @@ class SessionActor:
             # only when its driver runs one as the failure is handled (driver.busy, read before
             # the retire). With only steers waiting, the last turn has already ended.
             steer_id: str | None = None
+            shown: SteerPending | None = None
             try:
                 command, rest = self._command(sent)
                 echo = UserMessage(
                     text=rest, command=command, at=now_iso(), attachments=turn.attachments
                 )
-                if isinstance(driver, SteerDriver) and self.busy:
+                if joins():
                     if command:
                         # How Claude Code handles a slash command folded into a running turn is
                         # unverified, so none is steered: nothing is emitted or written.
                         return CommandDispatchResult("not_dispatched", "runtime_changed")
-                    # Held with its echo until the driver ends it (_emit_from). Only the pending
-                    # copy is bounded: the driver gets the whole text and its images.
-                    steer_id = str(uuid.uuid4())
+                    if waited is not None:  # its agent began a turn of its own meanwhile
+                        assert on_wait is not None
+                        on_wait()
+                        return waited
+                    shown = pending(echo)
+                    if self._held or not isinstance(driver, SteerDriver):
+                        return hold(shown)
+                    # Kept with its echo until the driver ends it (_emit_from).
+                    steer_id = shown.steer_id
                     self._steers[steer_id] = echo
-                    self._emit(
-                        SteerPending(
-                            steer_id=steer_id,
-                            text=echo.text[:STEER_TEXT_CHARS],
-                            command=command,
-                            images=len(turn.attachments),
-                            at=echo.at,
-                            sent_from=echo.sent_from,
-                        )
-                    )
+                    self._emit(shown)
                     entered = True
                     self._sent = True  # as for a turn: the transcript may exist from here on
                     await driver.steer(replace(turn, text=sent, parts=()), steer_id)
                     return CommandDispatchResult("unknown", "native_unconfirmed")
+                if waited is not None:
+                    del self._held[waited.shown.steer_id]
+                    self._emit(SteerEnded(steer_id=waited.shown.steer_id, outcome="started"))
                 self._emit(echo)
                 self._emit(TurnStarted(turn_id=str(uuid.uuid4())))
                 if not driver.alive or not unchanged(driver, token):
@@ -1765,7 +1871,10 @@ class SessionActor:
                 self._launch = launch_before
                 return CommandDispatchResult("not_dispatched", "cancelled")
             except SteerRefused:
+                # Not when the driver was lost meanwhile, which ended it.
                 if steer_id is not None and self._steers.pop(steer_id, None) is not None:
+                    if on_wait is not None and shown is not None:
+                        return hold(shown)
                     self._emit(SteerEnded(steer_id=steer_id, outcome="dropped"))
                 return CommandDispatchResult("not_dispatched", "runtime_changed")
             except AttachmentUnavailable as exc:
@@ -1836,6 +1945,26 @@ class SessionActor:
                     )
                 return CommandDispatchResult("unknown" if entered else "not_dispatched", "internal")
             return CommandDispatchResult("unknown", "native_unconfirmed")
+
+    def _end_wait(self, message: _Held) -> None:
+        """`message` no longer waits: it went out, or it can't. The next one's time may have come,
+        but without a process none goes out: each ends here."""
+        if self._held.pop(message.shown.steer_id, None) is not None:
+            self._emit(SteerEnded(steer_id=message.shown.steer_id, outcome="dropped"))
+        if self._driver is None:
+            self._drop_held()
+        self._wake_held()
+
+    def _drop_held(self) -> None:
+        held = list(self._held.values())
+        self._held.clear()
+        for message in held:  # in the order they were sent
+            self._emit(SteerEnded(steer_id=message.shown.steer_id, outcome="dropped"))
+            message.ready.set()
+
+    def _wake_held(self) -> None:
+        if self._held and not self._replying:
+            next(iter(self._held.values())).ready.set()
 
     async def interrupt(
         self,
@@ -2145,7 +2274,9 @@ class SessionActor:
         a send takes, so a turn that starts later is never stopped by this close."""
         async with self._lock:
             self._guard(expected_generation, current)
-            if expected_turn_id is not None and (self._turn_id != expected_turn_id or self._steers):
+            if expected_turn_id is not None and (
+                self._turn_id != expected_turn_id or self._steers or self._held
+            ):
                 raise CommandDispatchRejected("runtime_changed")
             if idle_only and self.busy:
                 return False
@@ -2215,6 +2346,7 @@ class SessionActor:
     def _announce_close(self, reason: CloseReason) -> None:
         if not self._close_announced:
             self._close_announced = True
+            self._drop_held()  # a relaunch for one of them can be under way
             self._emit(SessionClosed(reason=reason))
 
     async def _with_root_context(self, text: str) -> str:
@@ -2269,11 +2401,12 @@ class SessionActor:
             c.skill and c.name == name for c in self.started.commands
         )
 
-    async def _retire(self, *, finish_cleanup: bool = False) -> None:
+    async def _retire(self, *, finish_cleanup: bool = False, relaunch: bool = False) -> None:
         """Close the current process (if any) and forget it; its pid stays ours until it has
-        exited, and nothing it emits from here on reaches the log."""
+        exited, and nothing it emits from here on reaches the log. With `relaunch`, a new one
+        starts next, for the messages that wait too."""
         driver = self._driver
-        self._drop_driver()
+        self._drop_driver(relaunch=relaunch)
         if driver is None:
             return
         await self._close_driver(driver, finish_cleanup=finish_cleanup)
@@ -2332,10 +2465,11 @@ class SessionActor:
         except Exception:
             log.warning("a Bot code copy's driver did not close")
 
-    def _drop_driver(self) -> None:
+    def _drop_driver(self, *, relaunch: bool = False) -> None:
         """Forget the process; the next one resumes the transcript once anything was sent. Each
-        steer still waiting ends dropped here, a background count above 0 drops to 0 and a
-        compaction ends, since the gone driver's events no longer count."""
+        steer still waiting ends dropped here, as does each held message without `relaunch`, a
+        background count above 0 drops to 0 and a compaction ends, since the gone driver's
+        events no longer count."""
         self._driver = self._token = None
         if self.kept_mode is not None:
             self.started = None
@@ -2349,6 +2483,8 @@ class SessionActor:
             self._emit(RequestCancelled(tool_use_id=tool_use_id), native_request=binding)
         for steer_id in steers:  # in write order
             self._emit(SteerEnded(steer_id=steer_id, outcome="dropped"))
+        if not relaunch:
+            self._drop_held()
         if self._stream.state["background"] or self._stream.state.get("shells"):
             self._emit(BackgroundChanged(agents=0))
         if self._stream.state["compacting"]:
@@ -2538,6 +2674,7 @@ class SessionActor:
                 if not waiter.done():
                     waiter.set_result(None)
             self._idle_waiters.clear()
+        self._wake_held()
 
 
 class SessionManager:

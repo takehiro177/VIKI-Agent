@@ -7,6 +7,7 @@
 - **Run now.** One button replaces **Test run** and **Run now**, which started the same run. A manual routine no longer asks to be enabled.
 - **Capabilities opens on your chat.** Skills, Tools and Plugins show what the chat you were last in can use, without choosing it first, and a notice names a connection that failed or needs sign-in.
 - **Codex chats that wait.** VIKI suggests a Codex chat whose card has waited five minutes, and its time under **Needs you** stays right after a reload.
+- **Messages during a reply.** A message that a running reply can't take is no longer dropped. It waits in the chat and is sent when that reply ends.
 - **Codex questions.** Pick an option or write your own answer on the same question card you use with Claude Code.
 - **Vault updates.** When a new version changes its vault files or your team Bots' text, a notice says so in a vault made with **Start with VIKI** or one with team Bots. Review the changes, or dismiss it until the next version. In a vault you built yourself, **Review in a chat** compares and asks before changing anything.
 - **Agents hand work to each other.** Ask a Claude Code chat to have Codex do a part, or a new Codex chat to have Claude Code do one. It shows as a card with both logos, you answer the other agent's requests there, and the result comes back into the same reply, or by itself when that reply has ended. It can change what your chat can, shared projects included, or just the one project or worktree your chat gives it. **Hand work to other agents** in Settings › Chat replaces **Worker permissions** and is **Ask** until you choose something else. With **Auto**, the other agent works without asking only when your chat does, and can then push or change GitHub without you seeing it first.
@@ -53,7 +54,7 @@
 
 - **Codex permissions.** New chats start with Full access, even in protected and read-only vaults. Choose Ask for approval or Approve for me to use a sandbox. Set each agent’s default separately in Settings › Chat.
 - **Switch agents.** Continue a conversation in the same trusted projects and worktrees. You can change agents while drafting your first message.
-- **Follow up while Codex works.** Use Steer to send another instruction. If Codex cannot take it, the text stays in the message box.
+- **Follow up while Codex works.** Use Steer to send another instruction.
 - **Connectors.** Search Codex skills by name and description, see their source and check which servers have connected.
 - **Worktree cleanup.** A worktree whose folder you deleted leaves the list a day after its last change, or three days for a branch you named, and its scratch folder stays. Cleanup leaves a folder alone when it is no longer that worktree.
 - **Opus 5.6 and Sonnet 5.6.** The model menu shows what your Claude Code offers, and Claude Code 2.1.358 lists both.

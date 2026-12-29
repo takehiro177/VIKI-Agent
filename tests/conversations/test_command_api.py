@@ -18,7 +18,7 @@ import httpx
 import pytest
 from starlette.types import Message, Scope
 
-from tests.conversations.test_session import GatedDriver
+from tests.conversations.test_session import HANG_GUARD_S, GatedDriver
 from viki_agent.catalog import UNREAD, Catalog, HistoryPage, project_dir
 from viki_agent.config import Config
 from viki_agent.conversations import command_runtime
@@ -107,6 +107,12 @@ def prepare(manager: SessionManager, drafts: DraftService, text: str = "submitte
 async def settle(runner: CommandRunner) -> None:
     if runner._jobs:
         await asyncio.gather(*runner._jobs)
+
+
+async def _held(actor) -> None:
+    async with asyncio.timeout(HANG_GUARD_S):
+        while not actor._held:  # the store's thread comes first
+            await asyncio.sleep(0.01)
 
 
 async def test_committed_receipt_exact_copy_and_duplicate_after_actor_replaced(rig) -> None:
@@ -200,7 +206,9 @@ async def test_unavailable_attachment_answers_409_and_builds_no_driver(rig) -> N
     assert not drivers
 
 
-async def test_unknown_target_stale_generation_and_turn_running_never_accept(rig) -> None:
+async def test_unknown_target_stale_generation_and_turn_running_never_accept(
+    rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app, client, _, manager, drivers, drafts = rig
     assert (await client.get(f"/api/v2/sessions/{SID}/target", headers=AUTH)).status_code == 404
     actor, value = prepare(manager, drafts)
@@ -208,10 +216,61 @@ async def test_unknown_target_stale_generation_and_turn_running_never_accept(rig
     assert result.status_code == 409 and result.json()["error"]["code"] == "stale_generation"
     await actor.start()
     drivers[0].busy = True
+    monkeypatch.setattr("viki_agent.session.MAX_STEERS", 0)  # as with eight that wait
     result = await client.post(PATH, headers=WRITE, json=value)
     assert result.status_code == 409 and result.json()["error"]["code"] == "turn_running"
     assert app.state.commands.service.list().commands == []
     drivers[0].busy = False
+
+
+@pytest.mark.parametrize("end", ["sent", "closed", "app exit"])
+async def test_the_record_of_a_message_that_waits_says_how_it_ended(rig, end: str) -> None:
+    app, client, _, manager, drivers, drafts = rig
+    actor, value = prepare(manager, drafts)
+    await actor.start()
+    drivers[0].busy = True
+    result = await client.post(PATH, headers=WRITE, json=value)
+    assert result.status_code == 202
+    await _held(actor)
+    runner = app.state.commands
+    # Not over yet, and a retry of the request is the same message.
+    assert (await runner.get(CID)).state in ("accepted", "dispatching")
+    assert (await client.post(PATH, headers=WRITE, json=value)).status_code == 200
+    assert not drivers[0].sent.is_set()
+    if end == "sent":
+        drivers[0].busy = False
+        actor._emit(TurnDone(status="success", usage=Usage()))
+    elif end == "closed":
+        await actor.close()
+    else:
+        await runner.close()
+    await settle(runner)
+    record = await runner.get(CID)
+    expected = {
+        "sent": ("unknown", "native_unconfirmed"),
+        "closed": ("not_dispatched", "runtime_changed"),
+        "app exit": ("not_dispatched", "cancelled"),
+    }
+    assert (record.state, record.reason) == expected[end]
+    assert drivers[0].calls.count("send submitted café") == (end == "sent")
+    assert len(drivers) == 1 and not actor._held
+
+
+async def test_a_message_that_waits_is_checked_again_before_it_goes_out(rig) -> None:
+    app, _, _, manager, drivers, drafts = rig
+    actor, value = prepare(manager, drafts)
+    await actor.start()
+    drivers[0].busy = True
+    allowed = True
+    runner = app.state.commands
+    await runner.submit(CommandInput(**value), admitted=lambda: allowed)
+    await _held(actor)
+    allowed = drivers[0].busy = False
+    actor._emit(TurnDone(status="success", usage=Usage()))
+    await settle(runner)
+    record = await runner.get(CID)
+    assert (record.state, record.reason) == ("not_dispatched", "runtime_changed")
+    assert not drivers[0].sent.is_set() and not actor.busy
 
 
 async def test_acceptance_precedes_native_call_and_pending_retry_never_sends_twice(rig) -> None:
@@ -1061,6 +1120,7 @@ async def test_turn_running_and_storage_busy_answer_different_statuses(
     actor, value = prepare(manager, drafts)
     await actor.start()
     drivers[0].busy = True
+    monkeypatch.setattr("viki_agent.session.MAX_STEERS", 0)
     dispatch_refused = await client.post(PATH, headers=WRITE, json=value)
     assert dispatch_refused.status_code == 409
     assert dispatch_refused.json()["error"]["code"] == "turn_running"

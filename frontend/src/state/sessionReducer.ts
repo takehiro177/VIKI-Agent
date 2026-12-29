@@ -118,8 +118,9 @@ function reduceEnvelope(
         turns: [...view.turns, newTurn(envelope.data.turn_id, null)],
       };
     }
-    // A message not yet read by Claude Code: appended (replacing any earlier one with the same
-    // id) until its steer.ended arrives, live or from a snapshot's own waiting-steers bucket —
+    // A message not yet read by its agent: appended (replacing any earlier one with the same id,
+    // as when it turns out to be held) until its steer.ended arrives, live or from a snapshot's
+    // own waiting-steers bucket —
     // this case and the next run the same way either path (see SteerPendingData's own comment).
     case "steer.pending":
       return {

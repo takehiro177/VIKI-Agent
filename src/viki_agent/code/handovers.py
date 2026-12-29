@@ -467,7 +467,11 @@ class Handovers:
             return
         kind, data = envelope.get("type"), envelope.get("data") or {}
         if chat is not None:
-            _steer(chat.steers, kind, data)
+            if kind == "steer.pending" and data.get("held"):
+                # Its agent reads it only after this reply, so no call here has to end for it.
+                chat.steers.discard(str(data.get("steer_id")))
+            else:
+                _steer(chat.steers, kind, data)
             if kind == "steer.pending":
                 self._wake(chat)
             elif kind == "session.closed":

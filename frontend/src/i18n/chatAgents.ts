@@ -25,6 +25,7 @@ export const catalog = defineCatalog({
       "Copy the saved name, purpose and instructions to a separate {agent} chat. The Bot's agent stays the same.",
     "chat.agent.waiting.turn": "Waiting for {agent} to accept your message.",
     "chat.agent.waiting.step": "Waiting — {agent} reads this after its current step.",
+    "chat.agent.waiting.held": "Waiting — goes to {agent} when this reply ends.",
     "chat.agent.account.sign_in.codex": "Sign in with ChatGPT",
     "chat.agent.account.sign_in_again": "Sign in again",
     "chat.agent.account.cancel": "Cancel sign-in",

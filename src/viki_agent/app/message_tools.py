@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Literal
 
 from viki_agent.app import message_words as words
-from viki_agent.conversations.chat_messages import JOINED, from_chat, title_line
+from viki_agent.conversations.chat_messages import JOINED, WAITS, from_chat, title_line
 from viki_agent.decision_loop.playbook import _HIDDEN, _IGNORABLE
 from viki_agent.drivers.app_tools import (
     MSG_NOT_OFFERED,
@@ -176,7 +176,7 @@ class MessageTools:
         self._chats = chats
         self._open = open_chat
         self._left = left
-        self._sends: set[asyncio.Task[bool]] = set()
+        self._sends: set[asyncio.Task[str]] = set()
 
     def for_chat(self, session_id: str, agent: AgentProvider) -> ChatMessenger | None:
         return ChatMessenger(self, session_id, agent) if provider(agent).app_tools else None
@@ -194,20 +194,24 @@ class MessageTools:
             log.warning("chats for a message not read: %s", type(exc).__name__)
             raise Refused("not_read") from None
 
-    async def send(self, chat: Chat, text: str) -> bool:
-        """Send `text` once; True when it joined a running reply. The user has said yes, so a Stop
-        in the asking chat no longer ends it."""
-        task = asyncio.create_task(self._send(chat, text))
+    async def send(self, chat: Chat, text: str) -> str:
+        """Send `text` once, and what became of it: "started", `JOINED` a running reply or `WAITS`
+        for that one's end. The user has said yes, so a Stop in the asking chat no longer ends
+        it."""
+        waits = asyncio.Event()
+        task = asyncio.create_task(self._send(chat, text, waits.set))
         self._sends.add(task)
         task.add_done_callback(self._sent)
-        return await asyncio.shield(task)
+        task.add_done_callback(lambda _task: waits.set())
+        await waits.wait()
+        return task.result() if task.done() else WAITS
 
-    def _sent(self, task: asyncio.Task[bool]) -> None:
+    def _sent(self, task: asyncio.Task[str]) -> None:
         self._sends.discard(task)
         if not task.cancelled():
             task.exception()  # a caller that was stopped does not read it
 
-    async def _send(self, chat: Chat, text: str) -> bool:
+    async def _send(self, chat: Chat, text: str, on_wait: Callable[[], None]) -> str:
         try:
             actor = await self._open(chat)
         except Exception as exc:
@@ -230,6 +234,7 @@ class MessageTools:
                 expected_generation=actor.generation,
                 accept=accept,
                 dispatch_intent=dispatch_intent,
+                on_wait=on_wait,
             )
         except CommandDispatchRejected as exc:
             raise Refused("not_sent", why=exc.code) from None
@@ -237,7 +242,8 @@ class MessageTools:
             log.warning("message to a chat failed: %s", type(exc).__name__)
             raise Refused("not_sent" if joined is None else "unknown") from None
         if result.status == "unknown" and result.reason == "native_unconfirmed":
-            return bool(joined)  # written; no agent confirms more than that
+            # Written; no agent confirms more than that.
+            return JOINED if joined else "started"
         if result.status == "unknown":
             raise Refused("unknown")
         raise Refused("not_sent", why=result.reason or "")
@@ -265,15 +271,15 @@ class ChatMessenger:
             if not await ask(card):
                 raise Refused("declined")
             own = next((chat.title for chat in chats if self._session_id in chat.sessions), "")
-            joined = await self._app.send(chat, from_chat(message, self._agent, own))
+            state = await self._app.send(chat, from_chat(message, self._agent, own))
         except Refused as exc:
             text = words.refusal(exc.code, why=exc.why, chats=_lines(exc.chats))
             return AppToolAnswer(text, ok=False)
         answer = {
             "sent_to": chat.title,
             "chat": chat.session_id,
-            "state": JOINED if joined else "started",
-            "next": words.NEXT,
+            "state": state,
+            "next": words.NEXT_WAITS if state == WAITS else words.NEXT,
         }
         return AppToolAnswer(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
 

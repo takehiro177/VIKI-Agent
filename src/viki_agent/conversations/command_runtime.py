@@ -152,6 +152,7 @@ class CommandRunner:
     ) -> None:
         accepted = False
         intent = False
+        marked = False  # the row says dispatching, which it takes once
         status: TerminalState = "not_dispatched"
         reason = "internal"
         context = ""
@@ -203,15 +204,23 @@ class CommandRunner:
             return replace(record.turn_input, text=record.text + context)
 
         def committed_intent(_record: CommandRecord) -> None:
-            nonlocal intent, recorded
-            intent = True
+            nonlocal intent, marked, recorded
+            intent = marked = True
             if change is not None:
                 recorded = True
                 self._move_work(change.source, change.target)
 
+        def on_wait() -> None:
+            # Certainly not sent, however long it waits. The row keeps the phase it has.
+            nonlocal intent
+            intent = False
+
         async def dispatch_intent() -> None:
             nonlocal intent
             await check_target()
+            if marked:  # it waited since
+                intent = True
+                return
             mark = partial(self.service.mark_dispatching, value.command_id)
             if change is not None:
                 source = self.manager.get(change.source.session_id)
@@ -271,6 +280,7 @@ class CommandRunner:
                     expected_generation=value.generation,
                     accept=accept,
                     dispatch_intent=dispatch_intent,
+                    on_wait=on_wait,
                 )
             finally:
                 if self._handovers is not None:
