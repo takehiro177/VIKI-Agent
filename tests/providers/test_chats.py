@@ -7,8 +7,9 @@ from typing import Any, cast
 import pytest
 
 from tests.conversations.test_codex_sessions import _history, _mutate, _open
-from tests.profiles.test_profile_launch_api import AUTH, authed
+from tests.profiles.test_profile_launch_api import AUTH, WRITE, authed, ident
 from tests.providers.stage import Stage, event, opened, sent
+from viki_agent.conversations.drafts import DraftService
 from viki_agent.drivers.base import PermissionAnswer, QuestionAnswer
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.own_chats import OwnStart
@@ -68,6 +69,51 @@ def test_stop_ends_the_turn(stage: Stage, agent: AgentProvider) -> None:
         assert event(ws, frames, "turn.done")["data"]["status"] == "cancelled"
         assert not driver.busy
         assert event(ws, sent(ws, chat, "Again"), "turn.done")["data"]["status"] == "success"
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+@pytest.mark.parametrize("end", ["finished", "stopped", "stop all", "closed"])
+def test_a_message_it_does_not_take_is_the_next_one(
+    stage: Stage, agent: AgentProvider, end: str
+) -> None:
+    """The driver takes none during a reply and does nothing for this."""
+    drafts = DraftService(stage.rig.state, stage.rig.vault)
+    with stage.client() as client, authed(client) as ws:
+        chat = opened(ws, agent)
+        sid = chat["session_id"]
+        frames = sent(ws, chat, "hold")
+        driver = stage.drivers[sid]
+        posted = {
+            "command_id": ident(),
+            "session_id": sid,
+            "generation": chat["generation"],
+            "draft_revision": drafts.save(sid, 0, "Then this").revision,
+        }
+        assert client.post("/api/v2/commands", headers=WRITE, json=posted).status_code == 202
+        waiting = event(ws, frames, "steer.pending")["data"]
+        assert (waiting["text"], waiting["held"]) == ("Then this", True)
+        frames = []
+        if end == "stop all":
+            stopped = client.post("/api/v2/decision/missions/stop", headers=WRITE)
+            assert stopped.status_code == 200, stopped.text
+            assert driver.busy  # the user's own reply goes on, and so does what waits behind it
+        if end in ("finished", "stop all"):
+            ws.portal.call(driver._finish, "success")
+        else:
+            frames = _mutate(ws, chat, "turn.interrupt" if end == "stopped" else "session.close")
+        if end == "closed":
+            assert event(ws, frames, "steer.ended")["data"]["outcome"] == "dropped"
+            assert "Then this" not in str(stage.histories.get(agent, stage.transcript).threads)
+            return
+        first = event(ws, frames, "turn.done")
+        rest = frames[frames.index(first) + 1 :]
+        assert event(ws, rest, "turn.done")["data"]["status"] == "success"
+        kinds = ("steer.ended", "user.message", "turn.started", "text.done", "turn.done")
+        assert [f["type"] for f in rest if f["type"] in kinds] == list(kinds)
+        started = event(ws, rest, "steer.ended")["data"]
+        assert started == {"steer_id": waiting["steer_id"], "outcome": "started"}
+        assert event(ws, rest, "text.done")["data"]["text"] == "Received Then this"
+        assert stage.drivers[sid] is driver
 
 
 @pytest.mark.parametrize("agent", CHAT_AGENTS)

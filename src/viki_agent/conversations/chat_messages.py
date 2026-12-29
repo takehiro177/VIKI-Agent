@@ -20,6 +20,7 @@ GUIDANCE = (
     "answer.\n"
 )
 JOINED = "joined the running reply"
+WAITS = "waits for the running reply to end"
 
 _MAX_TITLE_CHARS = 200
 _MAX_ANSWER_CHARS = 4096

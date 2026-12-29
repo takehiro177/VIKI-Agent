@@ -414,6 +414,17 @@ async def test_a_request_to_the_owner_is_a_state_and_not_the_end(chats: Chats) -
     assert await waiting == [(1, "finished", "Done.")]
 
 
+async def test_the_wait_goes_on_for_a_message_the_running_reply_will_not_get(chats: Chats) -> None:
+    child = (await chats.ask()).child
+    waiting = await chats.waiting()
+    for held in ({}, {"held": True}):  # its agent refused it at once
+        chats.emit(CALLER, "steer.pending", steer_id="s", text="Then the README", **held)
+    await chats.settle()
+    assert not waiting.done()
+    chats.turn(child, "Done.")
+    assert await waiting == [(1, "finished", "Done.")]
+
+
 async def test_the_wait_ends_when_the_owner_writes_in_the_asking_chat(chats: Chats) -> None:
     child = (await chats.ask()).child
     waiting = await chats.waiting()

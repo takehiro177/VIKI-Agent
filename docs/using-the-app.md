@@ -250,15 +250,20 @@ Only skills in this vault appear here. Personal skills and project chats are exc
 
 ### Send while a reply runs
 
-Use **Steer** or Enter to add a message to a running reply. Codex accepts a text follow-up
-for the active turn. If it arrives too late, check the draft and send history before retrying.
-If a worktree in one of the chat's shared projects was made or removed during a Codex reply, the
-follow-up is not sent and the reply goes on. Send it again when the reply ends. If the list of
-shared folders itself changed, sending a follow-up stops the reply.
-Claude Code reads a waiting message after the current step.
+Use **Steer** or Enter to add a message to a running reply. Codex takes a text message into the
+reply at once. Claude Code reads a waiting message after the current step.
 
-- Claude Code can hold up to eight waiting messages.
-- A Claude Code message still waiting when you choose **Stop** runs next.
+A message the reply does not take waits under it with "goes to Codex when this reply ends", and is
+then sent as your next message. This happens, for example, when the reply is just ending. A
+worktree made or removed in one of the chat's shared projects does not stop a Codex reply. If the
+list of shared folders itself changed, sending a message stops it.
+
+- Up to eight messages can wait in a chat. They are sent in order, each after the reply before it.
+- A message still waiting when you choose **Stop** runs next.
+- If you close the chat, or its agent stops working, a waiting message is not sent. The chat says
+  so, and the text is in **Send history**. A message from another chat has to be sent again there.
+- **Stop all** in Decision drops the messages that wait in the chats it stops. One that Claude Code
+  has already taken still runs next. In a chat it does not stop, a waiting message is still sent.
 
 These messages are not steered. Each stays in the box, with a note to send it when the reply ends:
 
@@ -407,7 +412,8 @@ sends nothing. The card comes every time, in every mode and whatever **Hand work
 - **Which chat:** use its title or a part of it. A chat that is open now comes before a closed one.
   When several fit, the agent asks you which one you mean. For two chats with the same title, the
   card also says when the one that gets the message was last used.
-- **When that chat is at work:** the message joins its running reply.
+- **When that chat is at work:** the message joins its running reply, or waits until that reply ends
+  if its agent does not take it.
 - **When it is closed:** your click opens it.
 - **Open:** the line in your chat says where the message went. **Open** there shows that chat.
 - **In the other chat:** a line over the message says which agent wrote it and in which chat.

@@ -272,7 +272,7 @@ class StreamState:
             ):
                 self._remove_card(data["tool_use_id"])
         elif kind == "steer.pending":
-            if len(self.steers) < MAX_STEERS:
+            if data["steer_id"] in self.steers or len(self.steers) < MAX_STEERS:
                 bounded = _bounded(item, STEER_TEXT_CHARS)
                 self.steers[data["steer_id"]] = _Record(bounded, encoded_size(bounded))
         elif kind == "steer.ended":

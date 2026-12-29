@@ -40,6 +40,7 @@ MESSAGE_TOOL = AppTool(
 )
 
 NEXT = "Its answer stays in that chat. Tell the user it is sent and go on."
+NEXT_WAITS = "It goes out when that chat's reply ends. Tell the user so and go on."
 
 RefusalCode = Literal[
     "no_such_chat",

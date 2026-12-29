@@ -56,16 +56,13 @@ class SessionTargetUnavailable(Exception):
     """A window target lacks a current transcript or eligible prepared profile binding."""
 
 
-class WorktreesMoved(StartError):
-    """The chat's folders are the same and still trusted, but a worktree inside one came or went."""
-
-
 class WorkerSendStopped(Exception):
     """Stop cancelled a worker turn before dispatch. Its terminal event was already emitted."""
 
 
 class SteerRefused(Exception):
-    """The active turn did not accept this message. Leave that turn running."""
+    """The active turn did not accept this message, and nothing of it was written. Leave that turn
+    running: the session keeps the message and sends it as the next turn."""
 
 
 class SendError(Exception):
@@ -113,7 +110,8 @@ class SteerDriver(Protocol):
     """Explicit mid-turn injection capability; not every driver reports one.
 
     steer writes `turn` into the already-running turn as a CLI steer. It raises exactly as
-    send_turn does, and never changes `busy`: the turn already running holds that flag.
+    send_turn does, or SteerRefused, and never changes `busy`: the turn already running holds that
+    flag.
 
     settle_steers waits until every steer this driver wrote has ended (started or dropped) and
     no turn a steer started is still running, at most `timeout_s`; while it waits, it interrupts

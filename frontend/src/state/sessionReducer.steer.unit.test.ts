@@ -21,8 +21,12 @@ import { emptyView, type SessionView } from "./view";
 const SID = "s1";
 const GEN = "11111111-1111-4111-8111-111111111111";
 
+function pendingData(steerId: string, text: string, images = 0, at = AT) {
+  return { steer_id: steerId, text, command: "", images, at };
+}
+
 function steerPending(steerId: string, text: string, images = 0, at = AT): Item {
-  return { type: "steer.pending", data: { steer_id: steerId, text, command: "", images, at } };
+  return { type: "steer.pending", data: pendingData(steerId, text, images, at) };
 }
 
 function steerEnded(steerId: string, outcome: "started" | "dropped"): Item {
@@ -53,6 +57,26 @@ test("S1: a steer that folds into the running turn closes it and opens `<id>:ste
   expect(ended.turns.map((t) => [t.id, t.status])).toEqual([
     ["t1", "success"],
     ["t1:steer", "success"],
+  ]);
+});
+
+test("a held steer waits as one row and becomes the next turn, with no not-sent notice", () => {
+  const waiting = view([
+    userMessage("hi"),
+    turnStarted,
+    steerPending("s1", "also check Y"),
+    { type: "steer.pending", data: { ...pendingData("s1", "also check Y"), held: true } },
+  ]);
+  expect(waiting.steers).toEqual([{ ...pendingData("s1", "also check Y"), held: true }]);
+
+  const sent = view(
+    [turnDone("success"), steerEnded("s1", "started"), userMessage("also check Y")],
+    waiting,
+  );
+  expect(sent.steers).toEqual([]);
+  expect(sent.turns.map((t) => [t.user?.text, t.status, t.blocks])).toEqual([
+    ["hi", "success", []],
+    ["also check Y", "running", []],
   ]);
 });
 
@@ -92,6 +116,21 @@ test("a dropped steer clears the waiting row and leaves a not-sent notice in the
       detail: "This message didn't reach Claude Code. Find its text in Send history.",
     },
   ]);
+});
+
+test.each([
+  [
+    "T3 plan",
+    'The message from "T3 plan" didn\'t reach Claude Code. Ask for it again in that chat.',
+  ],
+  ["", "The message from another chat didn't reach Claude Code. Ask for it again in that chat."],
+])("a dropped message of another chat does not point at Send history (%j)", (title, detail) => {
+  const ended: Item = {
+    type: "steer.ended",
+    data: { steer_id: "s3", outcome: "dropped", sent_from: { agent: "codex", title } },
+  };
+  const dropped = view([userMessage("hi"), turnStarted, ended]);
+  expect(dropped.turns[0]?.blocks).toMatchObject([{ subject: "not_sent", detail }]);
 });
 
 test("session.closed empties the waiting steers along with the cards", () => {

@@ -58,6 +58,12 @@ sends requests to you and **Approve for me** uses Codex's own reviewer. An appro
 can act outside the sandbox. Review the full command and working folder or the file changes
 before approving a request. [How Codex handles approvals](https://learn.chatgpt.com/docs/app-server#approvals)
 
+VIKI checks the chat's folders before it shows a request and again before it approves one. If a
+shared project was removed or changed, it declines. A worktree that is made or removed inside a
+shared project stops neither the reply nor other requests. VIKI declines requests in a worktree that
+is not ready, such as one being made or removed, or that was made, replaced or removed since this
+Codex process started. If the folders differ by your next message, it starts a new process with them.
+
 VIKI saves the choice with each ordinary chat. Changing it between turns ends the current process.
 The next send resumes the same thread with the new permissions. Changes already made remain
 in place. Chats saved under the old shared modes reopen with **Ask for approval**.

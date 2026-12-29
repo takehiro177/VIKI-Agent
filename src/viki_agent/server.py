@@ -325,6 +325,7 @@ from viki_agent.session import (
     SessionManager,
     WorkerLaunch,
     _finish_cleanup,
+    stopping_all,
 )
 from viki_agent.session_temp import SessionTemp
 from viki_agent.state import MAX_MODEL_BYTES, MODEL_UNSPECIFIED, Prefs
@@ -4862,6 +4863,7 @@ def create_app(
                     cards=card_line,
                     workers=decision_workers,
                     ideas=idea_runs,
+                    stopping_all=stopping_all,
                 ),
                 authorized=authorized,
                 origins=origins,

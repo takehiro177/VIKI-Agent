@@ -423,10 +423,14 @@ export interface SteerPendingData {
   at: string;
   /** As in UserMessageData. */
   sent_from?: ChatSender;
+  /** Its agent did not take it into the running reply: it goes out when that reply ends. */
+  held?: true;
 }
 export interface SteerEndedData {
   steer_id: string;
   outcome: "started" | "dropped";
+  /** With "dropped", for a message from another chat: Send history does not hold its text. */
+  sent_from?: ChatSender;
 }
 export interface QuestionAskedData {
   tool_use_id: string;

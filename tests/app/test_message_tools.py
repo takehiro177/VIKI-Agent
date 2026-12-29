@@ -199,6 +199,7 @@ class Actor:
         self.sent: list[str] = []
         self.result: object = CommandDispatchResult("unknown", "native_unconfirmed")
         self.fails_early = False
+        self.waits = False
         self.gate = asyncio.Event()
         self.gate.set()
 
@@ -208,12 +209,15 @@ class Actor:
         expected_generation: str,
         accept: Callable[[], Awaitable[TurnInput]],
         dispatch_intent: Callable[[], Awaitable[None]],
+        on_wait: Callable[[], None],
     ) -> CommandDispatchResult:
         assert expected_generation == self.generation
         text = coerce(await accept()).text
         if self.fails_early:
             raise RuntimeError
         await dispatch_intent()
+        if self.waits:
+            on_wait()
         await self.gate.wait()
         self.sent.append(text)
         if isinstance(self.result, Exception):
@@ -285,6 +289,24 @@ async def test_a_chat_at_work_takes_it_into_its_reply() -> None:
     rig = Rig()
     rig.actor.busy = True
     assert json.loads((await rig.call()).text)["state"] == "joined the running reply"
+
+
+async def test_a_message_that_waits_for_the_reply_does_not_hold_the_asking_chat() -> None:
+    rig = Rig()
+    rig.actor.busy = rig.actor.waits = True
+    rig.actor.gate.clear()
+    answer = await rig.call()
+    assert answer.ok and json.loads(answer.text) == {
+        "sent_to": "Release",
+        "chat": ident(1),
+        "state": "waits for the running reply to end",
+        "next": "It goes out when that chat's reply ends. Tell the user so and go on.",
+    }
+    assert rig.actor.sent == []
+    [send] = rig.app._sends
+    rig.actor.gate.set()
+    await send
+    assert rig.actor.sent == [from_chat("Rebase.", "claude", "T3 plan")]
 
 
 def code(answer: AppToolAnswer) -> str:

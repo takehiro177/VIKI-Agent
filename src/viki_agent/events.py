@@ -586,7 +586,8 @@ class SubagentDone(Event):
 @dataclass(frozen=True, kw_only=True)
 class SteerPending(Event):
     """A message Claude Code has not read yet: the actor accepted it to inject into the running
-    turn before the CLI confirms it started. `text` is the actor's bounded display copy."""
+    turn before the CLI confirms it started. `text` is the actor's bounded display copy. Sent
+    again with `held` when the running reply will not get it: it goes out once that reply ends."""
 
     TYPE: ClassVar[str] = "steer.pending"
     steer_id: str
@@ -595,11 +596,14 @@ class SteerPending(Event):
     images: int = 0
     at: str = ""
     sent_from: ChatSender | None = None  # as in `UserMessage`
+    held: bool = False
 
     def data(self) -> dict[str, Any]:
         data = asdict(self)
         if self.sent_from is None:
             del data["sent_from"]
+        if not self.held:
+            del data["held"]
         return data
 
 
@@ -608,6 +612,14 @@ class SteerEnded(Event):
     TYPE: ClassVar[str] = "steer.ended"
     steer_id: str
     outcome: Literal["started", "dropped"]
+    # With "dropped", for a message from another chat: Send history does not hold its text.
+    sent_from: ChatSender | None = None
+
+    def data(self) -> dict[str, Any]:
+        data = asdict(self)
+        if self.sent_from is None:
+            del data["sent_from"]
+        return data
 
 
 # --- cards (keyed by tool_use_id; emitted only by the can_use_tool callback) ----------------------

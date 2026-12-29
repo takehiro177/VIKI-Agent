@@ -60,7 +60,8 @@ a `workers` port (`WorkerStops`), worker chats in that order before waiting for 
 The first failure in that order is its answer. The workers' stop follows the engine's count,
 which a worker's send admitted before Stop all rechecks. With a `cards` port (`CardStops`) it
 stops, last and whatever failed before, the live runs of the cards that started by themselves;
-that stop is logged as one fixed line when it fails and is never the answer.
+that stop is logged as one fixed line when it fails and is never the answer. All stops run within
+`stopping_all`: a chat they interrupt drops the messages that wait there for its reply to end.
 
 The worker chats are VIKI's chats in the worktrees it made (`workers`, `WorkerStops`). The
 missions block and the page's `missions.workers` list the running ones, read in a worker thread;
@@ -155,6 +156,7 @@ import contextlib
 import json
 import logging
 from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -305,8 +307,10 @@ class DecisionLoopService:
         cards: CardStops | None = None,
         workers: WorkerStops | None = None,
         ideas: IdeaRunsPort | None = None,
+        stopping_all: Callable[[], AbstractContextManager[None]] = contextlib.nullcontext,
     ) -> None:
         self._plan_reading = plan_reading
+        self._stopping_all = stopping_all
         self._ideas = ideas
         self._seats = seats
         self._checks = checks
@@ -552,6 +556,15 @@ class DecisionLoopService:
     async def stop_missions(self) -> dict[str, Any]:
         """Stop every one of VIKI's running chats, seat runs, check runs and worker chats; answer
         the missions block, or raise the first stop's failure once every stop has run."""
+        with self._stopping_all():
+            failure = await self._stop_everything()
+        self._engine.wake("mission")
+        if failure is not None:
+            raise failure
+        return await self.missions()
+
+    async def _stop_everything(self) -> BaseException | None:
+        """Every stop of `stop_missions`, and the first one's failure."""
         self._engine.note_stop_all()
         if self._ideas is not None:  # from memory: the run in flight ends and keeps no idea
             self._ideas.stop()
@@ -576,10 +589,7 @@ class DecisionLoopService:
                 await self._cards.stop_auto()
             except Exception:
                 log.warning("decision stop of the cards started by themselves failed")
-        self._engine.wake("mission")
-        if failure is not None:
-            raise failure
-        return await self.missions()
+        return failure
 
     async def stop_worker(self, session_id: str) -> dict[str, Any]:
         """The user's Stop of one of VIKI's worker chats (`WorkerStops.stop_owner`); answer the
