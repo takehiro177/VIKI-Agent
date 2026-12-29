@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.messaging.test_card_run_wiring import HANG_GUARD_S
 from tests.persistence.test_storage import _workspace
 from tests.persistence.test_storage_bot_code import _insert
 from tests.profiles.test_profile_document import document
@@ -22,7 +23,7 @@ from tests.workspace_code.test_issues import REPO, Done, _gh
 from tests.workspace_code.test_pulls import FakeRuns, _out, _pr
 from tests.workspace_code.test_roots_api import _empty_git_environment  # noqa: F401
 from tests.workspace_code.test_worktree_card_server import AUTO_REF, SECOND_REF, AutoStack
-from viki_agent import server
+from viki_agent import server, storage
 from viki_agent.automation.card_runner import CardRunner, dependencies
 from viki_agent.automation.kanban import read_kanban
 from viki_agent.code import card_landing, issues, pr_actions
@@ -32,6 +33,14 @@ from viki_agent.events import ToolDone, ToolRow, ToolStarted, TurnDone, Usage
 from viki_agent.messaging import card_proof, card_runs
 from viki_agent.messaging.bot_team import SEATS
 from viki_agent.profiles.service import ProfileService
+
+
+@pytest.fixture(autouse=True)
+def _patient_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app writes the store from its own threads while these tests read and write it on the
+    event loop, where the store hardly waits. A loaded machine can hold the write lock for
+    longer, which no test here is about."""
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", HANG_GUARD_S)
 
 
 @needs_git

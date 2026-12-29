@@ -19,7 +19,7 @@ from tests.messaging.test_card_runs import _seed
 from tests.profiles import test_profile_launch_api
 from tests.profiles.test_profile_document import document
 from tests.profiles.test_profile_launch_api import AUTH, WRITE, FakeDriver
-from viki_agent import server
+from viki_agent import server, storage
 from viki_agent.automation import card_runner
 from viki_agent.automation.card_body import handoff_key_text, proof_key
 from viki_agent.automation.card_dispatch import digest
@@ -34,6 +34,14 @@ from viki_agent.messaging.bot_team import SEATS
 from viki_agent.profiles.service import ProfileService
 from viki_agent.turn_input import TurnInput
 from viki_agent.window import WindowManager
+
+
+@pytest.fixture(autouse=True)
+def _patient_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app writes the store from its own threads while these tests read and write it on the
+    event loop, where the store hardly waits. A loaded machine can hold the write lock for
+    longer, which no test here is about."""
+    monkeypatch.setattr(storage, "BUSY_TIMEOUT_S", HANG_GUARD_S)
 
 
 def ident() -> str:
