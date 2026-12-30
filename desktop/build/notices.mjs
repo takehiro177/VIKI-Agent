@@ -13,7 +13,7 @@
  * electron-builder runs when `problems` is non-empty; the text itself is still composed
  * best-effort so a caller can inspect it even on a refused build.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -130,11 +130,16 @@ function makeEntry({
   };
 }
 
+/** A row's `not_bundled` names SBOM components the shipped files do not contain (an SBOM may list
+ * an optional library its wheel was built without); they get no "Bundles:" line. */
 function buildDistributionEntry(d, row, repo, texts) {
   const ownTexts = sortedTexts(
     Object.entries(d.files ?? {}).map(([path, text]) => ({ title: path, text })),
   );
-  const bundles = (d.embedded ?? []).flatMap((entry) => entry.components ?? []).map(bundleLine);
+  const bundles = (d.embedded ?? [])
+    .flatMap((entry) => entry.components ?? [])
+    .filter((component) => !row?.not_bundled?.includes(component.name))
+    .map(bundleLine);
   return makeEntry({
     section: "Python packages in the local server",
     key: d.key,
@@ -307,6 +312,23 @@ function isCovered(path, rows, platform) {
     if (row.files.some((glob) => matchesGlob(glob, path))) return true;
   }
   return false;
+}
+
+/**
+ * One problem per native file (`.exe`, `.dll`, `.node`) the packaged Windows app holds outside
+ * its compiled server that no reviewed row's `files` names. Electron and electron-builder add
+ * these, so the compile-time inventory never sees them.
+ * @param {string} appDir electron-builder's `win-unpacked`
+ * @param {{components: object}} table `loadTable`'s result
+ * @returns {string[]} sorted
+ */
+export function appFileProblems(appDir, table) {
+  return readdirSync(appDir, { recursive: true })
+    .map((path) => path.replaceAll("\\", "/"))
+    .filter((path) => /\.(exe|dll|node)$/i.test(path) && !path.startsWith("resources/viki-agent/"))
+    .filter((path) => !isCovered(path, table.components, "win32"))
+    .sort()
+    .map((path) => `unattributed: ${path} matched by no reviewed row`);
 }
 
 function headerLines({ version, platform, homepage }) {

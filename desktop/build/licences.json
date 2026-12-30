@@ -95,6 +95,21 @@
       "file": "notices/zstd-1.5.7.txt",
       "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
       "source": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE"
+    },
+    "libaom-3.14.1": {
+      "file": "notices/libaom-3.14.1.txt",
+      "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2",
+      "source": "https://aomedia.googlesource.com/aom/+/refs/tags/v3.14.1/LICENSE"
+    },
+    "nsis-3.0.4.1": {
+      "file": "notices/nsis-3.0.4.1.txt",
+      "sha256": "3c8de989f6504d52f5f8dfafedb6668cd47201f5d01f1319570727c091425dd6",
+      "source": "https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z#COPYING"
+    },
+    "rust-crates": {
+      "file": "notices/rust-crates.txt",
+      "sha256": "892dc239b50b7e7f9f69abfdfcd1995b31df6d9cd8476c95f5d5164f7cf2491d",
+      "source": "https://static.crates.io/crates/ (the licence files in each crate named in the text) and https://github.com/rust-lang/rust"
     }
   },
   "components": {
@@ -118,12 +133,25 @@
       "platforms": ["win32"],
       "note": "pywin32 312; its License metadata field reads 'PSF' and its classifier 'Python Software Foundation License'. Its files include adodbapi's LGPL-2.1-or-later licence, but mcp imports only win32api, win32con, win32job and pywintypes, never adodbapi. PyPI: https://pypi.org/project/pywin32/312/"
     },
+    "pypi:cryptography@51.0.1": {
+      "texts": ["rust-crates"],
+      "note": "cryptography 51.0.1 compiles the Rust crates its SBOM names, and the Rust standard library, into its _rust module; the wheel ships none of their licence texts, supplied below. It also links OpenSSL 4.1.1 (Apache-2.0, the text in cryptography's own LICENSE.APACHE). PyPI: https://pypi.org/project/cryptography/51.0.1/"
+    },
+    "pypi:pydantic-core@2.50.5": {
+      "texts": ["rust-crates"],
+      "note": "pydantic-core 2.50.5 compiles the Rust crates its SBOM names, and the Rust standard library, into its _pydantic_core module; the wheel ships none of their licence texts, supplied below. PyPI: https://pypi.org/project/pydantic-core/2.50.5/"
+    },
+    "pypi:rpds-py@2026.12.2": {
+      "texts": ["rust-crates"],
+      "note": "rpds-py 2026.12.2 compiles the Rust crates its SBOM names, and the Rust standard library, into its rpds module; the wheel ships none of their licence texts, supplied below. PyPI: https://pypi.org/project/rpds-py/2026.12.2/"
+    },
     "pypi:numpy@2.6.0": {
       "note": "numpy 2.6.0 (BSD-3-Clause). Its Linux wheel ships an OpenBLAS library with libgfortran (GPL-3.0-or-later WITH GCC-exception-3.1) built into it, named with its text in numpy's own LICENSE.txt; Windows ships an OpenBLAS DLL plus msvcp140, both named there too (see extra:microsoft-vc-runtime); macOS 14 arm64 bundles neither. PyPI: https://pypi.org/project/numpy/2.6.0/"
     },
     "pypi:pillow@13.0.0": {
-      "texts": ["lgpl-2.1"],
-      "note": "Pillow 13.0.0 (MIT-CMU). Most bundled-library licence texts are in Pillow's own LICENSE; its SBOM (pillow-13.0.0.cdx.json) lists FriBiDi (LGPL-2.1-or-later) as an optional library that PIL._imagingft's fribidi-shim (MIT-CMU) loads at runtime, with no text shipped, supplied above. PyPI: https://pypi.org/project/pillow/13.0.0/"
+      "texts": ["lgpl-2.1", "libaom-3.14.1"],
+      "not_bundled": ["libimagequant"],
+      "note": "Pillow 13.0.0 (MIT-CMU). Most bundled-library licence texts are in Pillow's own LICENSE; its SBOM (pillow-13.0.0.cdx.json) lists FriBiDi (LGPL-2.1-or-later) as an optional library that PIL._imagingft's fribidi-shim (MIT-CMU) loads at runtime, with no text shipped, supplied below. Its AVIF support includes libaom 3.14.1 (BSD-2-Clause), whose text the Windows wheel leaves out, supplied below. Its SBOM also lists libimagequant as optional, but the Windows, macOS and Linux wheels are built without it, so it is not listed here. PyPI: https://pypi.org/project/pillow/13.0.0/"
     },
     "pypi:pywhispercpp@1.5.1": {
       "note": "pywhispercpp 1.5.1. Bundles whisper.cpp 1.8.5 and ggml 0.13.1 (see extra:whisper.cpp), msvcp140 and vcomp140 on Windows (see extra:microsoft-vc-runtime), and libgomp 8.5.0 on Linux per its auditwheel SBOM (see extra:libgomp). PyPI: https://pypi.org/project/pywhispercpp/1.5.1/"
@@ -176,6 +204,14 @@
       "note": "lazy-val 1.0.5, an electron-builder dependency; ships no licence file. Author: Vladimir Krivosheev. npm: https://www.npmjs.com/package/lazy-val/v/1.0.5"
     },
     "extra:electron@45.8.2": {
+      "files": [
+        "VIKI Agent.exe",
+        "VIKI Agent_wer.dll",
+        "dxcompiler.dll",
+        "ffmpeg.dll",
+        "vk_swiftshader.dll",
+        "vulkan-1.dll"
+      ],
       "licence": "MIT (Electron); FFmpeg under LGPL-2.1-or-later; Chromium and other components under the licences in LICENSES.chromium.html",
       "note": "Electron 45.8.2 bundles FFmpeg as its own ffmpeg.dll under LGPL-2.1-or-later; the full text ships separately in Electron's own LICENSES.chromium.html (503 entries) and LICENSE.electron.txt, named in this file's header. Source: https://github.com/electron/electron/releases/tag/v45.8.2"
     },
@@ -196,6 +232,12 @@
       "files": ["msvcp140.dll", "vcomp140.dll"],
       "note": "Microsoft Visual C++ Runtime DLLs (msvcp140.dll, vcomp140.dll), bundled on Windows by pywhispercpp and numpy. Source: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
     },
+    "extra:microsoft-d3dcompiler@10.0.28000.2270": {
+      "licence": "Microsoft Windows SDK redistributable (proprietary)",
+      "platforms": ["win32"],
+      "files": ["d3dcompiler_47.dll"],
+      "note": "Microsoft's Direct3D HLSL compiler (d3dcompiler_47.dll), Copyright Microsoft Corporation, which Electron 45.8.2 ships unchanged beside the app. Microsoft lists it among the files the Windows SDK license terms let an app redistribute. Source: https://learn.microsoft.com/en-us/legal/windows-sdk/redist"
+    },
     "extra:vite@8.4.6": {
       "licence": "MIT",
       "mit": "Copyright (c) 2019-present, VoidZero Inc. and Vite contributors",
@@ -206,11 +248,18 @@
       "mit": "Copyright (c) 2015 Loopline Systems",
       "note": "electron-builder 26.18.1's .deb postinstall/postremove scripts, MIT. Source: https://github.com/electron-userland/electron-builder/releases/tag/electron-builder@26.18.1"
     },
-    "extra:nsis@3.0.4.1": {
-      "licence": "zlib/libpng (NSIS); LGPL-2.1-or-later (StdUtils, nsis7z); unknown (UAC, nsProcess, WinShell, SpiderBanner)",
+    "extra:elevate@1.0.0.2894": {
+      "licence": "MIT",
       "platforms": ["win32"],
-      "texts": ["lgpl-2.1"],
-      "note": "NSIS, via electron-builder 26.18.1's nsis-resources-3.4.1.7z payload, ships no licence files for its plug-ins: StdUtils and nsis7z (LGPL-2.1-or-later, text above; nsis7z 'follows 7-Zip source code license' per nsis.sourceforge.io), UAC, nsProcess, WinShell and SpiderBanner (licence unknown). NSIS itself is zlib/libpng; its bundled bzip2 and LZMA modules carry their own terms. Source: https://nsis.sourceforge.io/Download"
+      "files": ["resources/elevate.exe"],
+      "mit": "Copyright (c) 2007 Johannes Passing",
+      "note": "elevate.exe, which electron-builder 26.18.1 adds from its nsis-3.0.4.1 bundle. Its author publishes it under the MIT License; that LICENSE.md leaves the copyright line blank, so the year and name here are the ones in the file itself. Source: https://github.com/jpassing/elevate"
+    },
+    "extra:nsis@3.0.4.1": {
+      "licence": "zlib/libpng (NSIS); bzip2 and CPL-1.0 with a special exception (its compression modules); LGPL-2.1-or-later (StdUtils, nsis7z); freeware (WinShell); no licence stated (SpiderBanner)",
+      "platforms": ["win32"],
+      "texts": ["nsis-3.0.4.1", "lgpl-2.1"],
+      "note": "The installer and uninstaller are built with NSIS 3.0.4.1, whose own COPYING is supplied below and also covers its System and nsExec plug-ins. electron-builder 26.18.1's nsis-resources-3.4.1 adds four more, with no licence files: StdUtils (Copyright (C) 2004-2018 LoRd_MuldeR) and nsis7z, both LGPL-2.1-or-later (text below; nsis7z 'follows 7-Zip source code license' per nsis.sourceforge.io); WinShell, by Anders, which its page calls 'Freeware' with no further terms (https://nsis.sourceforge.io/WinShell_plug-in); and SpiderBanner, by Jason Ross (MouseHelmet Software), published with its source but no licence terms of its own (https://nsis.sourceforge.io/SpiderBanner_plug-in). Source: https://nsis.sourceforge.io/Download"
     },
     "extra:libraries-dev-border-beam@1.3.0": {
       "licence": "MIT",
@@ -223,7 +272,7 @@
       "note": "The VIKI AGENT tile lettering is drawn from the letterforms of the Syncopate Bold typeface, Apache-2.0 (frontend/public/licenses/syncopate.txt). The app ships no font file of it."
     },
     "extra:messaging-logos": {
-      "note": "Mattermost and Discord logos (docs/messaging-logos.md) are trademarks of their respective owners, not open-source code; artwork, colors, backgrounds and proportions are unchanged, used under each provider's brand guidelines."
+      "note": "Mattermost, Discord and Slack logos (docs/messaging-logos.md) are trademarks of their respective owners, not open-source code; artwork, colors, backgrounds and proportions are unchanged, used under each provider's brand guidelines."
     },
     "extra:agent-logos": {
       "note": "Coding agent icons (docs/agent-logos.md) are each agent maker's own site icon and trademarks of their respective owners, not open-source code; shown only to identify each agent, with artwork, colors, backgrounds and proportions unchanged."

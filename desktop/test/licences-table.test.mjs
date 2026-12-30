@@ -56,11 +56,14 @@ test("the real table loads with loadTable and loadTexts", () => {
     "gcc-runtime-exception-3.1",
     "gpl-3.0",
     "lgpl-2.1",
+    "libaom-3.14.1",
     "libedit-20240808-3.1",
     "libffi-3.4.6",
     "libuuid-1.0.3",
     "mpl-2.0",
     "ncurses-6.5",
+    "nsis-3.0.4.1",
+    "rust-crates",
     "zstd-1.5.7",
   ]);
   for (const [id, text] of texts) {

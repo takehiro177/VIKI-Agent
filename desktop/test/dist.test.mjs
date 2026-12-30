@@ -605,7 +605,7 @@ test("main refuses on an unreviewed component before electron-builder is ever re
 // electron-builder, not notices — is what fails.
 
 /** @returns {{distMjs: string, npmExecpath: string, staleChecksums: string, staleSbom: string,
- *   cleanup: () => void}} */
+ *   appDir: string, cleanup: () => void}} */
 function buildReleaseWiringFixture() {
   const repo = mkdtempSync(join(tmpdir(), "dist-release-wiring-"));
   const desktopDir = join(repo, "desktop");
@@ -692,7 +692,8 @@ function buildReleaseWiringFixture() {
   writeFileSync(npmExecpath, 'process.exit(process.argv.includes("sbom") ? 1 : 0);\n');
 
   const distDesktop = join(repo, "dist", "desktop");
-  mkdirSync(distDesktop, { recursive: true });
+  const appDir = join(distDesktop, "win-unpacked");
+  mkdirSync(appDir, { recursive: true });
   const staleChecksums = join(distDesktop, `SHA256SUMS-${osLabel(process.platform)}.txt`);
   const staleSbom = join(distDesktop, "sbom-frontend.cdx.json");
   writeFileSync(staleChecksums, "stale checksums left by an earlier build\n");
@@ -703,9 +704,29 @@ function buildReleaseWiringFixture() {
     npmExecpath,
     staleChecksums,
     staleSbom,
+    appDir,
     cleanup: () => rmSync(repo, { recursive: true, force: true }),
   };
 }
+
+test("main refuses a Windows build whose packaged app holds a native file no row names", {
+  skip: process.platform === "win32" ? false : "only a Windows build is checked",
+}, () => {
+  const fixture = buildReleaseWiringFixture();
+  try {
+    writeFileSync(join(fixture.appDir, "new.dll"), "");
+    const result = spawnSync(process.execPath, [fixture.distMjs, "--dir"], {
+      env: { ...NO_SIGNING_ENV, npm_execpath: fixture.npmExecpath },
+      encoding: "utf8",
+      timeout: SPAWN_TIMEOUT_MS,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /^notices: unattributed: new\.dll matched by no reviewed row$/m);
+    assert.doesNotMatch(result.stderr, /^release: /m);
+  } finally {
+    fixture.cleanup();
+  }
+});
 
 test("main cleans stale dist/desktop outputs before electron-builder runs, and a failed release step still exits 1", () => {
   const fixture = buildReleaseWiringFixture();

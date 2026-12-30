@@ -303,6 +303,7 @@ export function loadTexts(table, buildDir) {
  * @param {{allowed: string[], texts: Record<string, {file: string, sha256: string, source:
  *   string}>, components: Record<string, {licence?: string, texts?: string[], mit?: string,
  *   note?: string, platforms?: string[], files?: string[], repo_texts?: string[],
+ *   not_bundled?: string[],
  *   by_platform?: Record<string, {texts?: string[], note?: string}>}>}} table
  * @param {string} platform a `process.platform` value
  * @returns {string[]} sorted, human-readable problem descriptions, one per gap; empty when the
