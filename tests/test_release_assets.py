@@ -37,9 +37,19 @@ def versions_repo(root: Path, pyproject: str, desktop: str, frontend: str) -> Pa
     (root / "pyproject.toml").write_text(
         f'[project]\nname = "synthetic"\nversion = "{pyproject}"\n', encoding="utf-8"
     )
+    (root / "uv.lock").write_text(
+        '[[package]]\nname = "other"\nversion = "9.9.9"\n'
+        f'[[package]]\nname = "viki-agent"\nversion = "{pyproject}"\n',
+        encoding="utf-8",
+    )
     for tree, value in (("desktop", desktop), ("frontend", frontend)):
         (root / tree).mkdir()
         (root / tree / "package.json").write_text(json.dumps({"version": value}), encoding="utf-8")
+        lock = {"version": pyproject, "packages": {"": {"version": pyproject}}}
+        (root / tree / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    notes = root / "frontend/src/help/whats-new.md"
+    notes.parent.mkdir(parents=True)
+    notes.write_text(f"# What's new\n\n## VIKI Agent {pyproject}\n", encoding="utf-8")
     return root
 
 
@@ -83,6 +93,69 @@ def test_version_tag_must_be_v_plus_the_version(synthetic_versions, capsys, tag,
 def test_version_must_be_three_numbers(synthetic_versions, capsys) -> None:
     synthetic_versions("1.4.2-rc.1", "1.4.2-rc.1", "1.4.2-rc.1")
     assert run(capsys, "version") == (1, "", "pyproject.toml version 1.4.2-rc.1 is not X.Y.Z\n")
+
+
+def test_version_rejects_a_stale_app_in_the_python_lock(synthetic_versions, capsys) -> None:
+    synthetic_versions("1.4.2", "1.4.2", "1.4.2")
+    lock = release_assets.REPO / "uv.lock"
+    lock.write_text(lock.read_text(encoding="utf-8").replace("1.4.2", "1.3.0"), encoding="utf-8")
+    code, out, err = run(capsys, "version", "--tag", "v1.4.2")
+    assert (code, out) == (1, "")
+    assert err == "uv.lock is 1.3.0, pyproject.toml is 1.4.2\n"
+
+
+@pytest.mark.parametrize("tree", ["desktop", "frontend"])
+@pytest.mark.parametrize("field", ["top", "package"])
+def test_version_checks_both_npm_lock_versions(synthetic_versions, capsys, tree, field) -> None:
+    synthetic_versions("1.4.2", "1.4.2", "1.4.2")
+    path = release_assets.REPO / tree / "package-lock.json"
+    lock = json.loads(path.read_text(encoding="utf-8"))
+    table = lock if field == "top" else lock["packages"][""]
+    table["version"] = "1.4.1"
+    path.write_text(json.dumps(lock), encoding="utf-8")
+    code, out, err = run(capsys, "version")
+    assert (code, out) == (1, "")
+    assert len(err.splitlines()) == 1
+    assert f"{tree}/package-lock.json" in err and "1.4.1" in err
+    assert ('packages[""]' in err) == (field == "package")
+
+
+@pytest.mark.parametrize(
+    "headings",
+    [
+        "",
+        "## VIKI Agent 1.4.1\n## VIKI Agent 1.4.2",
+        "## Unreleased\n## VIKI Agent 1.4.2",
+        "## VIKI Agent 1.4.2\n## Unreleased",
+        "## VIKI Agent 1.4.2\n  ## Unreleased  ",
+        "## VIKI Agent 1.4.20",
+    ],
+)
+def test_version_checks_the_release_notes(synthetic_versions, capsys, headings) -> None:
+    synthetic_versions("1.4.2", "1.4.2", "1.4.2")
+    path = release_assets.REPO / "frontend/src/help/whats-new.md"
+    path.write_text(f"# What's new\n{headings}\n", encoding="utf-8")
+    code, out, err = run(capsys, "version", "--tag", "v1.4.2")
+    assert (code, out) == (1, "")
+    assert "whats-new.md" in err
+    if "Unreleased" in headings:
+        assert "Unreleased" in err
+
+
+def test_version_without_a_tag_allows_unreleased_notes(synthetic_versions, capsys) -> None:
+    synthetic_versions("1.4.2", "1.4.2", "1.4.2")
+    path = release_assets.REPO / "frontend/src/help/whats-new.md"
+    path.write_text("## Unreleased\n## VIKI Agent 1.4.2\n", encoding="utf-8")
+    assert run(capsys, "version") == (0, "1.4.2\n", "")
+
+
+def test_version_reports_all_release_mismatches_together(synthetic_versions, capsys) -> None:
+    synthetic_versions("1.4.2", "1.4.1", "1.4.2")
+    path = release_assets.REPO / "frontend/src/help/whats-new.md"
+    path.write_text("## Unreleased\n", encoding="utf-8")
+    code, out, err = run(capsys, "version", "--tag", "v1.4.0")
+    assert (code, out) == (1, "")
+    assert all(name in err for name in ["desktop/package.json", "whats-new.md", "tag v1.4.0"])
 
 
 def test_version_fields_of_this_repo_agree(capsys) -> None:
@@ -285,6 +358,40 @@ def test_stage_refuses(folders, tmp_path, capsys, case) -> None:
     damage(folders)
     out = tmp_path / "release"
     assert stage(capsys, folders, out) == (1, "", problem + "\n")
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"version: {VERSION}\n",
+        f"version: {VERSION}\nfiles: [\n  - url: {DEB}\npath: {DEB}\n",
+        f"version: {VERSION}\nfiles:\npath: {DEB}\n",
+        f"version: {VERSION}\nfiles:\n  - url: {DEB}\n",
+        f"version: {VERSION}\nfiles:\nother:\n  - url: {DEB}\npath: {DEB}\n",
+        f"version: {VERSION}\nfiles:\n  - url: {DEB}\nfiles: []\npath: {DEB}\n",
+        f"version: {VERSION}\nfiles:\n  - url: {DEB}\npath: {DEB}\npath: {DEB}\n",
+    ],
+)
+def test_stage_refuses_incomplete_update_file_lists(folders, tmp_path, capsys, content) -> None:
+    (folders["linux"] / FEEDS["linux"]).write_text(content, encoding="utf-8")
+    out = tmp_path / "release"
+    code, listed, err = stage(capsys, folders, out)
+    assert (code, listed) == (1, "")
+    assert "linux: latest-linux.yml" in err and "files" in err
+    assert not out.exists()
+
+
+def test_stage_refuses_a_path_missing_from_the_update_files(folders, tmp_path, capsys) -> None:
+    # Both installers are present on disk, but the feed lists only the zip.
+    feed_path = folders["macos"] / FEEDS["macos"]
+    feed_path.write_text(
+        f"version: {VERSION}\nfiles:\n  - url: {MAC_ZIP}\npath: {MAC_DMG}\n", encoding="utf-8"
+    )
+    out = tmp_path / "release"
+    code, listed, err = stage(capsys, folders, out)
+    assert (code, listed) == (1, "")
+    assert "macos: latest-mac.yml" in err and "files" in err
     assert not out.exists()
 
 

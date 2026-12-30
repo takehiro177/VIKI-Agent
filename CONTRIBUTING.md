@@ -246,7 +246,9 @@ merges it at that commit. `AGENTS.md`, "Repository rules", has the exact rule.
    `desktop/package.json` and `frontend/package.json`.
 2. Lock the roots: `uv lock`, then `npm install --package-lock-only` in `frontend/` and in
    `desktop/`.
-3. Add the release's entries to `frontend/src/help/whats-new.md`.
+3. In `frontend/src/help/whats-new.md`, put the release's entries under `## VIKI Agent <V>`, first
+   on the page, with no `## Unreleased` left. Check it with
+   `uv run python scripts/release_assets.py version --tag v<V>`.
 4. Open a pull request with these changes. Before it merges, run `npm --prefix desktop run e2e`
    on Windows at its head, by hand and with VIKI Agent closed. Merge it once a maintainer approves
    it.

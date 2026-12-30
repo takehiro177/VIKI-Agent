@@ -1390,6 +1390,39 @@ async def test_a_change_after_the_inspection_keeps_changed_without_an_archive(
 
 
 @needs_git
+@pytest.mark.parametrize("dirty", [False, True])
+async def test_a_repository_made_in_an_ignored_folder_after_the_inspection_keeps_the_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool
+) -> None:
+    """`git status` names an ignored folder without what is in it, so the look right before a
+    removal or an archive reads the folder itself, as Remove does."""
+    rig = _rig(tmp_path, now=_past_the_window)
+    (rig.repo / ".gitignore").write_text("build/\n", encoding="utf-8")
+    _commit(rig.repo, "ignore the build")
+    worktree = await rig.create()
+    tree = Path(worktree.path)
+    if dirty:
+        (tree / "a.txt").write_text("edited\n", encoding="utf-8")
+    real = worktrees.inspect
+
+    def inspect_then_clone(git: CodeGit, path: Path) -> Facts:
+        facts = real(git, path)
+        nested = path / "build" / "lib"
+        nested.mkdir(parents=True)
+        _git(nested, "init", "-q")
+        return facts
+
+    monkeypatch.setattr(worktrees, "inspect", inspect_then_clone)
+
+    decisions = await rig.service.sweep()
+
+    assert _verdicts(decisions) == {worktree.worktree_id: ("keep", "embedded_repo")}
+    assert _archive(rig, worktree.worktree_id) == ""
+    assert (tree / "build" / "lib" / ".git").is_dir()
+    assert rig.state(worktree.worktree_id) == "ready"
+
+
+@needs_git
 async def test_a_refused_worktree_remove_renames_the_tree_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -1,6 +1,6 @@
 [project]
 name = "viki-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "The Decision Engine for an autonomous software factory: one shared vault of knowledge and decisions, and Bots that act on it through Claude Code and Codex."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
