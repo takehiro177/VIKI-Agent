@@ -1690,7 +1690,9 @@ empty commit, or a commit and its revert) is not proven this way. This uses <cod
 Git 2.38 or later; older Git reads &quot;not proven&quot;. A conflict, a timeout or any error also reads
 &quot;not proven&quot;, and so does any merge driver in a Git configuration the repository reads (a
 <code>merge.&lt;name&gt;.driver</code> setting in its own, your global or the system configuration, whether or
-not a file uses it, as in the <code>merge=ours</code> recipe): the command then doesn&#x27;t run. The command
+not a file uses it, as in the <code>merge=ours</code> recipe): the command then doesn&#x27;t run. A file Git
+merges with its built-in <code>union</code> driver, which keeps both sides&#x27; lines, also reads &quot;not proven&quot;
+when either side changed it. The command
 may leave a few unreferenced objects in the repository&#x27;s object store; it changes no branch and
 no file.</li>
 <li><strong>A merged pull request:</strong> GitHub lists a merged pull request into a base branch whose last

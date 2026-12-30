@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { loadTable, loadTexts, mitText } from "../build/licences.mjs";
-import { buildNotices, SECTION_TITLES } from "../build/notices.mjs";
+import { appFileProblems, buildNotices, SECTION_TITLES } from "../build/notices.mjs";
 
 const DESKTOP_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const REPO_ROOT = dirname(DESKTOP_ROOT);
@@ -263,6 +263,60 @@ test("buildNotices flags an unattributed native file with no covering row, and c
     files: ["lib1.so.*"],
   };
   assert.deepEqual(buildNotices(fixture).problems, []);
+});
+
+test("buildNotices leaves out the SBOM components a row says are not bundled", (t) => {
+  const repo = makeRepo(t);
+  const fixture = baseFixture(repo);
+  const components = [
+    { name: "libkept", version: "1.0.0", licences: ["MIT"] },
+    { name: "libabsent", version: "2.0.0", licences: ["GPL-3.0-or-later"] },
+  ];
+  fixture.inventory.distributions = [
+    {
+      key: "pypi:pkg@1.0.0",
+      name: "pkg",
+      version: "1.0.0",
+      license_expression: "MIT",
+      files: { LICENSE: "pkg licence text" },
+      embedded: [{ file: "sbom.json", components }],
+    },
+  ];
+  fixture.table.components["pypi:pkg@1.0.0"] = { not_bundled: ["libabsent"] };
+
+  const { text, problems } = buildNotices(fixture);
+  assert.deepEqual(problems, []);
+  assert.match(text, /^Bundles: libkept 1\.0\.0 \(MIT\)$/m);
+  assert.doesNotMatch(text, /libabsent/);
+});
+
+test("appFileProblems accepts the native files a Windows build adds and flags any other", (t) => {
+  const app = mkdtempSync(join(tmpdir(), "viki-app-files-"));
+  t.after(() => rmSync(app, { recursive: true, force: true }));
+  mkdirSync(join(app, "resources", "viki-agent"), { recursive: true });
+  for (const name of [
+    "VIKI Agent.exe",
+    "VIKI Agent_wer.dll",
+    "d3dcompiler_47.dll",
+    "dxcompiler.dll",
+    "ffmpeg.dll",
+    "icudtl.dat",
+    "vk_swiftshader.dll",
+    "vulkan-1.dll",
+    "resources/elevate.exe",
+    "resources/viki-agent/server-library.dll",
+  ]) {
+    writeFileSync(join(app, name), "");
+  }
+  const table = loadTable(join(BUILD_DIR, "licences.json"));
+  assert.deepEqual(appFileProblems(app, table), []);
+
+  delete table.components["extra:elevate@1.0.0.2894"];
+  writeFileSync(join(app, "new.dll"), "");
+  assert.deepEqual(appFileProblems(app, table), [
+    "unattributed: new.dll matched by no reviewed row",
+    "unattributed: resources/elevate.exe matched by no reviewed row",
+  ]);
 });
 
 test("buildNotices reports a missing node_modules package folder as a problem naming npm ci in that tree", (t) => {

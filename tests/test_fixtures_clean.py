@@ -156,6 +156,9 @@ ALLOWED: dict[str, frozenset[str]] = {
     ),
     # bzip2's own licence text names its author's address
     "desktop/build/notices/bzip2-1.0.8.txt": frozenset({"jseward@" + "bzip.org"}),
+    # NSIS's own licence text names bzip2's author, and the tap crate's names its author
+    "desktop/build/notices/nsis-3.0.4.1.txt": frozenset({"jseward@" + "acm.org"}),
+    "desktop/build/notices/rust-crates.txt": frozenset({"darfink@" + "gmail.com"}),
     # The chat UI's label for the user's own turns is the `userLabel` prop, so Conversation.tsx
     # carries no name at all. The frozen acceptance test passes a sample first name in as that
     # prop and asserts on it; a contributor whose account has that name must not fail here.

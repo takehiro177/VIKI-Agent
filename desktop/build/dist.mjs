@@ -18,7 +18,8 @@
  * then ships as `<resources>/THIRD-PARTY-NOTICES.txt`. It then deletes its own earlier
  * `dist/desktop` outputs (`cleanStaleOutputs`) and notes the time, so a release step that fails
  * later never leaves something complete-looking from an older build beside the new installers.
- * Only once electron-builder itself exits 0 does it run the release steps
+ * Once electron-builder exits 0, a Windows build is refused when the packaged app holds a native
+ * file no reviewed row names (`appFileProblems`). Only then does it run the release steps
  * (`writeReleaseArtifacts`, given `releaseCommands`'s steps): production CycloneDX SBOMs for the
  * user interface, the window host and the compiled server, a `SHA256SUMS-<os>.txt` over only the
  * installers electron-builder wrote or rewrote this run (`freshInstallerNames`), and a copy
@@ -53,7 +54,7 @@ import {
 } from "./artifacts.mjs";
 import { loadTable, loadTexts } from "./licences.mjs";
 import { readMagpieBundle } from "./magpie-build.mjs";
-import { buildNotices } from "./notices.mjs";
+import { appFileProblems, buildNotices } from "./notices.mjs";
 import { checkCompiledTree } from "./release-files.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -461,8 +462,9 @@ async function main() {
 
   let noticesText;
   let magpie;
+  let table;
   try {
-    const table = loadTable(join(DESKTOP_ROOT, "build", "licences.json"));
+    table = loadTable(join(DESKTOP_ROOT, "build", "licences.json"));
     const texts = loadTexts(table, join(DESKTOP_ROOT, "build"));
     const notices = buildNotices({
       repo: REPO,
@@ -540,6 +542,17 @@ async function main() {
   } finally {
     if (staged) {
       staged.cleanup();
+    }
+  }
+
+  if (code === 0 && process.platform === "win32") {
+    const problems = appFileProblems(join(REPO, "dist", "desktop", "win-unpacked"), table);
+    if (problems.length > 0) {
+      for (const problem of problems) {
+        console.error(`notices: ${problem}`);
+      }
+      process.exit(1);
+      return;
     }
   }
 

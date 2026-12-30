@@ -3782,10 +3782,13 @@ class WorktreeService:
         tree: pinned to its admin folder on the outside path, whose caller holds the pin. A tree
         that may hold a protected workspace's folder (`_holds_protected`, on the untracked and
         ignored paths of the fresh look and the staged paths, `admitted` being the code folder's
-        admission) is kept `protected_inside` before any archive is saved or anything renamed. Right
-        before the rename, a reclaim's leftover `.trash-<id>` is deleted where the purge would
-        delete it (`_drop_leftover_trash`); one still there keeps the tree `in_use` (logged as
-        `trash_left`), and a rename refused by a short reader is tried `REMOVE_ATTEMPTS` times."""
+        admission) is kept `protected_inside` before any archive is saved or anything renamed, and
+        one whose ignored folders hold a repository put there since the inspection is kept
+        `embedded_repo` (`repository_in`, as in `remove`: the fresh look names an ignored folder,
+        not what is in it). Right before the rename, a reclaim's leftover `.trash-<id>` is deleted
+        where the purge would delete it (`_drop_leftover_trash`); one still there keeps the tree
+        `in_use` (logged as `trash_left`), and a rename refused by a short reader is tried
+        `REMOVE_ATTEMPTS` times."""
         # The verdict read the pin before the row moved to `removing`; a pin set since lands
         # here, and `set_worktree_detail` refuses any later one.
         # Likewise a Bot copy bound since the verdict read it released (a reopened Kanban card's
@@ -3830,6 +3833,13 @@ class WorktreeService:
                 return self._kept(row, decision, "unknown", back), None
             if self._holds_protected(admitted, tree, [*listed, *_staged_paths(staged)]):
                 return self._kept(row, decision, "protected_inside", back), None
+            if attempt == 0:  # a retry's `inspect` walks the whole tree again
+                try:
+                    inner = repository_in(tree, _paths_without_links(tree, listed))
+                except OSError:  # a folder not listed, or too many entries to look at
+                    return self._kept(row, decision, "unknown", back), None
+                if inner is not None:
+                    return self._kept(row, decision, "embedded_repo", back), None
             try:
                 if decision.action == "archive":
                     snap = worktree_archive.snapshot(self._git, tree)

@@ -1928,7 +1928,9 @@ checkout's branch, the remote's default branch, `main` and `master`, each local 
    Git 2.38 or later; older Git reads "not proven". A conflict, a timeout or any error also reads
    "not proven", and so does any merge driver in a Git configuration the repository reads (a
    `merge.<name>.driver` setting in its own, your global or the system configuration, whether or
-   not a file uses it, as in the `merge=ours` recipe): the command then doesn't run. The command
+   not a file uses it, as in the `merge=ours` recipe): the command then doesn't run. A file Git
+   merges with its built-in `union` driver, which keeps both sides' lines, also reads "not proven"
+   when either side changed it. The command
    may leave a few unreferenced objects in the repository's object store; it changes no branch and
    no file.
 3. **A merged pull request:** GitHub lists a merged pull request into a base branch whose last

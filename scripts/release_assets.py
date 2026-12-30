@@ -1,18 +1,19 @@
 """Check the release version and stage the release assets for `.github/workflows/release.yml`.
 
-Stdlib only. `version [--tag vX.Y.Z]` prints the app version when `pyproject.toml`,
-`desktop/package.json` and `frontend/package.json` hold the same `X.Y.Z` (and the tag is that
-version after a `v`); otherwise it prints each mismatch to stderr and exits 1.
+Stdlib only. `version [--tag vX.Y.Z]` checks the three app manifests and their lock files. With
+`--tag` it also checks the tag and that What's new starts with that release; without one, as in a
+dry run between releases, What's new may hold an Unreleased section. It prints the app version on
+success or reports each mismatch to stderr and exits 1.
 
 `stage --version V --windows D --macos D --linux D --out D` copies exactly each OS's allowlisted
 `dist/desktop` files (`allowlist`) from the three build folders into a new or empty `--out`,
-renaming each SBOM to `sbom-<part>-<os>.cdx.json`; every other file is ignored. It refuses
-(exit 1, one stderr line per problem, nothing copied) on a missing required file, an update feed
-(`latest*.yml`) without exactly one `version: V` line or with a `url:` or `path:` line that does
-not name one of that OS's staged installers, or a `SHA256SUMS-<os>.txt` that does not list
-exactly that OS's installers with their SHA-256 digests. The feed is read line by line with
-exact regexes rather than parsed as YAML: a line naming a `url` or `path` key, plain or quoted,
-must be the plain form with a staged name. Usage errors exit 2.
+renaming each SBOM to `sbom-<part>-<os>.cdx.json` and ignoring every other file. Missing required
+files, incomplete update feeds and wrong installer names or digests in `SHA256SUMS-<os>.txt` stop
+staging before anything is copied. The command prints one line per problem and exits 1.
+
+The feed check reads electron-builder's line format. It requires one `version: V` line, a `files`
+list and a primary path in that list. Each `url` or `path` must use the plain form with a staged
+installer name. This check does not parse general YAML. Usage errors exit 2.
 """
 
 from __future__ import annotations
@@ -50,7 +51,26 @@ def read_versions(repo: Path) -> dict[str, str]:
     found = {"pyproject.toml": pyproject["project"]["version"]}
     for name in ("desktop/package.json", "frontend/package.json"):
         found[name] = json.loads((repo / name).read_text(encoding="utf-8"))["version"]
+    locked = tomllib.loads((repo / "uv.lock").read_text(encoding="utf-8"))
+    app = [p for p in locked["package"] if p["name"] == "viki-agent"]
+    found["uv.lock"] = app[0]["version"] if len(app) == 1 else "<expected one viki-agent package>"
+    for name in ("desktop/package-lock.json", "frontend/package-lock.json"):
+        lock = json.loads((repo / name).read_text(encoding="utf-8"))
+        found[name] = lock["version"]
+        found[f'{name} packages[""]'] = lock["packages"][""]["version"]
     return found
+
+
+def whats_new_problems(text: str, version: str) -> list[str]:
+    """Require the current release first, with no unreleased section left in the app."""
+    headings = [line for line in text.splitlines() if re.match(r" {0,3}##(?:[ \t]|$)", line)]
+    expected = f"## VIKI Agent {version}"
+    problems: list[str] = []
+    if not headings or headings[0] != expected:
+        problems.append(f"whats-new.md must start its releases with {expected}")
+    if any(re.fullmatch(r" {0,3}##[ \t]+Unreleased(?:[ \t]+#+)?[ \t]*", h) for h in headings):
+        problems.append("whats-new.md still has an Unreleased heading")
+    return problems
 
 
 def version_problems(found: dict[str, str], tag: str | None) -> list[str]:
@@ -79,6 +99,21 @@ def allowlist(os_name: str) -> tuple[dict[str, str], dict[str, str]]:
     return required, optional
 
 
+def _has_update_files(lines: list[str]) -> bool:
+    """Check electron-builder's block list and the primary installer it names for older clients."""
+    headers = [line for line in lines if re.match(r"\s*files\s*:", line)]
+    if headers != ["files:"]:
+        return False
+    listed: set[str] = set()
+    for line in lines[lines.index("files:") + 1 :]:
+        if line.startswith("  - url: "):
+            listed.add(line.removeprefix("  - url: "))
+        elif not listed or not line.startswith("    "):
+            break
+    paths = [line.removeprefix("path: ") for line in lines if line.startswith("path: ")]
+    return len(paths) == 1 and paths[0] in listed
+
+
 def feed_problems(text: str, version: str, installers: tuple[str, ...]) -> list[str]:
     lines = text.splitlines()
     problems = []
@@ -89,6 +124,8 @@ def feed_problems(text: str, version: str, installers: tuple[str, ...]) -> list[
             match = _FEED_REF.fullmatch(line)
             if match is None or match["name"] not in installers:
                 problems.append(f"line {line!r} names no staged installer")
+    if not problems and not _has_update_files(lines):
+        problems.append("needs a files list and a path naming one of its installers")
     return problems
 
 
@@ -150,7 +187,9 @@ def main(argv: list[str] | None = None) -> int:
         prog="release_assets.py", description="Check the release version and stage its assets."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    check = commands.add_parser("version", help="check the three version fields (and the tag)")
+    check = commands.add_parser(
+        "version", help="check versions and locks, and with --tag the tag and release notes"
+    )
     check.add_argument("--tag", help="the pushed tag, vX.Y.Z")
     staging = commands.add_parser("stage", help="copy the release allowlist into --out")
     staging.add_argument("--version", required=True)
@@ -160,8 +199,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "version":
-        found = read_versions(REPO)
+        try:
+            found = read_versions(REPO)
+            notes = (REPO / "frontend/src/help/whats-new.md").read_text(encoding="utf-8")
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            print(f"Cannot read the release inputs ({error}).", file=sys.stderr)
+            return 1
         problems = version_problems(found, args.tag)
+        if args.tag is not None:
+            problems.extend(whats_new_problems(notes, found["pyproject.toml"]))
         printed = [] if problems else [found["pyproject.toml"]]
     else:
         folders = {os_name: getattr(args, os_name) for os_name in INSTALLERS}
