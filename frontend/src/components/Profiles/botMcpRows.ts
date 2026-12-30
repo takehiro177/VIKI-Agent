@@ -7,14 +7,7 @@ import { t } from "../../i18n/t";
 import type { BotMcpOff } from "../Bots/botMcpOff";
 
 export type BotMcpRowState =
-  | "connected"
-  | "needs-auth"
-  | "failed"
-  | "pending"
-  | "disabled"
-  | "off"
-  | "unchecked"
-  | "new-chat";
+  "connected" | "needs-auth" | "failed" | "pending" | "disabled" | "off" | "unchecked" | "new-chat";
 
 export interface BotMcpRow {
   /** The server's own name, as the live chat lists it. */

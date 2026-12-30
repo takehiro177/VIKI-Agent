@@ -13,13 +13,7 @@
 export const REARM_DELAY_MS = 400;
 
 export type HandsFreePhase =
-  | "off"
-  | "listening"
-  | "sending"
-  | "thinking"
-  | "waiting"
-  | "speaking"
-  | "rearming";
+  "off" | "listening" | "sending" | "thinking" | "waiting" | "speaking" | "rearming";
 
 /** Why the mode ended or did not start; shown once, until dismissed or the next Enter. */
 export type HandsFreeNotice =

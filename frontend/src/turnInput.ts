@@ -175,11 +175,7 @@ function isTextInsertName(name: string): boolean {
 }
 
 export type FileRefusal =
-  | "unsupported_type"
-  | "text_too_large"
-  | "file_too_large"
-  | "attachment_count"
-  | "turn_too_large";
+  "unsupported_type" | "text_too_large" | "file_too_large" | "attachment_count" | "turn_too_large";
 
 /** Sorts a dropped, picked or pasted batch one file at a time, in order: an accepted image
  * type is checked against the per-file size, then the running count and turn bytes (each

@@ -394,12 +394,7 @@ export interface ImportPreview {
 }
 
 export type ResetCategory =
-  | "settings"
-  | "drafts"
-  | "commands"
-  | "approvals"
-  | "scratch"
-  | "edge_profile";
+  "settings" | "drafts" | "commands" | "approvals" | "scratch" | "edge_profile";
 
 export interface ResetOutcome {
   status: "done" | "partial" | "refused";

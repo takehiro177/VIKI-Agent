@@ -48,12 +48,7 @@ export type SessionsView = Pick<
 >;
 
 export type SessionsFreshness =
-  | "loading"
-  | "refreshing"
-  | "ready"
-  | "partial"
-  | "stale"
-  | "unavailable";
+  "loading" | "refreshing" | "ready" | "partial" | "stale" | "unavailable";
 
 const SESSIONS_STATES: readonly string[] = ["ready", "partial", "error"];
 const SESSIONS_REASONS: readonly string[] = [

@@ -5,19 +5,10 @@ import { hasOwnAccount, isChatAgent } from "../../state/chatAgents";
 import { boundedJson } from "../boundedResponse";
 
 type InventoryPart =
-  | "mcp_servers"
-  | "mcp_tools"
-  | "skills"
-  | "memory_files"
-  | "system_tools"
-  | "agents";
+  "mcp_servers" | "mcp_tools" | "skills" | "memory_files" | "system_tools" | "agents";
 
 export type InventoryReason =
-  | "not_observed"
-  | "absent"
-  | "unrecognized"
-  | "timeout"
-  | "unavailable";
+  "not_observed" | "absent" | "unrecognized" | "timeout" | "unavailable";
 
 export type McpServerStatus = "connected" | "failed" | "needs-auth" | "pending" | "disabled";
 

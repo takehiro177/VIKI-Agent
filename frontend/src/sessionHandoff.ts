@@ -1,9 +1,7 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export type SessionHandoff =
-  | { kind: "none" }
-  | { kind: "target"; sessionId: string }
-  | { kind: "invalid" };
+  { kind: "none" } | { kind: "target"; sessionId: string } | { kind: "invalid" };
 
 /** Call before readToken removes the launch fragment. This is a target, not admission proof. */
 export function readSessionHandoff(hash = window.location.hash): SessionHandoff {

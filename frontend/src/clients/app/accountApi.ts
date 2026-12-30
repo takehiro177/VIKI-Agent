@@ -25,11 +25,7 @@ export interface AccountStatus {
 export type RateLimitStatus = "allowed" | "allowed_warning" | "rejected";
 
 export type LimitingWindow =
-  | "five_hour"
-  | "seven_day"
-  | "seven_day_opus"
-  | "seven_day_sonnet"
-  | "overage";
+  "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "overage";
 
 export interface PlanWindow {
   utilization: number | null;

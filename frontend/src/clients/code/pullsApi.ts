@@ -124,8 +124,7 @@ export interface PullStatusJson {
 /** One worktree of a project read: its pull request, or why it could not be read
  * (`not_listed`, `branch_missing`, `not_github`, `git_failed`, and any other `^[a-z_]+$` code). */
 export type PullProjectRowJson =
-  | ({ worktree_id: string } & PullStatusJson)
-  | { worktree_id: string; error: string };
+  ({ worktree_id: string } & PullStatusJson) | { worktree_id: string; error: string };
 export interface PullProjectJson {
   workspace_id: string;
   worktrees: PullProjectRowJson[];

@@ -31,10 +31,7 @@ export const PROFILE_ERROR_CODES = [
 ] as const;
 
 export type ProfileErrorCode =
-  | (typeof PROFILE_ERROR_CODES)[number]
-  | "cancelled"
-  | "invalid_response"
-  | "response_too_large";
+  (typeof PROFILE_ERROR_CODES)[number] | "cancelled" | "invalid_response" | "response_too_large";
 
 export class ProfileApiError extends Error {
   readonly field: string | null;

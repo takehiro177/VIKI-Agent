@@ -92,8 +92,7 @@ export interface HastRoot extends HastNode {
 export type PlainReason = "depth" | "error" | "timeout" | "unavailable";
 
 export type ParseResult =
-  | { kind: "tree"; tree: HastRoot; nodes: number }
-  | { kind: "plain"; reason: PlainReason };
+  { kind: "tree"; tree: HastRoot; nodes: number } | { kind: "plain"; reason: PlainReason };
 
 type PluginList = NonNullable<Options["remarkPlugins"]>;
 

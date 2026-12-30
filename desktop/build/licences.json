@@ -175,10 +175,6 @@
       "mit": "Copyright (c) Vladimir Krivosheev",
       "note": "lazy-val 1.0.5, an electron-builder dependency; ships no licence file. Author: Vladimir Krivosheev. npm: https://www.npmjs.com/package/lazy-val/v/1.0.5"
     },
-    "npm:react-remove-scroll-bar@2.3.8": {
-      "mit": "Copyright (c) Anton Korzunov",
-      "note": "react-remove-scroll-bar 2.3.8, a frontend UI dependency; ships no licence file. Author: Anton Korzunov. npm: https://www.npmjs.com/package/react-remove-scroll-bar/v/2.3.8"
-    },
     "extra:electron@45.8.2": {
       "licence": "MIT (Electron); FFmpeg under LGPL-2.1-or-later; Chromium and other components under the licences in LICENSES.chromium.html",
       "note": "Electron 45.8.2 bundles FFmpeg as its own ffmpeg.dll under LGPL-2.1-or-later; the full text ships separately in Electron's own LICENSES.chromium.html (503 entries) and LICENSE.electron.txt, named in this file's header. Source: https://github.com/electron/electron/releases/tag/v45.8.2"
@@ -200,10 +196,10 @@
       "files": ["msvcp140.dll", "vcomp140.dll"],
       "note": "Microsoft Visual C++ Runtime DLLs (msvcp140.dll, vcomp140.dll), bundled on Windows by pywhispercpp and numpy. Source: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
     },
-    "extra:vite@8.2.6": {
+    "extra:vite@8.4.6": {
       "licence": "MIT",
       "mit": "Copyright (c) 2019-present, VoidZero Inc. and Vite contributors",
-      "note": "Vite 8.2.6's modulepreload polyfill ships inside the frontend bundle; build.license covers JS chunks only and misses it (fonts arrive by CSS @import too, same gap). Source: https://github.com/vitejs/vite/releases/tag/v8.2.6"
+      "note": "Vite 8.4.6's modulepreload polyfill ships inside the frontend bundle; build.license covers JS chunks only and misses it (fonts arrive by CSS @import too, same gap). Source: https://github.com/vitejs/vite/releases/tag/v8.4.6"
     },
     "extra:electron-builder@26.18.1": {
       "licence": "MIT",

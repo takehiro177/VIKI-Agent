@@ -53,8 +53,7 @@ export type TerminalRefusalCode = Extract<
 
 /** `no_answer`: the connection dropped, so the terminal may run. */
 export type StartTerminalResult =
-  | { terminalId: string }
-  | { code: TerminalRefusalCode | "no_answer" };
+  { terminalId: string } | { code: TerminalRefusalCode | "no_answer" };
 
 export interface Terminals {
   getSnapshot(): TerminalsSnapshot;

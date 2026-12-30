@@ -54,12 +54,7 @@ import { statusLine } from "./wording";
 import "./LauncherPanel.css";
 
 export type LauncherMenuChoice =
-  | "pause_hour"
-  | "pause_tomorrow"
-  | "resume"
-  | "focus_hour"
-  | "end_focus"
-  | "open_decision";
+  "pause_hour" | "pause_tomorrow" | "resume" | "focus_hour" | "end_focus" | "open_decision";
 
 /** The weekly check card's two buttons: Check and Skip this week. */
 export type ReviewChoice = "check" | "skip";

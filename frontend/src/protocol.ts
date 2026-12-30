@@ -114,11 +114,7 @@ export interface SearchHit {
 
 export type SessionsState = "ready" | "partial" | "error";
 export type SessionsReason =
-  | ""
-  | "time_budget"
-  | "scan_budget"
-  | "read_failed"
-  | "project_unreadable";
+  "" | "time_budget" | "scan_budget" | "read_failed" | "project_unreadable";
 export type SearchState = "ready" | "partial" | "error";
 export type SearchReason =
   | ""
@@ -689,11 +685,7 @@ export interface SessionOpenRefusedData {
 }
 
 export type ServerMessage =
-  | Envelope
-  | SessionSnapshot
-  | SessionSynced
-  | HistoryPage
-  | ControlReceipt;
+  Envelope | SessionSnapshot | SessionSynced | HistoryPage | ControlReceipt;
 
 export type ClientMessage =
   | { type: "auth"; token: string; v: 2 }

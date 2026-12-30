@@ -34,10 +34,7 @@ export interface VaultNoteTabProps {
 }
 
 type Read =
-  | { phase: "loading" }
-  | { phase: "error" }
-  | { phase: "large" }
-  | { phase: "ready"; note: Note };
+  { phase: "loading" } | { phase: "error" } | { phase: "large" } | { phase: "ready"; note: Note };
 
 export function VaultNoteTab({
   api,

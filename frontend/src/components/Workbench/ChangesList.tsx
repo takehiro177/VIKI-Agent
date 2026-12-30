@@ -8,9 +8,7 @@ import {
 import { rootRefusal } from "./rootRefusal";
 
 type State =
-  | { phase: "loading" }
-  | { phase: "ready"; data: CodeChanges }
-  | { phase: "error"; code: string };
+  { phase: "loading" } | { phase: "ready"; data: CodeChanges } | { phase: "error"; code: string };
 
 /** The words for a Git error code. */
 export function errorWord(code: string): string {

@@ -38,9 +38,7 @@ type SourcesState =
   | { status: "ready"; sources: readonly NativeSource[] };
 
 type CatalogState =
-  | { status: "loading" }
-  | { status: "error" }
-  | { status: "ready"; catalog: NativeCatalog };
+  { status: "loading" } | { status: "error" } | { status: "ready"; catalog: NativeCatalog };
 
 function sourceLabel(source: Pick<NativeSource, "scope">): string {
   return source.scope === "user" ? "Your Claude folder" : "This vault";

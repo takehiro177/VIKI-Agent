@@ -264,14 +264,10 @@ function LastIdeaRun({ run }: { run: IdeaRunView | null | undefined }): ReactEle
 }
 
 type CallsLoadState =
-  | { status: "loading" }
-  | { status: "error" }
-  | { status: "ready"; view: CallsView };
+  { status: "loading" } | { status: "error" } | { status: "ready"; view: CallsView };
 
 type DetailLoadState =
-  | { status: "loading" }
-  | { status: "error" }
-  | { status: "ready"; detail: CallDetailView };
+  { status: "loading" } | { status: "error" } | { status: "ready"; detail: CallDetailView };
 
 export function DecisionTab({
   api,

@@ -181,12 +181,13 @@
 
 /* Why it ended is read whole, up to four lines. */
 .handover:is(
-  [data-state="failed"],
-  [data-state="limit"],
-  [data-state="stopped"],
-  [data-state="interrupted"],
-  [data-state="refused"]
-) .handover-line {
+    [data-state="failed"],
+    [data-state="limit"],
+    [data-state="stopped"],
+    [data-state="interrupted"],
+    [data-state="refused"]
+  )
+  .handover-line {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;

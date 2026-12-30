@@ -32,13 +32,7 @@ export type BotAttentionReason =
   | "routine_soon"
   | "routine_later";
 export type BotDeliveryState =
-  | "held"
-  | "off"
-  | "unavailable"
-  | "sending"
-  | "sent"
-  | "failed"
-  | "unknown";
+  "held" | "off" | "unavailable" | "sending" | "sent" | "failed" | "unknown";
 export type BotDeliveryReason =
   | "none"
   | "off"
@@ -142,10 +136,7 @@ export interface BotRow {
   launch?: BotLaunch | null;
 }
 export type BotLaunchCode =
-  | "provider_unavailable"
-  | "models_unread"
-  | "model_unlisted"
-  | "launch_blocked";
+  "provider_unavailable" | "models_unread" | "model_unlisted" | "launch_blocked";
 export interface BotLaunch {
   code: BotLaunchCode;
   field: string | null;

@@ -595,7 +595,7 @@ test("a lost delete response reloads the list and leaves its error in the confir
   expect((await within(screen.getByRole("alertdialog")).findByRole("alert")).textContent).toBe(
     t("decision_page.data.delete.unanswered"),
   );
-  expect(reads).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
   expect(onDeleted).toHaveBeenCalledOnce(); // the counts above the list are read again too
 });
 

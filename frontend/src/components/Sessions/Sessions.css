@@ -187,7 +187,7 @@
    pointer or the focus, or with being the shown tab. An open menu keeps its button. A file tab
    keeps its close button. */
 .session-tab:not([data-selected="true"], [data-active="true"], :hover, :focus-within)
-.session-tab-menu:not([aria-expanded="true"]) {
+  .session-tab-menu:not([aria-expanded="true"]) {
   display: none;
 }
 .session-tab:not(
