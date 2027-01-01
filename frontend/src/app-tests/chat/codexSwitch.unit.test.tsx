@@ -848,7 +848,9 @@ test.each([
     const servers = () => screen.queryByRole("button", { name: "MCP servers" });
     await screen.findByLabelText(context, {}, wait);
     const sourceChip = await screen.findByRole("button", { name: `Agent: ${source}` }, wait);
-    expect(capabilities).toHaveBeenLastCalledWith(provider, expect.any(AbortSignal));
+    // A box that takes text alone asks for nobody's image limits.
+    expect(capabilities).toHaveBeenLastCalledWith("claude", expect.any(AbortSignal));
+    capabilities.mockClear();
     expect(servers()).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
     const dialog = within(await screen.findByRole("dialog", { name: "MCP servers" }, wait));
@@ -878,10 +880,7 @@ test.each([
     fireEvent.click(sourceChip);
     fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${target}`) }));
     const targetChip = await screen.findByRole("button", { name: `Agent: ${target}` }, wait);
-    expect(capabilities).toHaveBeenLastCalledWith(
-      claude ? "codex" : "claude",
-      expect.any(AbortSignal),
-    );
+    expect(capabilities).not.toHaveBeenCalled();
     expect(screen.getByRole("region", { name: target })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
     const setup = within(await screen.findByRole("dialog", { name: "MCP servers" }, wait));

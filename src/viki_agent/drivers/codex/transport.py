@@ -195,6 +195,7 @@ class CodexRPC:
         self._home = home
         self._bot = bot
         self._on_notification = on_notification
+        self._listens_next: Notification | None = None
         self._on_request = on_request
         self._on_exit = on_exit
         # Only what Codex sends. Frames written to it stay under MAX_FRAME.
@@ -228,8 +229,8 @@ class CodexRPC:
         return self._child.pid if self._child is not None else None
 
     def listen(self, on_notification: Notification) -> None:
-        """Hear Codex from here on, and not what it said before."""
-        self._on_notification = on_notification
+        """Hear Codex from its next answer on. What it said before is part of that answer."""
+        self._listens_next = on_notification
 
     async def open(self) -> None:
         async with self._spawn_lock:
@@ -367,6 +368,9 @@ class CodexRPC:
         waiter = self._requests.get(request_id)
         if waiter is None or waiter.done():
             return
+        if self._listens_next is not None:
+            # Here and not where the answer is awaited: the next frame can be read before that.
+            self._on_notification, self._listens_next = self._listens_next, None
         result, failure = frame.get("result"), frame.get("error")
         if isinstance(result, dict) and "error" not in frame:
             waiter.set_result(result)

@@ -14,7 +14,7 @@ import pytest
 from starlette.applications import Starlette
 
 from tests.app.test_handover_tools import CHAT, OTHER, Chat
-from tests.test_codex_driver import _setup, _spawn
+from tests.test_codex_driver import _notify, _setup, _spawn
 from viki_agent import protection
 from viki_agent.app.account_api import asked_account_routes
 from viki_agent.app.handover_tools import account_facts
@@ -78,14 +78,14 @@ class FakeRPC:
         on_exit: Callable[[], None] | None,
     ) -> None:
         self.script = script
-        self.notification = on_notification
+        self.notification = self.listens_next = on_notification
         self.exited = on_exit
         self.active = False
         self.closed = asyncio.Event()
         self.calls: list[tuple[str, dict[str, Any] | None]] = []
 
     def listen(self, on_notification: Callable[[str, dict[str, Any]], None]) -> None:
-        self.notification = on_notification
+        self.listens_next = on_notification
 
     async def open(self) -> None:
         if self.script.refusal is not None:
@@ -102,6 +102,7 @@ class FakeRPC:
         match method:
             case "account/read":
                 self.tell_at_start()
+                self.notification = self.listens_next
                 return {
                     "requiresOpenaiAuth": True,
                     "account": {
@@ -638,6 +639,23 @@ async def test_what_codex_reports_before_its_first_answer_is_no_change(
     assert ready.state == "ready" and codex.known == ready
     assert isinstance(await codex.limits(), dict)
     assert codex.known == ready
+
+
+@pytest.mark.parametrize(("place", "state"), [(4, "ready"), (5, "unavailable")])
+async def test_a_notice_right_behind_the_answer_is_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: int, state: str
+) -> None:
+    """Codex can send both at once, before whoever asked has read the answer."""
+    monkeypatch.setattr(codex_account, "find_cli", lambda: tmp_path / "codex.exe")
+    script = _setup(tmp_path)
+    script.insert(place, _notify("account/updated", authMode=None))
+    _spawn(monkeypatch, script, tmp_path)
+    codex = CodexAccount(tmp_path / "data")
+    try:
+        status = await codex.status()
+        assert status.state == state and (codex.known is not None) is (state == "ready")
+    finally:
+        await codex.close()
 
 
 async def test_a_sign_out_during_the_model_list_invalidates_status(
