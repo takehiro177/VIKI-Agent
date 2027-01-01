@@ -85,7 +85,7 @@ def hand_over(
         if not provider(caller).app_tools:
             assert reply == MSG_NOT_OFFERED
         else:
-            assert reply.startswith("Not started (off):"), reply
+            assert reply.startswith(f"Not started (cannot_take): {record.name} "), reply
         assert not any(f["type"] == "permission.requested" for f in frames)
         assert list(stage.drivers) == [sid]
         return None
