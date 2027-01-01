@@ -169,6 +169,25 @@ test("a batch keeps quoted paths on separate lines and refuses control character
   expect(screen.queryByText("Insert into message")).toBeNull();
 });
 
+test("a picture from the clipboard has no path, so the desktop app says to save it", async () => {
+  vi.stubGlobal("vikiFilePath", () => "");
+  const api: AssetsApi = {
+    capabilities: async () => ({ maxDimension: 100, maxFileBytes: 1, maxTurnBytes: 2048 }),
+    upload: vi.fn(),
+    read: vi.fn(async () => new Blob()),
+  };
+  const { container } = render(<ControlledParent api={api} />);
+  const input = container.querySelector("input[type=file]") as HTMLInputElement;
+  const pasted = new File(["xx"], "image.png", { type: "image/png" });
+  await act(async () => {}); // the limits arrive
+  await act(async () => fireEvent.change(input, { target: { files: [pasted] } }));
+  const advice = screen.getByRole("alert").textContent;
+  expect(advice).toContain("too large");
+  expect(advice).toContain("Save it as a file");
+  expect(advice).not.toContain("desktop app");
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "");
+});
+
 test("a scan, a rejected image and a picture over the side limit get their paths", async () => {
   vi.stubGlobal("vikiFilePath", (file: File) => `C:\\work\\${file.name}`);
   const api: AssetsApi = {

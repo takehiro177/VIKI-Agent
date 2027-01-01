@@ -180,8 +180,13 @@ declare global {
   }
 }
 
-export const FILE_PATH_HINT =
-  "Choose the file in the desktop app, or put it in the chat's folder and name it.";
+/** What to do with a file that came without a path: a browser never tells one, and a picture
+ * from the clipboard has none. */
+export function filePathHint(): string {
+  return window.vikiFilePath
+    ? "Save it as a file, then attach that file."
+    : "Choose the file in the desktop app, or put it in the chat's folder and name it.";
+}
 
 const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 

@@ -14,7 +14,7 @@ import {
   type AttachmentLimits,
   type AttachmentSource,
   DOCUMENT_EXTENSIONS,
-  FILE_PATH_HINT,
+  filePathHint,
   TEXT_INSERT_EXTENSIONS,
   type TurnAttachment,
   type UploadedAttachment,
@@ -123,7 +123,7 @@ const DEFAULT_FAILURE_COPY = "Upload failed.";
 function failureCopy(code: string | undefined): string {
   const message = (code !== undefined ? FAILURE_COPY.get(code) : undefined) ?? DEFAULT_FAILURE_COPY;
   return code === "decode_failed" || code === "too_large" || code === "empty"
-    ? `${message} ${FILE_PATH_HINT}`
+    ? `${message} ${filePathHint()}`
     : message;
 }
 

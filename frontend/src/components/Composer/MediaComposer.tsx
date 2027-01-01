@@ -8,9 +8,9 @@ import {
   type AttachmentLimits,
   type AttachmentSource,
   effectiveLimits,
-  FILE_PATH_HINT,
   type FileRefusal,
   filePath,
+  filePathHint,
   isDocument,
   MAX_DOCUMENT_BYTES,
   MAX_TEXT_INSERT_BYTES,
@@ -560,7 +560,7 @@ function MediaComposerWithApi({
           {outsideLimits ? (
             <p role="alert">
               These attachments exceed the destination's limits. Remove an image or choose a smaller
-              one. {FILE_PATH_HINT}
+              one. {!window.vikiFilePath && filePathHint()}
             </p>
           ) : null}
           {allItems.length ? (
@@ -608,7 +608,7 @@ function MediaComposerWithApi({
                     item.reason !== "invalid_name" &&
                     item.reason !== "capabilities_pending" &&
                     item.reason !== "text_limit" &&
-                    FILE_PATH_HINT}{" "}
+                    filePathHint()}{" "}
                   <button type="button" onClick={() => dismissRefusal(item.id)}>
                     Dismiss
                   </button>

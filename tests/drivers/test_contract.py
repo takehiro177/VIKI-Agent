@@ -317,6 +317,7 @@ async def test_a_missing_picture_sends_nothing_and_the_chat_goes_on(agent: Agent
         before = run.received.copy()
         with pytest.raises(AttachmentUnavailable):
             await run.driver.send_turn(TurnInput("/skill Look", (PICTURE, SECOND)))
+        await asyncio.sleep(0)  # the chat hears of it first
         assert seen == [PICTURE, SECOND]
         assert run.received == before and run.driver.alive and not run.driver.busy
         if isinstance(agent, CodexAgent):

@@ -2368,6 +2368,8 @@ view (see [Magpie routing and management](#magpie-routing-and-management)).
   new window. Links open in your default browser.
 - **Granted only to VIKI Agent's own page:** the microphone (audio only), notifications and
   clipboard writes.
+- **File paths:** that page can also ask where a file is that you choose, drop or paste. It gets
+  the path of that one file and nothing else, so that your message can name it.
 - **Refused:** camera, location, screen capture, clipboard reading, HID, USB and serial devices
   and every other request.
 - **System settings:** the operating system's own microphone and notification settings still
