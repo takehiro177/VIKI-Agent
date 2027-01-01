@@ -370,6 +370,40 @@ async def test_a_check_that_fails_later_ends_the_chats_that_run_without_one(tria
     assert list(checks._chats) == [other]
 
 
+@pytest.mark.parametrize("breaks", ["_read", "write"])
+async def test_a_check_that_fails_later_counts_whatever_the_disk_does(
+    trial: Trial, monkeypatch: pytest.MonkeyPatch, breaks: str
+) -> None:
+    def broken(*args: object) -> None:
+        raise OSError("private path")
+
+    async def breaking(cli: Path, version: str) -> CheckResult:
+        monkeypatch.setattr(check, breaks, broken)
+        return CheckResult("failed", "A refused edit ran.")
+
+    trial.unchecked, trial.result = True, CheckResult("untried", "The model did not answer.")
+    checks = trial.checks()
+    heard: list[str] = []
+    checks.watch(await checks.admit(trial.cli, "1"), heard.append)
+    monkeypatch.setattr(checks, "_trial", breaking)
+    with pytest.raises(StartError, match="refused edit") as refused:
+        await checks.admit(trial.cli, "1")
+    assert len(heard) == 1 and "refused edit" in heard[0]
+    assert ("couldn't save" in refused.value.message) is (breaks == "write")
+    monkeypatch.undo()  # the disk is well again by the end
+    await checks.close()
+    with pytest.raises(StartError, match="refused edit"):
+        await trial.checks().admit(trial.cli, "1")
+
+
+async def test_a_trial_that_fails_changes_nothing_about_what_a_chat_saw(trial: Trial) -> None:
+    checks = trial.checks()
+    first = await checks.admit(trial.cli, "1")
+    checks.distrust(first, "1")
+    checks._keep(first, check._Entry("1", check.REVISION, "A refused edit ran."))
+    assert checks._kept[first] == check._Entry("1", check.SEEN, check.MSG_UNASKED)
+
+
 async def test_nothing_is_kept_of_a_chat_that_closed(trial: Trial) -> None:
     checks = trial.checks()
     leave = checks.watch(await checks.admit(trial.cli, "1"), lambda why: None)

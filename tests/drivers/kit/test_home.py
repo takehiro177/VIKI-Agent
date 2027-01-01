@@ -57,7 +57,7 @@ def test_another_hook_in_the_folder_stops_a_start_and_a_message(
     home.prepare(FILES)
     other = home.path / "hooks" / name
     if other.exists():
-        pytest.skip("This disk knows no difference between these names.")
+        pytest.skip("this filesystem stores the two names as one")
     other.write_text("{}", encoding="utf-8")
     for check in (home.prepare, home.restore):
         with pytest.raises(StrangerError) as found:

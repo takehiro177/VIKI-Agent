@@ -224,6 +224,20 @@ describe("RecoveryPanel", () => {
     expect(vi.mocked(api.apply).mock.calls[0]?.[1]).toMatchObject({ to: "notes/bot-memory/x.md" });
   });
 
+  it.each([
+    [".github/copilot-instructions.md", "copilot-instructions.md"],
+    ["Notes/.Copilot/plan.md", "plan.md"],
+  ])("restores %s, whose place is an agent's now, as %s", async (ref, to) => {
+    const api = fakeApi({ recovery: vi.fn(async () => list([{ ...entry, ref }])) });
+    mount(api);
+    expect(await screen.findByText(ref)).toBeTruthy();
+    expect(screen.getByText(new RegExp(`Restores as ${to}`))).toBeTruthy();
+    expect(screen.queryByText(vaultCatalog.en["vault.recovery.bot_memory_read_only"])).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    expect(await screen.findByText(`Restored the deleted note as ${to}.`)).toBeTruthy();
+    expect(vi.mocked(api.apply).mock.calls[0]?.[1]).toMatchObject({ kind: "restore", to });
+  });
+
   it("says when both lists are empty", async () => {
     mount(fakeApi({ recovery: vi.fn(async () => list()) }));
     expect(await screen.findByText("There are no unfinished operations.")).toBeTruthy();

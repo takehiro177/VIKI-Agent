@@ -1,5 +1,10 @@
 # What's new
 
+## Unreleased
+
+- In **Projects**, select **Add project…** and **From GitHub**. Pick one of your 100 most recently pushed repositories or enter its address. Choose its parent folder in **Clone into** and select **Clone**. Review the new project before you trust it.
+- Chat with **GitHub Copilot**. Sign in under **Settings › Providers**, then start a chat with it or go on with it in an existing one. New chats start in **Ask**.
+
 ## VIKI Agent 0.3.0
 
 Claude Code and Codex work together in one chat, Bots prove and merge their own work, and code work has its own Projects page.

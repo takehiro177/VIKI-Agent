@@ -125,6 +125,8 @@ from viki_agent.code.card_line_api import card_line_routes
 from viki_agent.code.card_publish import CardPublish
 from viki_agent.code.check_runs import CheckRunner
 from viki_agent.code.checks_api import check_routes
+from viki_agent.code.clone import CloneService
+from viki_agent.code.clone_api import clone_routes
 from viki_agent.code.code_api import code_routes, code_save_routes
 from viki_agent.code.code_checkout import GitSettings
 from viki_agent.code.code_checks import CheckService, CodeRunError, trusted_root
@@ -3332,6 +3334,8 @@ def create_app(
                 updates_closing = (
                     None if cli_updates is None else asyncio.create_task(cli_updates.close())
                 )
+                if clone_service is not None:
+                    await run_sync(clone_service.close)
                 if message_tools is not None:
                     await message_tools.close()
                 if handovers is not None:
@@ -3687,6 +3691,7 @@ def create_app(
         )
     )
     issue_reader: IssueReader | None = None
+    clone_service: CloneService | None = None
     pull_reader: PullReader | None = None
     if native_inspector is not None:
         routes.extend(
@@ -4096,6 +4101,11 @@ def create_app(
         )
         if coordinator is not None and resolve_root is not None:
             issue_reader = IssueReader(manager.app_state.store, code_git)
+            if settings is not None:
+                clone_service = CloneService(
+                    workspaces, settings, issue_reader.gh, worktree_area(config.data_dir)
+                )
+                routes.extend(clone_routes(clone_service, authorized=authorized, origins=origins))
             # One pull request index over the issue reader's `gh` (one run limit for all reads):
             # each sweep, done, list or outside removal makes its own run from it.
             pull_index = PullIndex(issue_reader.gh, code_git)
@@ -5004,6 +5014,7 @@ def create_app(
                 ),
                 picker_status=folder_dialog.status,
                 switch_vault=switch_vault,
+                clone_busy=clone_service.busy if clone_service is not None else None,
                 switch_busy=lambda: (
                     windows is None
                     or windows.admitted_count != 1
@@ -5016,6 +5027,7 @@ def create_app(
                     or (terminals is not None and terminals.has_live_work())
                     or (previews is not None and previews.has_live_work())
                     or (check_runner is not None and check_runner.has_live_work())
+                    or (clone_service is not None and clone_service.busy())
                 ),
             )
         )

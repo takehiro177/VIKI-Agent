@@ -51,7 +51,7 @@ def lead(link: Path, target: Path) -> None:
         link.rmdir() if WINDOWS else link.unlink()
     elif link.exists():
         link.rename(link.with_name(f"{link.name}-before"))
-    if WINDOWS:
+    if sys.platform == "win32":
         import _winapi
 
         _winapi.CreateJunction(str(target), str(link))
@@ -299,7 +299,7 @@ def test_what_nobody_here_understands_asks_and_cannot_hide_a_place(chat: Chat, r
             assert chat.gate(reach).judge(hides).verdict == "no"
 
 
-@pytest.mark.skipif(not WINDOWS, reason="Only Windows has such paths.")
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows has such paths.")
 def test_a_device_path_is_refused_and_another_computer_is_not_asked(
     chat: Chat, monkeypatch: pytest.MonkeyPatch
 ) -> None:

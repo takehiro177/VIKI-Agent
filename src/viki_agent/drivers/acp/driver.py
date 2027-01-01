@@ -533,22 +533,19 @@ class AcpDriver:
             await self._weigh(prompt)
             await self._prepare(reply, text, len(attachments))
         except AttachmentUnavailable:
-            # This process goes on. The chat ends the message's turn as soon as it hears of this.
+            # This process goes on. The chat ends the message's turn as soon as it hears of this
+            # and then looks for the next message, for which this reply must be gone by then. Only
+            # what the agent did by itself is told after it.
             reply.apart = True
-            asyncio.get_running_loop().call_soon(self._go_alone, reply)
+            if self._early or reply.early:
+                asyncio.get_running_loop().call_soon(self._go_alone, reply)
+            else:
+                self._go_alone(reply)
             raise
         except BaseException:
             self._go_alone(reply)
             raise
         self._preparing = None
-        if reply.stopping:
-            if reply.early and reply.over is None:  # the agent works, although nothing went out
-                self._reply, reply.heard = reply, True
-                await self._stop(reply)
-            else:
-                going = reply.over is not None and reply.over.unsure
-                self._end(reply, "cancelled", working=going)
-            return
         if (command := named_command(text)) in self._agent.refused_commands:
             reply.failure = Error(
                 code="bad_request",
@@ -556,7 +553,14 @@ class AcpDriver:
                 "buttons and settings decide what it would change.",
                 recoverable=True,
             )
-            self._end(reply, "error")
+        if reply.stopping or reply.failure is not None:  # nothing goes out
+            if reply.early and reply.over is None:  # yet the agent works, by itself
+                self._reply, reply.heard = reply, True
+                if reply.stopping:
+                    await asyncio.shield(self._halt(reply))
+            else:
+                going = reply.over is not None and reply.over.unsure
+                self._end(reply, "error", working=going)
             return
         if not self.alive:
             raise SendError("provider_disconnected", f"{self.name} is disconnected.", unsent=True)
@@ -634,6 +638,8 @@ class AcpDriver:
             self._emit(event)
         if open_still and reply.over is not None:
             self._ended(reply, reply.over)
+        elif open_still and reply.stopping and not self._closing:
+            self._halt(reply)
         elif own and not open_still:
             over = reply.over or Ended()
             tell(TurnDone(status=over.status, usage=over.usage))
@@ -689,8 +695,8 @@ class AcpDriver:
         try:
             reply.keep(self._record.note)
             await self._record.sending(message.text, 0)
-            # A Stop or the reply's end can come while the message is saved.
-            late = reply.stopping or reply.over is not None
+            # A Stop or the end of the reply or the process can come while the message is saved.
+            late = not self.alive or reply.stopping or reply.over is not None
             if late or not self._dialect.joined(await self._rpc.call(*joining)):
                 self._record.refused()
                 raise SteerRefused
@@ -723,17 +729,22 @@ class AcpDriver:
         if self._preparing is not None:
             self._preparing.stopping = True
             return
-        reply = self._reply
-        if reply is None:
-            return
-        # Every Stop of a reply waits for its one interrupt, which a cancelled wait leaves running.
+        if self._reply is not None:
+            # A cancelled wait leaves it running.
+            await asyncio.shield(self._halt(self._reply))
+
+    def _halt(self, reply: Reply) -> asyncio.Task[None]:
+        """Let nothing more of a reply through from this moment on, and have the agent end it.
+        Every Stop of it waits for the same one."""
+        reply.stopping = True
         if reply.stop is None:
             reply.stop = asyncio.create_task(self._stop(reply))
-        await asyncio.shield(reply.stop)
+        return reply.stop
 
     async def _stop(self, reply: Reply) -> None:
-        reply.stopping = True
-        self._withdraw(reply)
+        if self._reply is not reply:
+            return
+        self._withdraw(reply)  # what the agent asked is answered after the cancel, as it expects
         try:
             async with asyncio.timeout(STOP_WAIT_S):  # the pipe can be blocked too
                 await self._rpc.notify("session/cancel", {"sessionId": self._session})
@@ -802,6 +813,7 @@ class AcpDriver:
                     self._ended(reply, signal)
                 elif reply is None and shown is not None:
                     shown.over = signal  # of what the agent did by itself
+                    self._withdraw(shown)
             case Error():
                 if reply is not None:
                     reply.failure = signal  # told after the reply's end
@@ -883,6 +895,7 @@ class AcpDriver:
         """The agent's word that the reply is over, which waits for a message that joins it, and
         for the answer to whether its work goes on."""
         reply.over = ended
+        self._withdraw(reply)
         if reply.timer is not None:
             reply.timer.cancel()
         if reply.steering:
@@ -1137,7 +1150,7 @@ def _card(card_id: str, step: Step, elsewhere: tuple[str, ...], cwd: Path) -> Pe
             question="Run this command with your account’s access?",
             reason=MSG_COMMAND_RISK,
             agent=step.agent,
-            host_command=step.command,
+            host_command="\n".join(filter(None, (step.command, told))),
         )
     if step.kind == "edit":
         return PermissionRequested(

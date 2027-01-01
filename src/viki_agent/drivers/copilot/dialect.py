@@ -89,6 +89,8 @@ _LEADS_OUT = re.compile(r"[~/\\]|[A-Za-z]:|.*\.\.", re.DOTALL)
 # What a tool that reads or edits is told. Copilot takes more names than it shows the model, so a
 # call with any other is one of which nobody here can say what it touches.
 _PLACES = frozenset({"path", "paths"})
+# What a command is told besides its text that changes neither what runs nor where.
+_NO_CHANGE = frozenset({"command", "description", "detach", "initial_wait", "mode", "shellId"})
 _NO_PLACES = frozenset(
     {
         "-A",
@@ -413,6 +415,8 @@ class CopilotDialect(Dialect):
         detail = text(given.get(tool.about))
         if given and (tool.kind in ("server", "other") or (places and (unknown or not paths))):
             detail = json.dumps(given, ensure_ascii=False)  # the user decides on all of it
+        if tool.kind == "command" and (more := {k: given[k] for k in given if k not in _NO_CHANGE}):
+            unknown, detail = tuple(_words(more)), json.dumps(more, ensure_ascii=False)
         return Step(
             id=call.id,
             kind=tool.kind,

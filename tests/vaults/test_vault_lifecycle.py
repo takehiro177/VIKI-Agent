@@ -1486,6 +1486,35 @@ async def test_one_unreadable_row_holds_only_its_own_vault_and_can_be_forgotten(
     await _refused("unknown_operation", env.service.forget(corrupt))
 
 
+async def test_a_row_for_a_place_that_became_an_agents_since_holds_no_other_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _env(tmp_path, _Faulty(before_remove=_raise(_Crash())))
+    ref, command = ".copilot/notes.md", str(uuid.uuid4())
+    (env.vault / ".copilot").mkdir()
+    (env.vault / ref).write_bytes(b"old")
+    (env.vault / "n.md").write_bytes(b"note")
+    with monkeypatch.context() as before:  # the version before, whose chats had no such agent
+        for module in (vault_mutation, vault_operations):
+            before.setattr(module, "excluded_write", lambda parts: False)
+        with pytest.raises(_Crash):
+            await env.apply("delete", ref=ref, command_id=command)
+    (row,) = env.journal.scan(None)[0]
+
+    env.launch()
+    assert await env.service.reconcile() == []
+
+    assert await env.service.stuck(env.root.workspace_id) == [
+        StuckOperation(command, "delete", row.state, (ref,))
+    ]
+    assert (await env.apply("delete", ref="n.md")).status == "done"
+    await _refused("excluded_path", env.apply("delete", ref=ref))
+    kept = row.steps[-1].preimage
+    assert kept is not None
+    assert await env.service.forget(command) == ForgottenOperation(command, (kept,), False)
+    assert env.recovery.read(kept)[1] == (env.vault / ref).read_bytes() == b"old"
+
+
 async def test_reconcile_decides_the_readable_rows_beside_an_unreadable_one(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

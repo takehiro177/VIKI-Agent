@@ -883,7 +883,7 @@ def test_an_instruction_file_behind_a_link_is_named_and_not_read(
         try:
             (root / COPILOT_INSTRUCTIONS).symlink_to(secret)
         except OSError:
-            pytest.skip("this account may not make links")
+            pytest.skip("this account may not make symbolic links")
     read = workspaces.osfs.read_regular
 
     def guarded(path: Path, *args: Any, **options: Any) -> bytes:

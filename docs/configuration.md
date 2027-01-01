@@ -55,6 +55,11 @@ work home defaults to `viki-work` in your home folder. The budget is 1 to 10000 
 default. See [Worktrees a chat makes in the work
 home](using-the-app.md#worktrees-a-chat-makes-in-the-work-home) for what lives there.
 
+The parent folder for [GitHub clones](security.md#cloning-a-github-project)
+(`code.clone_folder`) defaults to `viki-projects` in your home folder. Only that default
+can be created for you. A different parent must exist. The setting follows the work home's
+privacy rules for settings exports and imports.
+
 Each Claude process gets a private temp folder, `<data>/session-tmp/<8 hex>`, set as
 `CLAUDE_CODE_TMPDIR` and removed when the process ends.
 
