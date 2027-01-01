@@ -45,7 +45,7 @@ function toShellError(caught: unknown): ShellApiError {
 /** `result.created` is the 201/200 split. The chip text mirrors the former Workspaces page's own
  * `policyChip` for a code row. The server protects a folder that matches a protected vault or
  * project, and nothing can trust it then. */
-function successRow(result: OpenVaultResult): ResultRow {
+export function successRow(result: Pick<OpenVaultResult, "workspace" | "created">): ResultRow {
   const { workspace } = result;
   if (!result.created) return { kind: "already", name: workspace.name };
   const { policy } = workspace;
@@ -71,7 +71,7 @@ function resultSummary(rows: readonly ResultRow[]): string {
     : tf("workspaces.add.result", { added, total: rows.length });
 }
 
-function resultRow(
+export function resultRow(
   row: ResultRow,
   index: number,
   onTrust: (workspaceId: string) => void,

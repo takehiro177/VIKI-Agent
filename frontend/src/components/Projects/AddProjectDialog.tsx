@@ -1,15 +1,16 @@
-/** Add project: a dialog over Projects that wraps AddFolders, the native folder picker. A folder that was added but is not trusted keeps AddFolders' own
- * Trust… row; it hands the new id to `onTrust`, and the dialog then closes so the caller can open
- * the project's trust step. */
-import { type ReactElement, useId, useRef } from "react";
-import type { ShellApi } from "../../clients/app/shellApi";
+import { type ReactElement, useEffect, useId, useRef, useState } from "react";
+import type { ShellApi, WorkspaceJson } from "../../clients/app/shellApi";
 import type { CommandState } from "../../commands";
 import { t } from "../../i18n/t";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { AddFolders } from "./AddFolders";
+import { GitHubClone, useProjectClone } from "./GitHubClone";
 import "./Projects.css";
 
 export interface AddProjectDialogProps {
+  open?: boolean;
+  /** Undefined until the first workspace listing arrives. */
+  projects?: WorkspaceJson[] | undefined;
   api: ShellApi | null;
   state: CommandState;
   /** Awaited after each registration, for the caller's capabilities and projects refresh. */
@@ -20,22 +21,35 @@ export interface AddProjectDialogProps {
 }
 
 export function AddProjectDialog({
+  open = true,
+  projects,
   api,
   state,
   onAdded,
   onTrust,
   onClose,
-}: AddProjectDialogProps): ReactElement {
+}: AddProjectDialogProps): ReactElement | null {
+  const clone = useProjectClone(api, open, projects ?? [], onAdded);
+  const [source, setSource] = useState<"local" | "github" | null>(null);
+  const github = source ? source === "github" : !!clone.status?.clone;
+  useEffect(() => {
+    if (!open) setSource(null);
+  }, [open]);
   const dialogRef = useRef<HTMLDivElement>(null);
   const noInitialFocus = useRef<HTMLElement>(null);
   const headingId = useId();
   useModalFocus({
-    active: true,
+    active: open,
     dialogRef,
     initialFocusRef: noInitialFocus,
     onDismiss: onClose,
   });
 
+  if (!open) return null;
+  function trust(id: string) {
+    onTrust(id);
+    onClose();
+  }
   return (
     <div className="projects-dialog-backdrop">
       <div
@@ -46,16 +60,43 @@ export function AddProjectDialog({
         aria-labelledby={headingId}
       >
         <h2 id={headingId}>{t("projects.add")}</h2>
-        <AddFolders
-          heading={t("projects.add.heading")}
-          api={api}
-          state={state}
-          onAdded={onAdded}
-          onTrust={(workspaceId) => {
-            onTrust(workspaceId);
-            onClose();
-          }}
-        />
+        <div className="project-sources">
+          <button
+            type="button"
+            className={github ? "btn alt sm" : "btn go sm"}
+            aria-pressed={!github}
+            onClick={() => setSource("local")}
+          >
+            {t("projects.add.local")}
+          </button>
+          <button
+            type="button"
+            className={github ? "btn go sm" : "btn alt sm"}
+            aria-pressed={github}
+            onClick={() => setSource("github")}
+          >
+            {t("projects.add.github")}
+          </button>
+        </div>
+        <div hidden={github}>
+          <AddFolders
+            heading={t("projects.add.heading")}
+            api={api}
+            state={state}
+            onAdded={onAdded}
+            onTrust={trust}
+          />
+        </div>
+        <div hidden={!github}>
+          <GitHubClone
+            api={api}
+            visible={github}
+            controller={clone}
+            state={state}
+            projects={projects}
+            onTrust={trust}
+          />
+        </div>
         <div className="projects-dialog-actions">
           <button type="button" className="btn txt sm" onClick={onClose}>
             {t("projects.add.close")}

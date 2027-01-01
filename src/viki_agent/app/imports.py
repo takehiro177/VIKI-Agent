@@ -187,7 +187,10 @@ def _normalised(key: str, value: object) -> object:
             and isinstance(normalised, str)
             and normalised.startswith(PREFIX)
         )
-        or (key == "code.work_home" and _REDACTED_FOLDER.search(str(normalised)))
+        or (
+            key in ("code.work_home", "code.clone_folder")
+            and _REDACTED_FOLDER.search(str(normalised))
+        )
     ):
         raise _Invalid
     return normalised

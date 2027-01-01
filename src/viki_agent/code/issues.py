@@ -252,7 +252,13 @@ class GhCli:
             raise CodeError("gh_invalid_output") from None
 
     def output(
-        self, cwd: Path, args: Sequence[str], limit: int, *, git_dir: Path | None = None
+        self,
+        cwd: Path,
+        args: Sequence[str],
+        limit: int,
+        *,
+        git_dir: Path | None = None,
+        timeout: float = GH_TIMEOUT_S,
     ) -> str:
         """`gh`'s output, at most `limit` characters, from one run that exited 0. `args` is the
         caller's whole argument list: this method adds no flag and checks none. With `git_dir`
@@ -272,7 +278,7 @@ class GhCli:
             env["GIT_WORK_TREE"] = str(cwd)
             env["GIT_NO_REPLACE_OBJECTS"] = "1"
         try:
-            done = self._run([str(program), *args], cwd=cwd, timeout=GH_TIMEOUT_S, env=env)
+            done = self._run([str(program), *args], cwd=cwd, timeout=timeout, env=env)
         except OSError:
             _LOGGER.warning("gh did not start")
             raise CodeError("gh_failed") from None

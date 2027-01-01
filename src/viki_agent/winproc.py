@@ -302,6 +302,8 @@ if sys.platform == "win32":
     CREATE_SUSPENDED = 0x00000004
     _CREATION_FLAGS = CREATE_NO_WINDOW | CREATE_SUSPENDED
     _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
+    _JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3
+    _ERROR_MORE_DATA = 234
     _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
     _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     _JOB_OBJECT_LIMIT_JOB_MEMORY = 0x0200
@@ -539,6 +541,32 @@ if sys.platform == "win32":
             )
             _check(ok, "QueryInformationJobObject")
             return int(info.ActiveProcesses)
+
+        def _member_pids(self) -> list[int]:
+            """Snapshot before termination. A failed query must not prevent the kill."""
+            capacity = 16
+            for _ in range(4):
+
+                class Members(ctypes.Structure):
+                    _fields_ = [
+                        ("assigned", wintypes.DWORD),
+                        ("count", wintypes.DWORD),
+                        ("pids", ctypes.c_size_t * capacity),
+                    ]
+
+                info = Members()
+                if _QueryInformationJobObject(
+                    self._handle,
+                    _JOB_OBJECT_BASIC_PROCESS_ID_LIST,
+                    ctypes.byref(info),
+                    ctypes.sizeof(info),
+                    None,
+                ):
+                    return info.pids[: info.count]
+                if ctypes.get_last_error() != _ERROR_MORE_DATA:
+                    break
+                capacity = max(capacity * 2, info.assigned + 16)
+            return []
 
         def holds(self, pid: int) -> bool:
             """Whether process `pid` is inside the job: False once the job is closed or when
@@ -1562,6 +1590,7 @@ def run(
     input: str | None = None,
     env: Mapping[str, str] | None = None,
     keep_cr: bool = False,
+    cancel: Callable[[], bool] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a short command windowless and capture its UTF-8 output. Blocking: wrap in
     `asyncio.to_thread` from async code. `input`, when given, is written to its stdin;
@@ -1579,7 +1608,10 @@ def run(
     exit kills whatever the command left behind in it, but a descendant that already left the
     group (by calling setsid itself) is not in it to kill. Reading what is left after a timeout
     is bounded too (`_DRAIN_S`): past it the pipes close and the timeout is raised with what
-    was read, so a timed-out `run()` returns within `timeout` plus that bound."""
+    was read. With a cancel handle, both cancellation and timeout use the rest of that
+    same bound to wait for the Job to empty before the caller cleans up."""
+    if cancel is not None and cancel():
+        raise InterruptedError
     job = Job()
     # None omits the kwarg entirely (not env=None), so a caller that fakes Popen and keys off
     # whether "env" was passed at all sees no `env` argument when no override is given.
@@ -1588,6 +1620,7 @@ def run(
         popen_kwargs |= {"encoding": "utf-8", "errors": "replace"}
     # Bytes for a pipe opened without `encoding` (`keep_cr`), text otherwise.
     sent: Any = input.encode() if keep_cr and input is not None else input
+    members: list[int] = []
     try:
         with subprocess.Popen(
             list(argv),
@@ -1599,11 +1632,35 @@ def run(
             start_new_session=sys.platform != "win32",
             **popen_kwargs,
         ) as process:
+            cancelled = False
             try:
                 job.adopt(process.pid)
-                stdout, stderr = process.communicate(input=sent, timeout=timeout)
+                if cancel is None:
+                    stdout, stderr = process.communicate(input=sent, timeout=timeout)
+                else:
+                    # communicate can resume a timed-out read. Keep draining both pipes
+                    # while polling, and use the same Job termination as a timeout.
+                    deadline = time.monotonic() + timeout
+                    while not (cancelled := cancel()):
+                        left = max(0.0, deadline - time.monotonic())
+                        try:
+                            stdout, stderr = process.communicate(input=sent, timeout=min(left, 0.5))
+                            break
+                        except subprocess.TimeoutExpired:
+                            if left <= 0.5:
+                                raise
+                            sent = None
+                    else:
+                        raise subprocess.TimeoutExpired(process.args, timeout)
             except subprocess.TimeoutExpired:
+                if cancel is not None and sys.platform == "win32":
+                    # Windows can count a process out of the Job before signalling its
+                    # exit. Keep handles across termination so PID reuse cannot fool us.
+                    for pid in job._member_pids():
+                        if handle := _OpenProcess(_SYNCHRONIZE, False, pid):
+                            members.append(handle)
                 job.terminate()
+                drain_deadline = None if cancel is None else time.monotonic() + _DRAIN_S
                 try:
                     stdout, stderr = process.communicate(timeout=_DRAIN_S)
                 except subprocess.TimeoutExpired as late:
@@ -1615,6 +1672,20 @@ def run(
                             with contextlib.suppress(OSError):
                                 pipe.close()
                     stdout, stderr = late.output, late.stderr
+                if drain_deadline is not None:
+                    if sys.platform == "win32":
+                        for handle in members:
+                            ms = max(0, int((drain_deadline - time.monotonic()) * 1000))
+                            _WaitForSingleObject(handle, ms)
+                    # Also cover descendants started after the snapshot and POSIX groups.
+                    while job.active_processes():
+                        remaining = drain_deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(0.01, remaining))
+                    if cancelled:
+                        raise InterruptedError from None
+                    raise TimeoutError from None
                 raise subprocess.TimeoutExpired(
                     process.args, timeout, output=_utf8(stdout), stderr=_utf8(stderr)
                 ) from None
@@ -1625,6 +1696,9 @@ def run(
             stdout = stdout.decode("utf-8", errors="surrogateescape")
         return subprocess.CompletedProcess(process.args, process.returncode, stdout, _utf8(stderr))
     finally:
+        if sys.platform == "win32":
+            for handle in members:
+                _CloseHandle(handle)
         job.close()
 
 
@@ -1956,8 +2030,17 @@ def _is_include(key: str) -> bool:
     return key.lower().startswith(("include.", "includeif."))
 
 
+def _cancel_option(cancel: Callable[[], bool] | None) -> dict[str, Any]:
+    """Leave the call to run unchanged for existing Git clients."""
+    return {} if cancel is None else {"cancel": cancel}
+
+
 def _refuse_network_metadata(
-    argv: list[str], cwd: str | os.PathLike[str], env: dict[str, str], timeout: float
+    argv: list[str],
+    cwd: str | os.PathLike[str],
+    env: dict[str, str],
+    timeout: float,
+    cancel: Callable[[], bool] | None,
 ) -> list[str] | None:
     """Refuse a repository whose metadata could make Git open a path on another host, where
     Windows offers the account's credentials: a `.git` link, a `gitdir:` or `commondir` pointer
@@ -2010,6 +2093,7 @@ def _refuse_network_metadata(
         raise RuntimeError(_METADATA_REFUSED)
     done = run(
         [*argv, "--no-pager", "config", "--list", "--show-scope", "--no-includes", "-z"],
+        **_cancel_option(cancel),
         cwd=cwd,
         timeout=timeout,
         env=env,
@@ -2027,11 +2111,23 @@ def _refuse_network_metadata(
 
 
 def _setting_names(
-    argv: list[str], cwd: str | os.PathLike[str], env: Mapping[str, str], timeout: float
+    argv: list[str],
+    cwd: str | os.PathLike[str],
+    env: Mapping[str, str],
+    timeout: float,
+    cancel: Callable[[], bool] | None,
 ) -> list[str]:
     """The key of every setting in every scope, with includes followed, within `timeout`."""
-    done = run([*argv, "config", "--list", "--name-only", "-z"], cwd=cwd, timeout=timeout, env=env)
+    done = run(
+        [*argv, "config", "--list", "--name-only", "-z"],
+        cwd=cwd,
+        timeout=timeout,
+        env=env,
+        **_cancel_option(cancel),
+    )
     if done.returncode != 0:
+        if cancel is not None:
+            raise RuntimeError("clone_failed")
         raise RuntimeError(f"git config failed: {done.stderr.strip()}")
     return done.stdout.split("\0")
 
@@ -2065,8 +2161,11 @@ def git(
     index: Path | None = None,
     isolated_config: bool = False,
     keep_cr: bool = False,
+    cancel: Callable[[], bool] | None = None,
+    allowed_protocol: str | None = None,
 ) -> str:
-    """Run a git command: read-only, apart from the worktree service's `worktree add` and
+    """Run a git command: read-only, apart from a project's clone and checkout,
+    the worktree service's `worktree add` and
     `worktree remove`, the review services' `add`, `commit`, `merge --ff-only`, `push` and
     `update-ref` of a pushed branch's remote-tracking copy, the update service's `fetch` of one
     branch ref, `merge --no-edit`, `merge --abort` and `merge --quit` (it clears a committed
@@ -2111,7 +2210,8 @@ def git(
     `GIT_ALLOW_PROTOCOL`, which Git would let outrank that refusal.
 
     Inside `untrusted_git()` the command reads a folder nobody has trusted: see there. Its
-    metadata check, settings reads and the command share `timeout`."""
+    metadata check, settings reads and the command share `timeout` and `cancel`.
+    Clone calls keep stderr private and allow just one protocol during download."""
     if index is not None and not index.is_absolute():
         raise ValueError(f"index must be an absolute path: {index}")
     argv = [str(_git_exe()), "--no-optional-locks", "-c", "core.quotepath=off", *_HISTORY_OPTIONS]
@@ -2150,22 +2250,51 @@ def git(
                 name: value for name, value in env.items() if name.upper() != "GIT_ALLOW_PROTOCOL"
             }
         history = {_NO_REPLACE: "1", _GRAFT_FILE: os.devnull}
+        if allowed_protocol is not None:
+            if allowed_protocol not in ("https", "ssh", "file"):
+                raise ValueError("invalid Git protocol")
+            history.update(GIT_ALLOW_PROTOCOL=allowed_protocol, GIT_TERMINAL_PROMPT="0")
         env = {name: value for name, value in env.items() if name.upper() not in history}
         env |= history
         if _UNTRUSTED_GIT.get():
             deadline = time.monotonic() + timeout
             argv += _UNTRUSTED_OPTIONS
             env = {**env, **_UNTRUSTED_ENVIRONMENT}
-            keys = _refuse_network_metadata(argv, cwd, env, timeout)
+            keys = _refuse_network_metadata(argv, cwd, env, timeout, cancel)
             if keys is not None:
                 timeout = max(deadline - time.monotonic(), 0.0)
             # A listing without an include key holds every key the names read would give.
             if keys is None or any(_is_include(key) for key in keys):
-                keys = _setting_names(argv, cwd, env, timeout)
+                keys = _setting_names(argv, cwd, env, timeout, cancel)
                 timeout = max(deadline - time.monotonic(), 0.0)
             argv += _filters_off(keys)
-        done = run([*argv, *args], cwd=cwd, timeout=timeout, env=env, keep_cr=keep_cr)
+        done = run(
+            [*argv, *args],
+            cwd=cwd,
+            timeout=timeout,
+            env=env,
+            keep_cr=keep_cr,
+            **_cancel_option(cancel),
+        )
     if done.returncode != 0:
+        if allowed_protocol is not None or cancel is not None:
+            message = done.stderr.lower()
+            if (
+                "repository not found" in message
+                or "does not appear to be a git repository" in message
+            ):
+                raise RuntimeError("not_found_or_no_access")
+            if any(
+                term in message
+                for term in (
+                    "authentication failed",
+                    "permission denied (publickey",
+                    "host key verification failed",
+                    "could not read username",
+                )
+            ):
+                raise RuntimeError("sign_in_needed")
+            raise RuntimeError("clone_failed")
         raise RuntimeError(f"git {args[0] if args else ''} failed: {done.stderr.strip()}")
     return done.stdout
 

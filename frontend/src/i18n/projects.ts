@@ -10,6 +10,84 @@ export const catalog = defineCatalog({
     "projects.add": "Add project…",
     "projects.add.heading": "Repository",
     "projects.add.close": "Close",
+    "projects.add.local": "Folder on this computer",
+    "projects.add.github": "From GitHub",
+    "projects.clone.repository": "owner/name or GitHub address",
+    "projects.repos.loading": "Loading repositories…",
+    "projects.repos.empty": "No repositories found.",
+    "projects.repos.noMatch": "No matching repositories.",
+    "projects.repos.gh_missing": "Install the GitHub CLI (gh) to list repositories.",
+    "projects.repos.gh_signed_out": "Run gh auth login in a terminal to list repositories.",
+    "projects.repos.overloaded": "The GitHub CLI is busy.",
+    "projects.repos.failed": "Could not load repositories.",
+    "projects.repos.retry": "Retry",
+    "projects.repos.limit": "Showing the 100 most recently pushed repositories.",
+    "projects.repos.private": "Private",
+    "projects.repos.fork": "Fork",
+    "projects.repos.archived": "Archived",
+    "projects.clone.parent": "Clone into",
+    "projects.clone.folder": "Folder",
+    "projects.clone.start": "Clone",
+    "projects.clone.cancel": "Cancel",
+    "projects.clone.checking": "Checking for a running clone…",
+    "projects.clone.retry": "Can't reach VIKI Agent. The window will try again in a few seconds.",
+    "projects.clone.starting": "Starting clone…",
+    "projects.clone.busy": "Wait for this clone to finish before starting another.",
+    "projects.clone.enter": "Enter a repository to clone.",
+    "projects.clone.choose": "Choose a folder or type a path.",
+    "projects.clone.downloading": "Downloading",
+    "projects.clone.writing": "Writing files",
+    "projects.clone.adding": "Adding project",
+    "projects.clone.cancelled": "Cancelled. The partial download was removed.",
+    "projects.clone.stopped": "Cancelled.",
+    "projects.clone.kept": "Files remain in {path}.",
+    "projects.clone.submodules":
+      "Submodules were not downloaded. Review their addresses, then run git submodule update --init --recursive in the project folder.",
+    "projects.clone.lfs":
+      "Git LFS files were not downloaded. Install Git LFS, then run git lfs pull in the project folder.",
+    "projects.clone.error.git_missing":
+      "VIKI Agent couldn't find Git. Install Git and restart VIKI Agent.",
+    "projects.clone.error.not_github":
+      "That repository address isn't valid. Enter owner/name or a GitHub HTTPS or SSH address.",
+    "projects.clone.error.sign_in_needed":
+      "Git couldn't sign in. For HTTPS, sign in to GitHub CLI and run gh auth setup-git. For SSH, run ssh -T {sshHost} to check your key.",
+    "projects.clone.error.not_found_or_no_access":
+      "Git couldn't open the repository. Check the name and your access on GitHub.",
+    "projects.clone.error.destination_exists":
+      "A folder already exists there. Add it with Folder on this computer or choose another location.",
+    "projects.clone.error.denied_location":
+      "VIKI Agent can't clone here. Choose another folder outside your projects, vaults and Git repositories.",
+    "projects.clone.error.low_disk":
+      "There isn't enough disk space. Free at least 5 GiB or choose another drive.",
+    "projects.clone.error.clone_busy":
+      "A clone is running or VIKI Agent is closing. Wait for it to finish and try again.",
+    "projects.clone.error.timed_out":
+      "The clone took longer than 30 minutes. Check your connection and try again.",
+    "projects.clone.error.clone_failed":
+      "VIKI Agent couldn't clone the project. Check your connection and folder permissions, then try again.",
+    "projects.clone.error.command_conflict":
+      "VIKI Agent received two different requests for one clone. Check the latest result and try again.",
+    "projects.clone.error.unknown_clone":
+      "That clone is no longer active. Check the latest result.",
+    "projects.clone.error.too_late": "It's too late to cancel. Wait for the clone to finish.",
+    "projects.clone.error.invalid_body":
+      "VIKI Agent couldn't read the request. Check the repository and folder and try again.",
+    "projects.clone.error.too_large":
+      "The request was too long. Shorten the repository address or folder path.",
+    "projects.clone.error.unauthorized":
+      "This window lost access to VIKI Agent. Reopen the app and try again.",
+    "projects.clone.error.forbidden_origin":
+      "VIKI Agent refused the request from this window. Reopen the app and try again.",
+    "projects.clone.error.invalid_query":
+      "VIKI Agent didn't recognize the request format. Reload the window and try again.",
+    "projects.clone.error.intake_timeout":
+      "The request didn't reach VIKI Agent in time. Check the latest result and try again.",
+    "projects.clone.error.disconnected":
+      "The window disconnected during the request. Reopen Add project to check the result.",
+    "projects.clone.error.unavailable":
+      "VIKI Agent couldn't check the clone. Reopen Add project and try again.",
+    "projects.clone.error.other":
+      "VIKI Agent couldn't complete the request. Check the repository and destination, then try again.",
     "projects.new_worktree": "New worktree",
     "projects.new_worktree.off": "Add a project first, or trust one in the list.",
     "projects.refresh": "Refresh",

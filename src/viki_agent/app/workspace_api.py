@@ -190,6 +190,7 @@ def workspace_routes(
     pick: Callable[[str, bool], list[str] | None] | None = None,
     picker_status: Callable[[], PickerStatus] | None = None,
     switch_busy: Callable[[], bool] | None = None,
+    clone_busy: Callable[[], bool] | None = None,
     switch_vault: Callable[[], None] | None = None,
 ) -> list[Route]:
     # Admission covers intake and blocking work alike, with no queue of waiting requests;
@@ -204,8 +205,8 @@ def workspace_routes(
     selecting = threading.Lock()
     switching = False
 
-    def check_idle() -> None:
-        if switching or (switch_busy is not None and switch_busy()):
+    def check_idle(busy: Callable[[], bool] | None = switch_busy) -> None:
+        if switching or (busy is not None and busy()):
             raise _Refused(
                 _failure("vault_busy", "Finish active work before switching vaults.", 409)
             )
@@ -395,6 +396,7 @@ def workspace_routes(
     async def select_workspace(request: Request, raw: dict[str, Any], run: _Run) -> Response:
         restart = switch_vault
         if restart is None:
+            check_idle(clone_busy)
             return await run(lambda: _json(_select(raw)))
         active = workspaces.resolve_active()
         current = None if active.chat_only else active.workspace.workspace_id

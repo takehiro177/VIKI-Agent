@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ntpath
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -679,3 +680,97 @@ def test_git_actual_process_ignores_server_and_command_cwd_collisions(
     with pytest.raises(RuntimeError):
         winproc.git(child, "--version")
     assert images == [expected]
+
+
+@pytest.mark.parametrize("protocol", ["https", "ssh"])
+def test_clone_protocol_is_exact_and_failure_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protocol: str
+) -> None:
+    _exe, env, calls = _untrusted_rig(tmp_path, monkeypatch, "")
+    env["Git_Allow_Protocol"] = "file:https"
+    winproc.git(tmp_path, "clone", allowed_protocol=protocol)
+    child = calls[0][1]["env"]
+    assert child["GIT_ALLOW_PROTOCOL"] == protocol
+    assert "Git_Allow_Protocol" not in child
+    assert child["GIT_TERMINAL_PROMPT"] == "0"
+    monkeypatch.setattr(
+        winproc, "run", lambda *a, **kw: SimpleNamespace(returncode=1, stderr="secret")
+    )
+    with pytest.raises(RuntimeError, match="^clone_failed$"):
+        winproc.git(tmp_path, "clone", allowed_protocol=protocol)
+
+
+@pytest.mark.parametrize("step", ["clone", "metadata", "names", "checkout"])
+def test_cancel_reaches_every_clone_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    _base, calls = _repository_rig(tmp_path, monkeypatch, "global\0include.path\nfile\0")
+    rig = winproc.run
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        current = (
+            "metadata" if "--show-scope" in argv else "names" if "--name-only" in argv else argv[-1]
+        )
+        if current == step:
+            assert kwargs["cancel"] is cancel
+            return SimpleNamespace(returncode=1, stderr="synthetic secret", stdout="")
+        return rig(argv, **kwargs)
+
+    def cancel() -> bool:
+        return False
+
+    monkeypatch.setattr(winproc, "run", run)
+    with pytest.raises(RuntimeError) as failure:
+        if step == "clone":
+            winproc.git(tmp_path, "clone", cancel=cancel)
+        else:
+            with winproc.untrusted_git():
+                winproc.git(tmp_path, "checkout", cancel=cancel)
+    assert "secret" not in str(failure.value)
+    assert len(calls) == {"clone": 0, "metadata": 0, "names": 1, "checkout": 2}[step]
+
+
+@needs_git
+def test_cancel_terminates_adopted_job_before_return(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The alias starts a real descendant holding Git's pipes. Cancel once it's waiting."""
+    _plain_git_host(tmp_path, monkeypatch)
+    (tmp_path / "child.py").write_text(
+        "import os, threading\nfrom pathlib import Path\n"
+        "Path('pid').write_text(str(os.getpid()))\n"
+        "Path('ready').touch()\nthreading.Event().wait()\n",
+        encoding="utf-8",
+    )
+    python = shlex.quote(Path(sys.executable).as_posix())
+    with pytest.raises(InterruptedError):
+        winproc.git(
+            tmp_path,
+            "-c",
+            f"alias.block=!{python} child.py",
+            "block",
+            timeout=60,
+            cancel=(tmp_path / "ready").exists,
+        )
+    pid = int((tmp_path / "pid").read_text(encoding="utf-8"))
+    if sys.platform == "win32":
+        assert winproc.process_start_time(pid) is None
+
+
+@needs_git
+def test_file_allowed_in_config_is_still_denied_to_https_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _plain_git_host(tmp_path, monkeypatch)
+    winproc.git(tmp_path, "init", "--bare", "origin.git")
+    with pytest.raises(RuntimeError, match="^clone_failed$"):
+        winproc.git(
+            tmp_path,
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            (tmp_path / "origin.git").as_uri(),
+            "target",
+            allowed_protocol="https",
+        )
+    assert not (tmp_path / "target").exists()

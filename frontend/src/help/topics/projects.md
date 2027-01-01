@@ -4,8 +4,14 @@ See every worktree of your projects with its stage and the one next step, from o
 
 ## Open Projects
 Select **Projects** in the left sidebar. The view lists each project you have added, with its worktrees under it. A project is a code repository; its **Main checkout** is the folder you added.
-Select **Add project…** to open a dialog over Projects, then choose a repository folder with the system picker. Choose **Trust…** to review its permissions.
-Until you trust a project, VIKI starts no session there and runs no Git command on it. Its row says **Not trusted**, and its one button is **Trust this project**; its **Settings** tab holds the rest. Trust a project only if you're willing to run its commands yourself.
+Select **Add project…** and choose a source.
+
+- **Folder on this computer** opens the system picker when you select **Add project…**.
+- **From GitHub** downloads a repository into a new folder. Pick one of your 100 most recently pushed repositories. Type in **Repository** to filter the list. To see the list, sign in to the GitHub CLI with `gh auth login`. You can enter `owner/name` or a GitHub address even without the list. In **Clone into**, type the parent folder or choose **Browse…**. Check the path beside **Folder**, then select **Clone**.
+
+You can close the dialog and reopen **Add project…** to check progress or see the result. **Cancel** stops the download or file writing until **Adding project** begins.
+
+VIKI uses Git to clone the project and check its identity. Until you trust a project, VIKI starts no session there. Choose **Trust…** to review its permissions. Trust a project only if you're willing to run its commands yourself.
 In a window narrower than 800 pixels, the page you open replaces the tree. **← Projects** brings the tree back.
 
 ## The tree and its first line
