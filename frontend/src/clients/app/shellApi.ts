@@ -297,7 +297,7 @@ export interface VaultLocation {
 }
 
 export interface AppDataLocation {
-  kind: "database" | "backups" | "logs" | "edge_profile" | "scratch" | "legacy_state";
+  kind: (typeof APP_DATA_KINDS)[number];
   path: string;
   bytes: number;
   schema?: number;
@@ -645,6 +645,7 @@ const APP_DATA_KINDS = [
   "logs",
   "edge_profile",
   "scratch",
+  "chats",
   "legacy_state",
 ] as const;
 const STARTER_STATES = ["none", "current", "available", "newer"] as const;

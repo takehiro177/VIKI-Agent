@@ -14,7 +14,7 @@ from viki_agent import catalog, events
 from viki_agent.drivers import base
 from viki_agent.drivers.account import AccountStatus
 from viki_agent.drivers.own_chats import OwnStart
-from viki_agent.drivers.provider import CHAT_AGENTS, BotLaunch, Provider
+from viki_agent.drivers.provider import CHAT_AGENTS, BotLaunch, ChatDefaults, Provider
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "src/viki_agent"
@@ -55,7 +55,9 @@ def _tests(folder: str) -> set[str]:
 
 
 def test_the_guide_names_every_answer() -> None:
-    records = {f.name for model in (Provider, BotLaunch, OwnStart) for f in fields(model)}
+    records = {
+        f.name for model in (Provider, BotLaunch, ChatDefaults, OwnStart) for f in fields(model)
+    }
     protocols = {
         name
         for name, value in vars(base).items()

@@ -27,6 +27,7 @@ CODEX = Provider(
         effort="chat.codex_effort",
         mode_unset="full_access",
         mode_unread="ask",
+        unchecked=None,
     ),
     worker_modes={"ask": "ask", "auto": "auto_review"},
     reader_mode="ask",

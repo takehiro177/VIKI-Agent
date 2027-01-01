@@ -27,10 +27,10 @@ from tests.drivers.agents import (
     STEER,
     Agent,
     Chat,
-    CodexAgent,
     CodexBotAgent,
     Gap,
     Run,
+    ThreadAgent,
     Tool,
     Turn,
 )
@@ -51,6 +51,7 @@ from viki_agent.drivers.base import (
 from viki_agent.drivers.roster import provider
 from viki_agent.events import (
     AgentProvider,
+    BackgroundChanged,
     Error,
     PermissionRequested,
     Question,
@@ -108,16 +109,25 @@ def keeps_promises(run: Run) -> None:
     assert all(chat == run.agent.chat_id(run) for chat in run.heard("chat"))
     home = run.agent.folder.resolve()
     assert all(Path(folder).resolve() == home for folder in run.agent.folders(run))
-    # One end per turn, and no start: the app has already shown the turn it asked for.
-    assert len(run.of(TurnDone)) <= run.sent and not run.of(TurnStarted)
+    # The app shows starts for its own prompts. Only a reply to background work needs one.
+    assert len(run.of(TurnDone)) <= run.sent + len(run.of(TurnStarted))
     # No request waits for an answer once its turn has ended or its chat has closed.
     assert not run.overdue and not run.driver.pending()
     # A failed turn is followed by its reason, and only a failed turn or a forced stop is. The one
     # exception: a turn a Bot's checks stop gives its reason first, then ends as cancelled.
     ends: list[tuple[str, list[str]]] = []
     checked: list[str] = []
+    working = can_start = False
     for event in run.events:
-        if isinstance(event, TurnDone):
+        if isinstance(event, BackgroundChanged):
+            working = event.agents > 0
+            if not working:
+                can_start = False
+        elif isinstance(event, TurnStarted):
+            assert run.agent.follows_up and can_start
+            can_start = False
+        elif isinstance(event, TurnDone):
+            can_start = working
             assert not checked or event.status == "cancelled"
             checked.clear()
             ends.append((event.status, []))
@@ -140,7 +150,13 @@ def test_every_chat_provider_is_held_to_this() -> None:
     assert [agent.name for agent in AGENTS] == list(get_args(AgentProvider))
     for agent in AGENTS:
         assert agent in KINDS
-        if provider(agent.name).bots:
+        record = provider(agent.name)
+        assert (record.bots is not None or record.profiles) == ("bots" not in agent.gaps)
+        assert (record.worker_modes is not None) == ("work" not in agent.gaps)
+        assert (record.reader_mode is not None) == ("work" not in agent.gaps)
+        assert record.app_tools == ("app tools" not in agent.gaps)
+        assert record.forks == ("copy" not in agent.gaps)
+        if record.bots:
             assert any(kind.name == agent.name and kind not in AGENTS for kind in KINDS)
     for kind in KINDS:
         assert all(reason.strip() for reason in kind.gaps.values())
@@ -245,7 +261,7 @@ async def test_a_tool_has_a_name_the_app_acts_on(agent: Agent, tool: Tool) -> No
 
 @pytest.mark.parametrize("start", ["new", "saved"])
 async def test_a_chat_says_what_it_is_and_what_it_can_do(agent: Agent, start: str) -> None:
-    async with chatting(agent, Turn(), start=start) as run:
+    async with chatting(agent, Turn(), start=start, change_model=True) as run:
         assert run.begun.resumed is (start == "saved")
         assert run.begun.mode == agent.mode and run.begun.cli_version
         models = [option.value for option in run.begun.models]
@@ -269,9 +285,31 @@ async def test_a_prompt_gets_one_reply_and_one_end(agent: Agent) -> None:
         assert not run.driver.busy
 
 
+@only([agent for agent in KINDS if agent.follows_up])
+async def test_background_work_can_bring_one_more_reply(agent: Agent) -> None:
+    async with chatting(agent, Turn(says="Started.", follow_up="Finished.")) as run:
+        await run.send("Check the notes")
+        await run.until(TurnDone, 2)
+    assert run.heard("prompt") == ["Check the notes"]
+    assert [e.text for e in run.of(TextDone)] == ["Started.", "Finished."]
+    assert [e.status for e in run.of(TurnDone)] == ["success", "success"]
+    assert [e.agents for e in run.of(BackgroundChanged)] == [1, 0]
+    assert [type(e) for e in run.events] == [
+        TextDelta,
+        TextDone,
+        BackgroundChanged,
+        TurnDone,
+        TurnStarted,
+        TextDelta,
+        TextDone,
+        TurnDone,
+        BackgroundChanged,
+    ]
+
+
 @offering("record")
 async def test_nothing_is_sent_when_the_chats_record_cannot_be_written(agent: Agent) -> None:
-    assert isinstance(agent, CodexAgent)
+    assert isinstance(agent, ThreadAgent)
     async with chatting(agent, Turn()) as run:
         agent.disk_full = True
         with pytest.raises(SendError) as refused:
@@ -317,7 +355,8 @@ async def test_stop_ends_the_turn_and_the_chat_goes_on(agent: Agent, early: bool
         for number in (1, 2):
             sending = asyncio.create_task(run.send("Rewrite every note"))
             if early:
-                await asyncio.sleep(0)  # the prompt is out and the agent has not picked it up
+                await run.paused.wait()
+                run.paused.clear()
                 assert len(run.heard("prompt")) == number > len(run.of(TextDelta))
             else:
                 await run.until(TextDelta, number)
@@ -428,7 +467,8 @@ async def test_a_usage_limit_is_told_apart_with_its_reset_time(agent: Agent) -> 
         await run.send("Sum it up")
         end = await run.until(TurnDone)
     (limit,) = run.of(RateLimit)
-    assert end.status == "error" and (limit.status, limit.resets_at) == ("rejected", RESETS_AT)
+    reset = 0 if "reset time" in agent.gaps else RESETS_AT
+    assert end.status == "error" and (limit.status, limit.resets_at) == ("rejected", reset)
     # Told before the end: who waits for a turn's end reads the limit then.
     assert run.events.index(limit) < run.events.index(end)
     # An agent that sends an error for the limit names the limit, not a sign-in or a bad request.

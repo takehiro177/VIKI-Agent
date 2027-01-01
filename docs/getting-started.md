@@ -31,6 +31,10 @@ illustrated overview; these manuals have the full steps.
   [Anthropic's setup guide](https://code.claude.com/docs/en/setup).
 - **Codex.** Install Codex CLI 0.166.0 or later for Codex chats. See the
   [Codex CLI setup guide](https://developers.openai.com/codex/cli).
+- **GitHub Copilot.** Install [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli)
+  1.0.127 or later. On Windows, run `winget install GitHub.Copilot`. On macOS or Linux, run
+  `curl -fsSL https://gh.io/copilot-install | bash`. With npm, use `npm install -g @github/copilot`.
+  If your organization provides Copilot, it must allow Copilot CLI.
 - **GitHub CLI (`gh`)** is optional for chat. Sign in to read a project's GitHub issues and
   pull requests, or to let VIKI Agent push and merge proven code. Without it, you can choose
   **Push, then open on GitHub** for an unpublished branch.
@@ -55,13 +59,14 @@ The app's own actions differ by platform and by the filesystem a vault or projec
 | Previews | Yes, under trust and feature checks. | No. |
 | Create a vault in a new or empty folder | Yes. | Yes. |
 | App save, rename, move, archive, delete and recovery restore in an ordinary vault the app created | Yes, on NTFS. | APFS on macOS and ext4, XFS, Btrfs or tmpfs on Linux. Other filesystems stay read-only. |
-| App writes to a protected vault or an agent's home (`~/.claude` or `~/.codex`) | Refused by design. | Refused by design. |
+| App writes to a protected vault or an agent's home (`~/.claude`, `~/.codex` or `~/.copilot`) | Refused by design. | Refused by design. |
 | Notes backup copy | Partly: under backup checks; ordinary vaults need NTFS. | Partly: under backup checks on supported local filesystems. Protected or read-only sources use a separate path. |
 | Restore a verified backup into a new read-only folder | Yes, under restore policy and path checks. | Yes, under restore policy and path checks. |
-| Sign in from the app | Yes, in a separate PowerShell login console. | Yes, in a login console in your system terminal. Linux needs a supported terminal launcher, or log in with the CLI yourself. |
+| Sign in to Claude Code from the app | Yes, in a separate PowerShell login console. | Yes, in a login console in your system terminal. Linux needs a supported terminal launcher, or log in with the CLI yourself. |
 
 These limits cover the app's own actions. Claude Code follows its own permissions and hooks, and
 Codex follows the chat's [Codex permissions](using-the-app.md#choose-codex-permissions).
+Copilot starts in [Ask](using-the-app.md#choose-github-copilot-permissions).
 [Known issues](known-issues.md) lists more limits.
 
 ## Install the released app
@@ -118,8 +123,8 @@ The app opens as soon as it's ready, even if the animation is still playing.
 If **Show app** appears after 10 seconds, select it to use the parts that are ready
 while the rest load. If VIKI Agent can't open, select **Reload window** to try again.
 
-The first launch opens the setup guide on **Set up VIKI Agent**. Choose **Claude Code** or
-**Codex** in the guide. You can also manage either sign-in in **Settings › Providers**.
+The first launch opens the setup guide on **Set up VIKI Agent**. Choose your agent
+in the guide. You can also sign in from **Settings › Providers**.
 
 - For **Claude Code**, select **Sign in** for your Claude plan if prompted. The app also uses
   an API key or cloud provider you configured in Claude Code. To use a model you connected
@@ -129,6 +134,10 @@ The first launch opens the setup guide on **Set up VIKI Agent**. Choose **Claude
   ChatGPT** and finish in your browser. Select **Check Codex** to refresh the status. The
   Codex card in **Settings › Providers** shows **Ready** when the CLI and sign-in are ready.
   This sign-in is separate from Codex in your terminal.
+- For **GitHub Copilot**, select **Sign in with GitHub**. Copilot opens your browser.
+  Finish there or select **Cancel sign-in** in VIKI Agent. Select **Check GitHub Copilot**
+  to refresh the status. Copilot may already be signed in through
+  [your terminal or the GitHub CLI](security.md#github-copilot-sign-in-and-project-files).
 
 A vault is a Markdown folder of what your organization knows, what it decided and why. Choose
 **Create a vault**, **Open a folder** or **Set up later**. Opening a folder registers it read-only
@@ -150,7 +159,7 @@ A new vault can start from either of these:
 - **Blank folder:** holds only a welcome note, and `.viki/vault.json` too if you tick
   **Write portable metadata**.
 
-Open **New session**, choose **Claude Code** or **Codex** beside the message box, then send a
+Open **New session**, choose your agent beside the message box, then send a
 message. For model selection, switching agents and reviewing changes, see
 [Chat and approve work](using-the-app.md#chat-and-approve-work).
 

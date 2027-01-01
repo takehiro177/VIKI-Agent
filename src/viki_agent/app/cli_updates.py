@@ -1,12 +1,12 @@
-"""Update all: on the user's click, the installed Claude Code and Codex run their own updaters.
+"""Update all: on the user's click, the installed chat agents run their own updaters.
 
-`CliUpdates` runs `claude update`, then `codex update`, each in a `winproc.spawn` Job, and judges
-each by the version read before and after it. It never updates the Agent SDK's copy
+`CliUpdates` runs each agent's `update` command, one after another in a `winproc.spawn` Job, and
+judges it by the version read before and after it. It never updates the Agent SDK's copy
 (`config.update_target`) and runs no package manager itself: an install that WinGet, Homebrew or
 the system owns gets its command to copy. Results live in memory for one launch. An updater's
 output goes only to the window, cleaned and cut; the log gets an exception's type name at most.
 
-A status read also asks the npm registry for both packages' newest release, at most once an hour
+A status read also asks the npm registry for each package's newest release, at most once an hour
 and only while the `updates.check` setting is on. Nothing here runs at startup or on a timer.
 
 The two routes are owner gates (`OWNER_GATES`): they answer only the window's own token, and the
@@ -163,7 +163,7 @@ async def fetch_latest(package: str, *, transport: httpx2.AsyncBaseTransport | N
 
 
 class CliUpdates:
-    """Both agents' rows and the one run that may be updating them."""
+    """The agents' rows and the one run that may be updating them."""
 
     def __init__(
         self,
@@ -180,7 +180,7 @@ class CliUpdates:
         close_s: float = 10.0,
         lookup_s: float = 5.0,
     ) -> None:
-        # The order they update in: both may use npm's global folder.
+        # The order they update in: more than one may use npm's global folder.
         self._clis: dict[AgentProvider, ProviderCli] = {
             agent: provider_cli(
                 agent,

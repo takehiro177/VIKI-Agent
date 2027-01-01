@@ -36,6 +36,8 @@ test.each([
   ["TodoWrite", "todo"],
   ["TaskGet", "todo"],
   ["Skill", "skill"],
+  ["AskUserQuestion", "question"],
+  ["request_user_input", "question"],
   ["MCP", "mcp"],
   ["mcp__a__b", "mcp"],
   ["ExitPlanMode", "other"],

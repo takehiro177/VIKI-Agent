@@ -73,14 +73,14 @@ async def _whole(
     data: Path, enough: Callable[[list[Event]], bool] = lambda _events: False, seconds: float = 30
 ) -> HistoryPage:
     service = CodexConversations(data)
-    page = await service.whole_history(THREAD, enough, seconds)
+    page = await service.whole_history("chat", THREAD, enough, seconds)
     async with service._history:  # Free again once the app-server has exited.
         assert service._connection._rpc is None and not service._connection._closing
     return page
 
 
 async def _page(service: CodexConversations, generation: str, before: str | None) -> HistoryPage:
-    return await service.page(THREAD, generation, before_uuid=before, until=None)
+    return await service.page("chat", THREAD, generation, before_uuid=before, until=None)
 
 
 async def _load(data: Path) -> HistoryPage:
@@ -585,6 +585,15 @@ async def test_a_reply_whose_text_alone_passes_a_page_shows_its_two_ends(
     assert page.omitted_steps == 0 and page.next_before_uuid is None
 
 
+async def test_one_answer_alone_can_be_larger_than_a_page(data: Path) -> None:
+    _save(data, [_user("Question"), _reply("Head" + "x" * HISTORY_PAGE_BYTES + "Tail")])
+    result = await _load(data)
+    assert history_page_bytes(result.events) <= HISTORY_PAGE_BYTES
+    question, note, answer = _texts(result)
+    assert question == "Question" and note.startswith("Note from VIKI Agent")
+    assert answer.startswith("Head") and answer.endswith("Tail")
+
+
 async def test_a_slow_thread_does_not_lose_a_page_cut_inside_a_batch(
     data: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -730,7 +739,7 @@ async def test_a_whole_chat_that_cannot_be_read_says_why(
     assert (late.status, late.failure) == ("unreadable", "timeout")
     service = CodexConversations(data)
     async with service._history:
-        assert (await service.whole_history(THREAD, lambda _: False, 0.1)).status == "busy"
+        assert (await service.whole_history("chat", THREAD, lambda _: False, 0.1)).status == "busy"
     monkeypatch.setenv("VIKI_CODEX_CLI", str(data / "absent.exe"))
     page = await _whole(data)
     assert (page.status, page.failure, page.events) == ("unreadable", "missing_cli", [])

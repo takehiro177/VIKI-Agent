@@ -112,7 +112,11 @@ export function useBotAgents(
   if (!settings?.keys[KEY] || !settings.keys[MODELS]) return null;
   const picked = readAgents(settings.effective[KEY]);
   // Keep a way back to Claude Code even when this window can't start another agent.
-  if (picked?.size === 0 && !ACCOUNT_AGENTS.some((agent) => accounts[agent])) return null;
+  if (
+    picked?.size === 0 &&
+    !ACCOUNT_AGENTS.some((agent) => CHAT_CAPABILITIES[agent].botMode !== null && accounts[agent])
+  )
+    return null;
   const writable =
     picked !== null && !settings.read_only && !!settings.values && !snapshot.recovery;
   const models = readModels(settings.effective[MODELS]);

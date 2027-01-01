@@ -27,19 +27,18 @@ import pytest
 
 from viki_agent.conversations.continuation import Exchange, quote
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
+from viki_agent.drivers.cards import GENERIC_TOOL_QUESTION, tool_question
 from viki_agent.drivers.claude.mapper import (
     _ROUTING_RE,
     ARGUMENTS_SHORTENED,
     CARD_REST_LIMIT,
     FREE_TEXT_LIMIT,
-    GENERIC_TOOL_QUESTION,
     ROW_REST_LIMIT,
     Mapper,
     _parse_command,
     _parse_task_notification,
     _tail,
     reply_stopped,
-    tool_question,
     tool_row,
 )
 from viki_agent.events import (

@@ -13,7 +13,7 @@ Settings opens on these pages, in this order:
 - **General**: names and avatars, and **Projects** settings: code font size, line wrap, idle-worktree cleanup, **Work home** and **Work home budget (GB)**.
 - **Appearance and Accessibility**: theme, display size, spacing and animations.
 - **Chat**: defaults for new chats, voice input and reading replies aloud.
-- **Providers**: Claude Code setup, Codex sign-in, Magpie routing and chat models.
+- **Providers**: agent setup and sign-in, Magpie routing and chat models.
 - **Vault**: the folder of what your organization knows and decided, your other vaults, and each vault's Claude account. A project's trust, sharing and Claude account are on its page in **Projects**.
 - **Bots**: choose Claude Code or Codex for each Bot's new chats. Edit profiles, review team instructions and check project routing.
 - **Instructions and Persona**: shows this vault's `AGENTS.md` and `CLAUDE.md` in full, with their paths. In an Ordinary vault you can edit either file here: its **Save** button replaces the file, and **Discard changes** goes back to the saved text. Each agent loads instructions according to its own rules when you start or reopen the chat. Bots use their profile instructions. If the file changed on disk after you opened it, saving stops, your edit stays and the version on disk is shown. Select **Replace the version on disk** to save your edit over it, or **Discard changes** to use it. Text-direction marks, zero-width characters and other characters that draw nothing are written as their code, such as `<U+202E>`, with a warning, and the editor lists the lines that hold them; the file itself keeps them. A character the file can't hold, a control character or a broken one, stops **Save** and is selected in the text. A protected vault, or a file with control characters or line endings the editor can't keep (a lone CR, or a mix of kinds), is shown read-only. A missing file can't be edited here. The Persona form drafts a change to the Persona section in a new chat for Claude Code.
@@ -43,9 +43,13 @@ feedback affects suggestions. Scheduled work is in **Routines**, and chat bridge
 
 ## Defaults for new sessions
 
-Choose **Default chat agent** on **Chat** or **Providers** to start new vault and project chats with Claude Code or Codex. Existing chats keep their agent. In **Chat**, look for each agent's logo on its card. Set **Claude Code permissions** and **Codex permissions** separately. Ordinary Codex chats start with **Full access** unless you choose **Ask for approval** or **Approve for me**. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
+Choose **Default chat agent** on **Chat** or **Providers** to pick the agent for new vault and project chats. Existing chats keep their agent. In **Chat**, look for each agent's logo on its card. Each agent has its own permissions. Ordinary Codex chats start with **Full access** unless you choose **Ask for approval** or **Approve for me**. **Codex model** and **Codex effort** apply to Codex. **Default model** and **Default effort** apply to Claude Code, including saved model connections.
 
-**Sessions running at once** sets how many sessions can run at the same time. The default is 30, and you can choose any whole number from 1 to 999. Claude Code and Codex chats, routines and Bots all count. The setting applies to the next session you start. If you lower it, running sessions continue, and new sessions can start once enough have closed. Each running session uses memory for its own agent process.
+For GitHub Copilot, choose **GitHub Copilot model**, **GitHub Copilot effort** and **GitHub Copilot permissions**. New chats start in **Ask** by default.
+
+VIKI Agent tries each new version of Copilot on this computer without your sign-in or plan. It checks that Copilot asks before each step, once for each version. Your first message after an update can wait half a minute for it. A version that fails is never used. If the check cannot run, chats stay off unless you turn on **Use versions that could not be checked**. Reset keeps this choice.
+
+**Sessions running at once** sets how many sessions can run at the same time. The default is 30, and you can choose any whole number from 1 to 999. Chats, routines and Bots all count. The setting applies to the next session you start. If you lower it, running sessions continue, and new sessions can start once enough have closed. Each running session uses memory for its own agent process.
 
 **Tasks at once per Bot**: how many tasks one Bot works on at the same time, 5 by default, from 1 to 10. These tasks are:
 
@@ -62,14 +66,22 @@ Under **Worker chats**, choose **Claude Code** (the default) or **Codex** as the
 
 In **Providers**, find the **Codex** card and select **Sign in with ChatGPT**. Finish sign-in in your browser. When the card says **Ready**, choose **Codex** in a new chat to see the models reported by the CLI. **Check Codex** refreshes the account status. VIKI Agent uses its own Codex profile for sign-in and conversation history. If VIKI Agent can't find Codex, use **Codex CLI setup** to install it and check again.
 
-In **Providers**, the Claude Code and Codex cards show each agent's logo, version, installation and sign-in status. Git has its own check below the model connections. In a chat, the status bar shows that chat's agent's weekly usage, with the local reset time when available. A dash means the agent has no current figure.
+In **Providers**, each agent’s card shows its logo, version, installation and sign-in status. Git has its own check below the model connections. Claude Code and Codex show weekly usage in the chat’s status bar, with the local reset time when available. A dash means the agent has no current figure. Copilot has no plan meter.
+
+## GitHub Copilot sign-in
+
+In **Providers**, choose **Sign in with GitHub**. Copilot opens your browser. Finish there or choose **Cancel sign-in** in VIKI Agent. Choose **Check GitHub Copilot** to refresh the status.
+
+By default, Copilot keeps your sign-in in this computer’s credential store. Copilot in a terminal may share it. Without its own sign-in, Copilot uses the GitHub CLI (`gh`) sign-in.
+
+VIKI Agent keeps Copilot’s settings, hooks, servers and chats in a private folder under app data. Your terminal settings do not apply. Copilot still reads `AGENTS.md`, `.github/copilot-instructions.md`, `.github/instructions` and skills in `.github`, `.agents` and `.claude` in the project. It also reads skills in folders above the project.
 
 ## Connecting your own model
 
 In **Providers**, check **Current default**. Choose **Claude Code sign-in** to use your existing
 setup, **Magpie routing and providers** to manage providers and routing groups, or
 **Direct connections** for a local model server or cloud API without Magpie.
-Claude Code runs tools and handles permissions for all three options. Codex has its own model list.
+Claude Code runs tools and handles permissions for all three options. Other agents have their own model lists.
 VIKI can save up to eight Magpie models and direct connections in total.
 Selecting **Use for new chats** also sets Claude Code as the default agent.
 
@@ -224,7 +236,7 @@ In **General**, choose **Open setup** to step through agent and vault setup in t
 
 On a project's **Settings** tab in **Projects**, the **Trust** card lists
 **Files the Code editor won't save**, protected paths such as
-`.git/`, `.claude/`, `.codex/`, `.viki/`, `.env` and credential or key files. Trust
+`.git/`, `.claude/`, `.codex/`, `.copilot/`, `.viki/`, `.env` and credential or key files. Trust
 controls which projects chats can use and which projects a code card's Bot can work in. Claude Code still applies its own permissions to actions in a trusted
 folder, Bot worktrees included.
 
@@ -238,6 +250,8 @@ The installed app keeps `THIRD-PARTY-NOTICES.txt` in its resources folder (`Cont
 ## MCP servers
 
 Open **MCP servers** from the chat bar or **MCP settings** in **Connectors**. In Codex, choose **Add an MCP server** for a configuration example. Edit `codex/config.toml` in VIKI Agent's app data folder and start a new chat. These settings affect the whole Codex profile. **Refresh** reads the running chat's list.
+
+For GitHub Copilot, add servers to `copilot/mcp-config.json` in VIKI Agent’s data folder and start a new chat. Copilot does not report its running servers here.
 
 In Claude Code, **Where to put .mcp.json** names the folder where new chats start, with
 **Copy folder path**. Claude Code reads the `.mcp.json` at that folder's top level. A chat in a project

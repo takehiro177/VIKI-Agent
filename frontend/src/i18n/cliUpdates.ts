@@ -6,7 +6,7 @@ export const catalog = defineCatalog({
     "cliUpdates.update_all": "Update all",
     "cliUpdates.updating_all": "Updating…",
     "cliUpdates.intro":
-      "Updates the Claude Code and Codex installed on this computer, using each one's own updater. Open chats keep their version. New chats use the new one.",
+      "Updates the chat agents installed on this computer with each agent’s own updater. Open chats keep their version. New chats use the new one.",
     "cliUpdates.checking": "Checking versions…",
     "cliUpdates.running": "This can take several minutes. Keep VIKI Agent open.",
     "cliUpdates.sdk_copy":

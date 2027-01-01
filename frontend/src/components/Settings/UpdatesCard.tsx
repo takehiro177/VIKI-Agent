@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { ShellApiError } from "../../clients/app/shellApi";
 import { errorText } from "../../i18n/t";
+import { NPM_AGENTS } from "../../productFacts";
 import "./Settings.css";
 
 export interface UpdatesCardProps {
@@ -55,9 +56,9 @@ export function UpdatesCard({ auto, onAutoChange, onCheckNow }: UpdatesCardProps
         Check for updates automatically
       </label>
       <p className="settings-note">
-        {onCheckNow === undefined
-          ? "When you open Providers, VIKI Agent asks the npm registry for newer Claude Code and Codex releases."
-          : "VIKI Agent asks GitHub for a newer release a minute after it starts and every 6 hours. When you open Providers, it also asks the npm registry for newer Claude Code and Codex releases."}
+        {onCheckNow !== undefined &&
+          "VIKI Agent asks GitHub for a newer release a minute after it starts and every 6 hours. "}
+        When you open Providers, VIKI Agent asks the npm registry for newer {NPM_AGENTS} releases.
       </p>
       {error !== null ? (
         <p className="settings-error" role="alert">

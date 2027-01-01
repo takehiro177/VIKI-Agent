@@ -30,11 +30,18 @@ const mode = (name: string, reach: "ask" | "auto" | "full") => ({
 /** Differs from Codex where the table allows it. The settings keys are those of the slot. */
 export const SAMPLE_ROW = {
   setupUrl: "https://sample.invalid/setup",
+  npm: false,
   ownAccount: true,
+  otherDeclines: false,
+  planUsage: false,
+  appTools: false,
+  worker: false,
+  reader: false,
   defaults: {
     mode: "chat.codex_mode",
     model: "chat.codex_model",
     effort: "chat.codex_effort",
+    unchecked: null,
   },
   images: true,
   instructions: ["SAMPLE.md"],

@@ -80,7 +80,9 @@ MAX_HOOK_FILES_READ = 64
 MAX_HOOK_BYTES = 256 * 1024
 TRUST_SETTINGS = ("settings.json", "settings.local.json")  # under `.claude/`
 INSTRUCTION_FILES = tuple(
-    name for record in PROVIDERS for name, how in record.instructions.items() if how == "base"
+    dict.fromkeys(
+        path for record in PROVIDERS for path, how in record.instructions.items() if how == "base"
+    )
 )
 EXCLUDED_FROM_WRITES = ("CLAUDE.md", ".claude/", ".git/")
 CODE_EDITOR_REFUSES = (

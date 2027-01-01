@@ -39,7 +39,10 @@ test("status reads and updateAll posts to the same path with the window token an
 
 test("every reason the server can send is accepted", async () => {
   for (const reason of ["locked", "timeout", "start", "exit", "offline"]) {
-    const value = { ...body, agents: [{ ...row, state: "failed", reason }, body.agents[1]] };
+    const value = {
+      ...body,
+      agents: [{ ...row, state: "failed", reason }, ...body.agents.slice(1)],
+    };
     await expect(createCliUpdatesApi("t", answering(value)).status()).resolves.toEqual(value);
   }
 });
@@ -47,15 +50,15 @@ test("every reason the server can send is accepted", async () => {
 test.each([
   ["running", { ...body, running: "no" }],
   ["one agent", { ...body, agents: [row] }],
-  ["order", { ...body, agents: [body.agents[1], row] }],
-  ["plan", { ...body, agents: [{ ...row, plan: "auto" }, body.agents[1]] }],
-  ["state", { ...body, agents: [{ ...row, state: "done" }, body.agents[1]] }],
-  ["reason", { ...body, agents: [{ ...row, reason: "disk" }, body.agents[1]] }],
-  ["command", { ...body, agents: [{ ...row, command: null }, body.agents[1]] }],
-  ["version", { ...body, agents: [{ ...row, version: "v2" }, body.agents[1]] }],
-  ["latest", { ...body, agents: [{ ...row, latest: undefined }, body.agents[1]] }],
-  ["previous", { ...body, agents: [{ ...row, previous: 1 }, body.agents[1]] }],
-  ["output", { ...body, agents: [{ ...row, output: null }, body.agents[1]] }],
+  ["order", { ...body, agents: [body.agents[1], row, ...body.agents.slice(2)] }],
+  ["plan", { ...body, agents: [{ ...row, plan: "auto" }, ...body.agents.slice(1)] }],
+  ["state", { ...body, agents: [{ ...row, state: "done" }, ...body.agents.slice(1)] }],
+  ["reason", { ...body, agents: [{ ...row, reason: "disk" }, ...body.agents.slice(1)] }],
+  ["command", { ...body, agents: [{ ...row, command: null }, ...body.agents.slice(1)] }],
+  ["version", { ...body, agents: [{ ...row, version: "v2" }, ...body.agents.slice(1)] }],
+  ["latest", { ...body, agents: [{ ...row, latest: undefined }, ...body.agents.slice(1)] }],
+  ["previous", { ...body, agents: [{ ...row, previous: 1 }, ...body.agents.slice(1)] }],
+  ["output", { ...body, agents: [{ ...row, output: null }, ...body.agents.slice(1)] }],
 ])("a bad %s is rejected", async (_name, value) => {
   await expect(createCliUpdatesApi("t", answering(value)).status()).rejects.toThrow();
 });

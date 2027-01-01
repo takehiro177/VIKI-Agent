@@ -63,6 +63,7 @@ function mount(
   limitsApi?: AccountApi,
   tools: Pick<
     AppProps,
+    | "accountApis"
     | "assets"
     | "inventoryApi"
     | "decisionApi"
@@ -181,6 +182,73 @@ test(
   },
   TEST_HANG_GUARD_MS,
 );
+
+test("a new Copilot chat uses its own models, thinking levels and permission mode", async () => {
+  const copilot = {
+    ...readyProvider(),
+    status: async (): Promise<AccountStatus> => ({
+      state: "ready",
+      models: MODELS.map((model) => ({ ...model, label: `Copilot ${model.label}` })),
+      login_pending: false,
+    }),
+    limits: vi.fn(async () => null),
+  };
+  const codex = readyProvider();
+  const { container, socket, durable } = mount(codex, [], true, undefined, {
+    accountApis: { codex, copilot },
+    shell: fakeShellApi({
+      capabilities: capabilitiesFixture({ features: { codex: true, copilot: true } }),
+      settings: settingsFixture({ "onboarding.completed": true }),
+    }),
+  });
+  const chip = () => container.querySelector(".model-chip") as HTMLElement;
+  const mode = () => container.querySelector(".mode-chip") as HTMLElement;
+  fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "GitHub Copilot" }));
+  await waitFor(() => expect(chip()?.textContent).toContain("CLI default · low"));
+  expect(mode().textContent).toContain("Ask");
+  fireEvent.click(mode());
+  const modes = within(screen.getByRole("menu"));
+  for (const label of ["Ask", "Accept edits", "Auto", "Full access"]) {
+    expect(modes.getByText(label)).toBeTruthy();
+  }
+  fireEvent.click(modes.getByText("Accept edits"));
+  fireEvent.click(chip());
+  const models = within(screen.getByRole("menu"));
+  expect(models.getByText("Copilot GPT A")).toBeTruthy();
+  expect(models.queryByText("GPT B")).toBeNull();
+  fireEvent.click(models.getByText("Copilot GPT B"));
+  fireEvent.click(chip());
+  const levels = within(screen.getByRole("menu"));
+  expect(levels.queryByText("high")).toBeNull();
+  fireEvent.click(levels.getByText("max"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "Use Copilot" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const sessionId = await waitFor(() => {
+    const pick = socket.sent.find((message) => message.type === "session.set_mode");
+    expect(pick).toMatchObject({ mode: "accept_edits", generation: GENERATION });
+    return String(pick?.session_id);
+  });
+  expect(durable.submissions).toHaveLength(0);
+  act(() => {
+    socket.receive({
+      ...frame(1, "status", { state: "idle", mode: "accept_edits" }),
+      session_id: sessionId,
+    });
+  });
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  expect(socket.sent.filter((message) => message.type === "session.open")).toEqual([
+    expect.objectContaining({
+      session_id: sessionId,
+      provider: "copilot",
+      expected_model: "gpt-b",
+      expected_effort: "max",
+    }),
+  ]);
+  expect(copilot.limits).not.toHaveBeenCalled();
+});
 
 test("a draft with text stays closed once its tab is closed", async () => {
   mount(readyProvider(), [sessionRow({ session_id: ID, title: "Existing chat" })]);

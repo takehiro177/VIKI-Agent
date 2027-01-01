@@ -51,11 +51,19 @@ model connections.
 | You have signed in to Codex in a terminal | The VIKI Agent profile signs in separately. Open **Settings › Providers › Codex** and select **Sign in with ChatGPT**. |
 | You want to review requests for extra access | Choose **Ask for approval** in the chat header. Ordinary Codex chats can still edit files in the working folder and shared projects without asking. For [Codex Bots](security.md#codex-bot-permissions), you review each command and file change that passes VIKI Agent's checks. |
 | You want new ordinary Codex chats to use a sandbox | Change **Settings › Chat › Codex permissions** from **Full access** to **Ask for approval** or **Approve for me**. Existing chats keep their choice. New Codex Bot chats always start in **Full access**. |
-| You share several projects with a vault chat | Both agents can continue with the same trusted folders. Reopen the chat after changing folder access. |
-| You want to send an image or steer a running reply | Use **Steer** or Enter to add text to the running Codex reply. Image attachments still require a Claude Code chat. |
+| You share several projects with a vault chat | Changing agents keeps the same trusted folders. Reopen the chat after changing folder access. |
+| You want to send an image or steer a running reply | Use **Steer** or Enter to add text to the running Codex reply. For images, choose a Claude Code or GitHub Copilot chat. |
 | You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |
-| A usage percentage is missing | In a chat, the status bar shows that chat's agent's weekly usage, with the local reset time when available. A dash means the figure is unavailable or its window has reset. |
+| A usage percentage is missing | Claude Code and Codex show weekly usage, with the local reset time when available. A dash means the figure is unavailable or its window has reset. |
 | You use [several Claude accounts](configuration.md#several-claude-accounts) | VIKI's automatic starts follow the account each one would run on, and **Holding** in **What VIKI may do** is about the vault's account. |
+
+## GitHub Copilot chats
+
+| Situation | What to expect |
+|---|---|
+| You see no usage meter | Copilot has no plan meter. At the monthly limit it gives no reset time. |
+| You want to hand work over or ask another agent to check a change | Use a Claude Code or Codex chat. Copilot cannot send or receive that work. |
+| The version check cannot run or the project has a hook | See [Copilot startup checks](troubleshooting.md). |
 
 ## Vault notes and app data
 

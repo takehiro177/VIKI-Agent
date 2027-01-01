@@ -45,7 +45,7 @@ NETWORK_MODULES = (
 # the Help topics that repeat those facts — not just this allowlist.
 ALLOWED: dict[str, str] = {
     "viki_agent/app/cli_updates.py": (
-        "The npm registry's latest Claude Code and Codex versions, https only."
+        "The npm registry’s latest versions for installed chat agents, https only."
     ),
     "viki_agent/llm/gateway.py": "User-selected model endpoint, bounded HTTPS or loopback HTTP.",
     "viki_agent/llm/magpie.py": "Authenticated readiness check of bundled Magpie on loopback HTTP.",

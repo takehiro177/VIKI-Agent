@@ -188,6 +188,37 @@ describe("the first run is a three-step setup guide", () => {
     expect(claudeLogin).not.toHaveBeenCalled();
   });
 
+  it("shows only available agents and lets you cancel Copilot's browser sign-in", async () => {
+    const { store, api } = await readyStore({});
+    let pending = false;
+    const copilot = {
+      status: async (): Promise<AccountStatus> => ({
+        state: pending ? "unavailable" : "signed_out",
+        models: [],
+        login_pending: pending,
+      }),
+      limits: async () => null,
+      startLogin: vi.fn(async () => {
+        pending = true;
+      }),
+      cancelLogin: vi.fn(async () => {
+        pending = false;
+      }),
+    };
+    renderView(store, api, { accountApis: { copilot } });
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+    expect(screen.queryByRole("menuitemradio", { name: "Codex" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "GitHub Copilot" }));
+    const signIn = await screen.findByRole("button", { name: "Sign in with GitHub" });
+    expect(copilot.startLogin).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(signIn));
+    expect(stepNamed("Install GitHub Copilot CLI").getAttribute("data-state")).toBe("done");
+    expect(screen.getByText(/Use your browser to finish signing in/)).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel sign-in" })));
+    expect(copilot.cancelLogin).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeTruthy();
+  });
+
   it("keeps the installed Codex CLI done while its browser sign-in runs", async () => {
     const { store, api } = await readyStore({
       capabilities: capabilitiesFixture({ provider: { cli: "missing", can_start: false } }),

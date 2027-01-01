@@ -119,16 +119,22 @@ class SampleHistory:
         return rows
 
     async def page(
-        self, thread: str | None, generation: str, *, before_uuid: str | None, until: str | None
+        self,
+        session_id: str,
+        thread: str | None,
+        generation: str,
+        *,
+        before_uuid: str | None,
+        until: str | None,
     ) -> HistoryPage:
         if thread is None or thread not in self.threads:
             return HistoryPage([], None, "missing")
         return HistoryPage(list(self.threads[thread]), None)
 
     async def whole_history(
-        self, thread: str, enough: Callable[[list[Event]], bool], seconds: float
+        self, session_id: str, thread: str, enough: Callable[[list[Event]], bool], seconds: float
     ) -> HistoryPage:
-        return await self.page(thread, "", before_uuid=None, until=None)
+        return await self.page(session_id, thread, "", before_uuid=None, until=None)
 
     async def preview_skills(self, cwd: Path) -> None:
         return None

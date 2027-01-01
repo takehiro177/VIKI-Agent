@@ -17,7 +17,7 @@ import type { ApprovalChoice, ApprovalReceipt } from "../../clients/conversation
 import type { PermissionRequestedData, QuestionAskedData } from "../../protocol";
 import type { AnswerDraft } from "../../state/answerDrafts";
 import type { ApprovalView } from "../../state/approvals";
-import { agentLabel, type ChatAgent } from "../../state/chatAgents";
+import { agentLabel, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import { Markdown } from "../Conversation/Markdown";
 import { AgentFace } from "../Face/AgentFace";
 import { Icon } from "../Icon/Icon";
@@ -108,12 +108,13 @@ function recordedLines(
         : "Deny";
     return [`Recorded choice: ${label}`];
   }
-  // Other is never an accepted answer: the CLI receives it as the reason for declining.
-  if (choice.response !== "")
+  if (choice.response !== "") {
+    if (!CHAT_CAPABILITIES[provider].otherDeclines) return ["Recorded answer: Other response"];
     return [
       "Recorded answer: Other response",
       `Other text is not a structured choice; it is sent to ${agentLabel(provider)} as the reason for declining.`,
     ];
+  }
   const labels = Object.values(choice.answers);
   return labels.length > 0 ? [`Recorded answer: ${labels.join(" / ")}`] : [];
 }
@@ -545,6 +546,7 @@ export function QuestionCard({
     approval?.refusal === "over" ||
     approval?.refusal === "capacity";
   const note = noteFor(approval, answerState, provider);
+  const needsText = questions.some((question) => question.options.length === 0);
   const allPicked = questions.every((question) => (picked.get(question.question)?.size ?? 0) > 0);
   // Display only: the answer still carries each question and label exactly as it was asked.
   const hidden = questions.some((question) =>
@@ -657,7 +659,9 @@ export function QuestionCard({
       </div>
       {!recorded && (
         <p className="card-progress" aria-live="polite">
-          Questions selected: {picked.size} of {questions.length}.
+          {needsText
+            ? "Use Other to answer in your own words."
+            : `Questions selected: ${picked.size} of ${questions.length}.`}
         </p>
       )}
       {questions.map((question, index) => (
@@ -681,7 +685,9 @@ export function QuestionCard({
       {recorded ? null : showOther ? (
         <div className="card-other">
           <label>
-            Other response (decline reason)
+            {CHAT_CAPABILITIES[provider].otherDeclines
+              ? "Other response (decline reason)"
+              : "Other response"}
             <input
               ref={otherInput}
               type="text"
@@ -720,14 +726,16 @@ export function QuestionCard({
         </div>
       ) : (
         <div className="card-actions">
-          <button
-            type="button"
-            className="btn go"
-            disabled={answered || !allPicked}
-            onClick={submit}
-          >
-            Submit
-          </button>
+          {!needsText && (
+            <button
+              type="button"
+              className="btn go"
+              disabled={answered || !allPicked}
+              onClick={submit}
+            >
+              Submit
+            </button>
+          )}
           <button
             type="button"
             className="card-other-toggle jp"

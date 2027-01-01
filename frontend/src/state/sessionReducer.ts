@@ -418,7 +418,9 @@ export function applyHistoryPage(view: SessionView, page: HistoryPage["data"]): 
       turns = [...turns, cut ? { ...turn, userCut: true } : turn];
       continue;
     }
-    if (turns.length === 0) turns = [newTurn(`${prefix}-0`, null)];
+    // An agent can begin a reply by itself, which no message opens.
+    const began = item.type === "turn.started" && turns.at(-1)?.status !== "running";
+    if (began || turns.length === 0) turns = [...turns, newTurn(`${prefix}-${turns.length}`, null)];
     turns = applyToTurns(turns, item, `h${index}`, true, pageBase + index);
   }
   const finished = turns.map(

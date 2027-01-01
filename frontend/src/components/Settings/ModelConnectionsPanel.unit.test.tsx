@@ -131,7 +131,7 @@ test("sign-in, Magpie and direct connections each have a separate settings card"
     expect(within(card).getByRole("heading", { level: 3 })).toBeTruthy();
   }
   expect(within(native).getByText("Default for new chats")).toBeTruthy();
-  expect(screen.getByText(/Codex uses its own/).closest(".settings-card")).toBeNull();
+  expect(screen.getByText(/Other agents use their own/).closest(".settings-card")).toBeNull();
   expect(screen.getByText("Current default").closest(".settings-card")).toBeNull();
   expect(within(magpie).getByRole("button", { name: "Open Magpie" })).toBeTruthy();
   expect(within(magpie).getByText(/provider keys/i)).toBeTruthy();

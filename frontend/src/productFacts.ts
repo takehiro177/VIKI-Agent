@@ -5,12 +5,18 @@
  * the real network surface by tests/test_product_statements.py. Change the wording only here.
  */
 
+import { agentLabel, CHAT_AGENTS, CHAT_CAPABILITIES } from "./state/chatAgents";
+
+export const NPM_AGENTS = new Intl.ListFormat("en-GB").format(
+  CHAT_AGENTS.filter((agent) => CHAT_CAPABILITIES[agent].npm).map(agentLabel),
+);
+
 /** Settings > Diagnostics > About, first line: what the product is. */
 export const PRODUCT_LINE =
-  "VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code and Codex. Replies come from the model you select and can be wrong.";
+  "VIKI Agent is the Decision Engine for an autonomous software factory. You choose the chat agent and model. Replies can be wrong.";
 
 /** Settings > Diagnostics > About, second line: who makes it. */
-export const NOT_AFFILIATED = "VIKI Agent is independent of Anthropic and OpenAI.";
+export const NOT_AFFILIATED = "VIKI Agent is independent of Anthropic, OpenAI and GitHub.";
 
 /** One row of the "Where your data goes" card: a named flow and the fact that describes it. */
 export interface DataFlow {
@@ -22,7 +28,7 @@ export interface DataFlow {
 export const DATA_FLOWS: readonly DataFlow[] = [
   {
     label: "Chats, routines and Bots",
-    fact: "The agent you choose sends chat prompts, supported attachments and tool results to its model provider under your account. Bot chats include the Bot's instructions and team roster. Shared threads can pass results between providers. Routines and automatic card runs use Claude Code. Card messages sent to a Bot chat use that chat's agent. Claude Code tools such as web fetch and MCP servers can reach other sites under your permission rules.",
+    fact: "The agent you choose sends chat prompts, supported attachments and tool results to its model provider under your account. Bot chats include the Bot's instructions and team roster. Shared threads can pass results between providers. Routines and automatic card runs use Claude Code. Card messages sent to a Bot chat use that chat's agent. GitHub Copilot sends messages, images, instructions and tool results to GitHub. In Auto, its review model also receives proposed actions. Web tools and MCP servers can reach other sites under your permission rules.",
   },
   {
     label: "Model connections",
@@ -38,7 +44,7 @@ export const DATA_FLOWS: readonly DataFlow[] = [
   },
   {
     label: "Agent updates",
-    fact: "When you open Settings > Providers while Check for updates automatically is on, VIKI Agent asks the npm registry for the newest Claude Code and Codex releases, at most once an hour. Update all runs each CLI's own updater, which contacts its vendor or your package registry.",
+    fact: `When you open Settings > Providers while Check for updates automatically is on, VIKI Agent asks the npm registry for the newest ${NPM_AGENTS} releases, at most once an hour. Update all runs each CLI's own updater, which contacts its vendor or your package registry.`,
   },
   {
     label: "Speech",
@@ -66,6 +72,6 @@ export const DATA_FLOWS: readonly DataFlow[] = [
   },
   {
     label: "Stored locally",
-    fact: "VIKI Agent stores its own data and logs on this computer. Claude Code and Codex each keep their own local chat history. Vaults stay in the folders you chose.",
+    fact: "VIKI Agent stores its own data and logs on this computer. Agents keep their chat history on this computer. VIKI Agent also keeps a local record of Copilot chats. Vaults stay in the folders you chose.",
   },
 ];

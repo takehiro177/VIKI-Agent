@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, get_args
 
-AgentProvider = Literal["claude", "codex"]
+AgentProvider = Literal["claude", "codex", "copilot"]
 # How far a permission mode lets an agent go without asking, lowest first.
 ModeReach = Literal["read", "ask", "edits", "auto", "full"]
 CHAT_AGENTS: tuple[AgentProvider, ...] = get_args(AgentProvider)
@@ -34,6 +34,9 @@ class ChatDefaults:
     effort: str
     mode_unset: str | None
     mode_unread: str | None
+    # The switch for a version of which this app could not check that it asks before each step.
+    # None for an agent that the app takes at its word.
+    unchecked: str | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -83,7 +86,8 @@ class Provider:
     watches_bot_chats: bool
     # Each process pins the folders it was given and rechecks them before dispatch.
     pins_folders: bool
-    # A steer belongs to a particular turn, even while another window waits for a reply.
+    # A steer joins the turn it was written in or none, even while another window waits for a
+    # reply.
     steers_by_turn: bool
     # Whether a window can fork this provider's chat into a new session.
     forks: bool

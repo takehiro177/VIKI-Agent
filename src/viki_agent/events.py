@@ -639,7 +639,7 @@ class PermissionRequested(Event):
     kind: Literal["tool", "plan"]
     tool: str
     summary: str  # what the tool will do, as text
-    # The card's headline, worded from the tool (mapper.tool_question). It is on the wire rather
+    # The card's headline, worded from the tool (cards.tool_question). It is on the wire rather
     # than in the browser because it is the same per-tool knowledge the row grammar already
     # encodes, and the wording is a sentence per tool family ("May I read this web page?" for a
     # fetch) rather than one generic line. The card falls back to a generic sentence when this

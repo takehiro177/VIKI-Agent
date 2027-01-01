@@ -115,6 +115,25 @@ async def test_codex_dispatch_reads_reviewed_excerpt_from_its_selected_vault(
         await actor.close()
 
 
+@pytest.mark.parametrize("bound", [False, True])
+def test_a_missing_history_is_a_loss_only_for_a_chat_that_was_bound_before(
+    tmp_path: Path, bound: bool
+) -> None:
+    rig = Rig(tmp_path)
+    binding = rig.state.store.create_provider_session(
+        "codex", ident(), draft_scope(rig.vault), None, "2000-01-01", mode="full_access"
+    )
+    if bound:
+        binding["thread_id"] = NATIVE_ID
+
+    async def root(_sid: str) -> Path:
+        return rig.vault
+
+    actor = chats.open_codex(rig.manager(), binding, root=root, home=rig.data / "codex")
+    actor.native_id = NATIVE_ID  # the first message binds a new chat
+    assert actor.transcript_expected is bound
+
+
 def _client(rig: Rig) -> TestClient:
     return TestClient(
         create_app(
@@ -1335,10 +1354,12 @@ async def test_two_codex_chats_opening_together_both_get_history(
 
     monkeypatch.setattr(service, "_read", read)
     async with asyncio.timeout(HANG_GUARD_S):
-        first = asyncio.create_task(service.page(NATIVE_ID, ident(), before_uuid=None, until=None))
+        first = asyncio.create_task(
+            service.page("chat", NATIVE_ID, ident(), before_uuid=None, until=None)
+        )
         await started.wait()
         asyncio.get_running_loop().call_soon(release.set)
-        second = await service.page(other, ident(), before_uuid=None, until=None)
+        second = await service.page("other", other, ident(), before_uuid=None, until=None)
         pages = [await first, second]
     assert [page.status for page in pages] == ["complete", "complete"]
     assert [e.text for page in pages for e in page.events if isinstance(e, TextDone)] == [
@@ -1355,7 +1376,7 @@ async def test_codex_reports_busy_when_the_history_wait_expires(
     monkeypatch.setattr(service, "_read", read)
     monkeypatch.setattr(codex, "HISTORY_WAIT_S", 0)
     async with service._history:
-        page = await service.page(NATIVE_ID, ident(), before_uuid=None, until=None)
+        page = await service.page("chat", NATIVE_ID, ident(), before_uuid=None, until=None)
         assert page.status == "busy"
         read.assert_not_awaited()
 

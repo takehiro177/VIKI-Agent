@@ -87,9 +87,9 @@ _LEFT_OUT = PROVIDER_HOMES | {
 }
 _NESTED = tuple(f"/{path}/" for path in _LEFT_OUT if "/" in path)
 _ORDERS = frozenset(
-    name.casefold()
+    path.rpartition("/")[2].casefold()
     for record in PROVIDERS
-    for name, how in record.instructions.items()
+    for path, how in record.instructions.items()
     if how == "base"
 )
 # Claude Code loads the file that `@docs/rules.md` names in its orders; `\ ` is a space in a path.

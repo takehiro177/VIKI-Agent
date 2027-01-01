@@ -1,4 +1,4 @@
-/** The logos of a row whose chat two agents wrote: the present agent's mark, then the others'.
+/** A chat row shows the current agent’s mark first, then the previous agents’ marks.
  * Decorative, as each mark is: what holds them says it in words. */
 import type { ReactElement } from "react";
 import type { AgentProvider } from "../../protocol";

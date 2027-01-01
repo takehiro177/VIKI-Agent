@@ -965,6 +965,36 @@ test("a recorded question card shows its recorded answers instead of options", (
   expect(container.querySelector(".card-record")?.textContent).toContain("Sending to Claude Code.");
 });
 
+test.each(["codex", "copilot"] as const)(
+  "%s accepts Other on a question without choices",
+  (provider) => {
+    const data = asked({ options: [] });
+    const onAnswer = vi.fn();
+    const { rerender, container } = render(
+      <QuestionCard provider={provider} data={data} onAnswer={onAnswer} />,
+    );
+    expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Other" }));
+    const input = screen.getByRole("textbox", { name: "Other response" });
+    expect(document.activeElement).toBe(input);
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Submit" });
+    expect(send.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "  Here  " } });
+    fireEvent.click(send);
+    expect(onAnswer).toHaveBeenCalledWith("toolu_q", {}, "Here");
+    rerender(
+      <QuestionCard
+        provider={provider}
+        data={data}
+        onAnswer={onAnswer}
+        approval={view({ choice: { kind: "question", answers: {}, response: "Here" } })}
+      />,
+    );
+    expect(container.textContent).toContain("Recorded answer: Other response");
+    expect(container.textContent).not.toMatch(/declin|Here/);
+  },
+);
+
 test("a recorded Other answer is named a reason for declining, and never echoed back", () => {
   const { container } = render(
     <QuestionCard

@@ -60,7 +60,7 @@ _MESSAGES = {
     "draft_conflict": "The draft has been updated. Check the saved content.",
     "draft_already_submitted": "This draft has already been sent. Check the send history.",
     "empty_draft": "There's no draft to send.",
-    "unsupported_attachment": "This attachment is larger than Claude Code can accept.",
+    "unsupported_attachment": "This attachment is larger than the chat's agent accepts.",
     "conflict": "This entry in the send history can't be changed. Check its current state.",
     "context_unavailable": (
         "Couldn't read this conversation for the next agent, so the message wasn't sent. Try again."

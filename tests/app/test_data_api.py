@@ -293,6 +293,23 @@ def test_locations_list_the_assets_folder_only_when_it_exists(tmp_path: Path) ->
     assert items[0]["partial"] is False
 
 
+def test_locations_list_the_apps_own_chat_records_once_there_are_any(tmp_path: Path) -> None:
+    app, *_, data_dir = build(tmp_path)
+    client = TestClient(app, base_url=BASE)
+
+    def listed() -> list[dict[str, object]]:
+        body = client.get("/api/v2/data/locations", headers=AUTH).json()
+        items = next(c for c in body["categories"] if c["id"] == "app_data")["items"]
+        return [item for item in items if item["kind"] == "chats"]
+
+    assert listed() == []
+    records = data_dir / "chats" / "copilot"
+    records.mkdir(parents=True)
+    (records / "one.jsonl").write_bytes(b"\0" * 10)
+    (row,) = listed()
+    assert row == {**row, "path": str(data_dir / "chats"), "bytes": 10, "partial": False}
+
+
 def test_every_route_requires_bearer_and_valid_origin(tmp_path: Path) -> None:
     app, *_ = build(tmp_path)
     client = TestClient(app, base_url=BASE)
@@ -1212,15 +1229,15 @@ def test_locations_share_one_time_budget_over_every_measured_item(
 
     asyncio.run(locations.document())
 
-    # Every vault, plus logs, the Edge profile, scratch, provider home and app assets.
-    shared = data_api.MEASURE_TOTAL_TIMEOUT_S / (len(vaults) + 5)
-    assert budgets == [shared] * (len(vaults) + 5)
+    # Every vault, plus logs, the Edge profile, scratch, chats, provider home and app assets.
+    shared = data_api.MEASURE_TOTAL_TIMEOUT_S / (len(vaults) + 6)
+    assert budgets == [shared] * (len(vaults) + 6)
     assert sum(budgets) <= data_api.MEASURE_TOTAL_TIMEOUT_S
 
     budgets.clear()
     del vaults[1:]
     asyncio.run(locations.document())
-    assert budgets == [min(data_api.MEASURE_TIMEOUT_S, data_api.MEASURE_TOTAL_TIMEOUT_S / 6)] * 6
+    assert budgets == [min(data_api.MEASURE_TIMEOUT_S, data_api.MEASURE_TOTAL_TIMEOUT_S / 7)] * 7
 
 
 def test_late_store_error_returns_each_reset_result_and_continues(

@@ -7,6 +7,7 @@ app; changes take effect on the next launch. Most people can use the defaults.
 |---|---|---|
 | `VIKI_VAULT` | Use a validated vault folder for this launch. | The vault selected in the app, or chat-only mode if none is selected. |
 | `VIKI_CLAUDE_CLI` | Use a specific Claude Code executable. | In a source checkout, the CLI bundled with the installed SDK when it is present; otherwise your own Claude Code installation. |
+| `VIKI_COPILOT_CLI` | Use an absolute path to GitHub Copilot CLI. On Windows, use a `.exe` path. | Find the installed Copilot CLI on the app’s PATH. |
 | `VIKI_CODEX_CLI` | Use an absolute path to the Codex CLI. On Windows, use a `.exe` path. | Find the installed Codex CLI on the app's PATH. |
 | `VIKI_EDGE` | Use a specific Chromium-family browser executable for the browser window. | Windows: Microsoft Edge. macOS/Linux: the first supported Edge, Chrome or Chromium executable found; Linux skips snap and Flatpak launchers. VIKI Agent's own window does not need a browser. |
 | `VIKI_SERVER` | Start this VIKI Agent server executable from VIKI Agent's own window instead of the checkout's. An installed app ignores it and always runs its bundled server. | `uv run viki-agent` in the checkout. |
@@ -31,7 +32,7 @@ export VIKI_DATA_DIR="$HOME/viki-agent-data"
 uv run viki-agent
 ```
 
-VIKI Agent can't start with `VIKI_DATA_DIR` inside a vault, `~/.claude` or `~/.codex`, so keep the
+VIKI Agent can't start with `VIKI_DATA_DIR` inside a vault, `~/.claude`, `~/.codex` or `~/.copilot`, so keep the
 app data folder outside them. A relative `VIKI_DATA_DIR` is resolved from the launch directory.
 
 ## App data location
@@ -118,8 +119,8 @@ VIKI Agent uses the normal Claude Code configuration.
 ### Sessions running at once
 
 **Sessions running at once** in **Settings › Chat** controls how many sessions can run at the
-same time. The default is 30, and you can set any whole number from 1 to 999. Claude Code
-chats, Codex chats, routines and Bots all count. The setting applies to the next chat you
+same time. The default is 30, and you can set any whole number from 1 to 999. All chats,
+routines and Bots count. The setting applies to the next chat you
 start. If you lower it, close enough running sessions to start another. Each running session
 uses its own agent process. The setting is stored as `chat.max_live_sessions` in the app
 settings document. Older versions with a fixed limit of 8 keep the setting without using it.
@@ -261,9 +262,11 @@ chat was never sent, start a new chat.
 
 Settings › Providers flags a version older than the tested range.
 
-**Update all** in **Settings › Providers** updates the Claude Code and Codex installed on this
-computer. It runs `claude update`, then `codex update`, and shows each result. Keep VIKI Agent
-open until it finishes.
+### Chat agent updates
+
+**Update all** in **Settings › Providers** updates installed chat agents one at a time.
+It runs `claude update`, `codex update` and `copilot update` for eligible installs and shows
+each result. Keep VIKI Agent open until it finishes.
 
 - **Package installs:** for a WinGet or Homebrew install, the card shows the command for you to
   run. For an app's own copy, or on macOS and Linux a folder your account cannot write, update it
@@ -272,8 +275,8 @@ open until it finishes.
 - **Source checkout:** **Update all** does not change the Claude Code copy bundled with the SDK.
 - **Network:** each updater contacts its own vendor or your package registry.
 - **Newest release:** while **Check for updates automatically** is on in **Settings › Diagnostics
-  and About**, opening Providers asks the npm registry for the newest Claude Code and Codex
-  releases. VIKI Agent keeps the answer for an hour.
+  and About**, opening Providers asks the npm registry for the newest releases
+  of Claude Code, Codex and GitHub Copilot. VIKI Agent keeps the answer for an hour.
 
 For setup and the source-checkout commands, see [Getting started](getting-started.md). For the
 illustrated overview, see the [guide](index.html).

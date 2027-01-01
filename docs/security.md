@@ -1,14 +1,14 @@
 # Security and privacy
 
 VIKI Agent serves its window from a local loopback address. Ordinary chats can use the
-installed Claude Code or Codex CLI. Claude Code uses its own sign-in or a custom model
+installed Claude Code, Codex or GitHub Copilot CLI. Claude Code uses its own sign-in or a custom model
 connection through VIKI's local gateway. Codex uses a separate sign-in in the app's Codex profile.
 
 > [!IMPORTANT]
 > The CLI you choose can send prompts, tool results and other conversation data to its
 > provider. Review what you send and which files you let its tools read.
 
-VIKI Agent is independent and is not affiliated with or endorsed by Anthropic.
+VIKI Agent is independent of Anthropic, OpenAI and GitHub.
 **Settings › Diagnostics and About** and the **Your data and privacy** topic in **Help** list
 where your data goes. The sections below give the details.
 
@@ -68,7 +68,32 @@ VIKI saves the choice with each ordinary chat. Changing it between turns ends th
 The next send resumes the same thread with the new permissions. Changes already made remain
 in place. Chats saved under the old shared modes reopen with **Ask for approval**.
 
-Selecting **Continue with Codex** or **Continue with Claude Code** leaves your draft unchanged.
+## GitHub Copilot sign-in and project files
+
+In **Settings › Providers › GitHub Copilot**, **Sign in with GitHub** starts `copilot login`.
+Copilot opens the browser and keeps its sign-in in the computer’s credential store by default.
+Copilot in a terminal can share it. Without a sign-in of its own, Copilot uses the GitHub CLI
+(`gh`) sign-in. VIKI Agent has no Copilot sign-out button.
+[GitHub’s authentication guide](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli)
+explains where Copilot keeps credentials.
+
+Copilot sends messages, images, instructions and tool results to GitHub for the selected model.
+In **Auto**, its review model also receives proposed actions. Read the
+[permission modes](using-the-app.md#choose-github-copilot-permissions) before choosing one.
+An approved command runs with your account’s rights. Copilot can write files directly, even
+in a protected or read-only vault. VIKI’s save rules and recovery journal cover the app’s
+own writes.
+
+VIKI Agent gives Copilot a [private settings folder](sessions-and-data.md#conversations-and-local-state).
+Your terminal’s Copilot settings, hooks and servers do not carry over. Check the project’s
+`AGENTS.md`, `.github/copilot-instructions.md`, `.github/instructions` and skills under
+`.github`, `.agents` and `.claude`. Copilot also reads skills from folders above the project.
+If a chat folder or any folder above it contains a file matching `.github/hooks/*.json`,
+VIKI Agent refuses to start Copilot and names the file. That hook could run without asking.
+
+## Changing chat agents
+
+Choosing another agent from the chat menu leaves your draft unchanged.
 Your next **Send** shares the messages of this chat that the other agent has not seen with its
 provider: the whole chat the first time, and what came after its last reply when you go back to
 it. This includes failed and stopped replies, labelled as such, and the titles of work handed to
@@ -412,8 +437,8 @@ or a restored backup) is its trust step, the way trusting a project is.
   starts no chat until you restart.
 - **Changing the policy to Ordinary:** asks you to confirm the same list, `.claude/` and `.mcp.json`
   included. If VIKI Agent detects a change since you opened the trust page, it asks you to
-  read the page again. An existing folder stays read-only for saves in the Vault view. Claude
-  Code and Codex follow their own permissions when working with files.
+  read the page again. An existing folder stays read-only for saves in the Vault view. Chat
+  agents follow their own permissions when working with files.
 
 When you switch a vault to **Ordinary** or trust a project, VIKI Agent rechecks what the page lists as
 present. It compares the contents of readable files up to 1 MiB each at the folder's root
@@ -755,7 +780,7 @@ the card through Claude Code's permissions, as in their other chats.
   (`protocol.ext.allow` or `protocol.allow` set to anything but `never`, `GIT_ALLOW_PROTOCOL`
   naming `ext`); any `gh` command that is not on a read-only list (`gh pr view`, `gh api` with GET
   and no body options, and similar); and a shell command that names the vault's `memory/`,
-  `bot-memory/`, `system/memory/`, any `.claude` folder, an instruction file, the data folder's Bot
+  `bot-memory/`, `system/memory/`, any `.claude` or `.copilot` folder, an instruction file, the data folder's Bot
   memory area, VIKI Agent's data folder or Claude Code's own homes (see the next two items).
   Once a Bot's chat has read web or MCP content, or if VIKI Agent cannot tell, the guard also
   refuses a command that names an `.agents` or `.codex` folder in the vault. Until then, card runs
@@ -817,7 +842,7 @@ the card through Claude Code's permissions, as in their other chats.
   after links and spellings are resolved. The id is the session's own, never read from the path,
   so another session's plan file, a subfolder and any other name stay refused; a tainted Bot and a
   worker chat get no exception, and `~/.claude.json` has no `plans` folder. A worktree's own
-  `.claude`, `.agents` and `.codex` folders and instruction files are not these folders and stay writable. Like the rest of
+  `.claude`, `.agents`, `.codex` and `.copilot` folders and instruction files are not these folders and stay writable. Like the rest of
   the guard, this is a rail: a path built at run time or reached through a link gets past it.
 - **A code card's worktree:** Start on a code card on Kanban makes one worktree, a Bot worktree linked
   to the card. Only a session whose task, check or fix run the window claimed before it started
@@ -1418,7 +1443,7 @@ corresponding window routes still require the window token.
 #### Worker chats
 
 An ordinary Claude Code chat with its own `viki-agent` key can start a Claude Code or Codex
-worker in a ready worktree it made. A Bot, profile chat, Codex chat or worker can't start one.
+worker in a ready worktree it made. Other chats cannot start one with that command.
 Up to 3 workers run at once across all chats. Each worktree gets one worker and each chat
 can start 12 in total.
 
@@ -1930,11 +1955,11 @@ In the two checked modes, VIKI Agent uses the same command and file checks as fo
 Claude Code Bot. It refuses pushes and GitHub changes it recognises, and protects Bot
 memory, your memory records, VIKI Agent's data and Claude Code's settings. After the
 Bot reads web content, the checks also refuse edits to instruction files, `.claude`,
-`.agents` and `.codex` folders and learned memory. In a card run that VIKI Agent started,
+`.agents`, `.codex` and `.copilot` folders and learned memory. In a card run that VIKI Agent started,
 they refuse those edits from the start. A third refusal in one turn cancels the turn.
 
 Commands follow a slightly different rule. A command that names instruction files, a
-`.claude` folder or learned memory in the vault is refused in every chat. A command that
+`.claude` or `.copilot` folder or learned memory in the vault is refused in every chat. A command that
 names an `.agents` or `.codex` folder there is refused only after the Bot reads web
 content, because Codex reads the vault's skills with commands. Until then, a command can
 also change files in those two folders, even in a card run.
@@ -1997,7 +2022,7 @@ Claude Code's effective settings.
   (`<data>`, except `<data>/session-tmp/`), and, once the session or its
   Bot thread has used `WebFetch`, `WebSearch`, an MCP tool, or Claude Code's built-in
   `ListMcpResourcesTool`, `ReadMcpResourceTool` or `ReadMcpResourceDirTool` (which also read MCP server text, without the
-  `mcp__` prefix), also into `system/memory/`, any `.claude`, `.agents` or `.codex` folder or an
+  `mcp__` prefix), also into `system/memory/`, any `.claude`, `.agents`, `.codex` or `.copilot` folder or an
   instruction file. On Windows, VIKI Agent also refuses, in every session, a target whose raw or resolved path carries
   a spelling NTFS would otherwise rewrite on creation (a stream name such as
   `CLAUDE.local.md::$DATA`, or a trailing dot or space such as `CLAUDE.md.`), or whose raw or
@@ -2011,8 +2036,8 @@ Claude Code's effective settings.
   inspect shell commands; the push guard below does.
 - **Card-run fence:** a session with a card run that VIKI Agent started (a task, check, fix or
   routine row of `card_runs`, live or ended, bound at any time: `card_runs.app_card_run`) is
-  refused the places a marked session is refused, `system/memory/`, any `.claude`, `.agents` or
-  `.codex` folder and an instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
+  refused the places a marked session is refused, `system/memory/`, any `.claude`, `.agents`,
+  `.codex` or `.copilot` folder and an instruction file, with its own message (`MSG_CARD_RUN`). Binding alone adds no mark. Taint's message wins
   when both hold, and a Bot's own plan file stays open unless the session is tainted. The write
   fence reads the rows at each write and keeps the answer once it is true, so a run tied to its
   card after its first turn is fenced from its next write; a read that fails refuses the write.
@@ -2382,7 +2407,7 @@ now**. Each check is a request for the release's update file (`latest*.yml`): Gi
 request's IP address and user agent, and counts it as a download of that file. **Download**
 opens the release page in your browser; the app downloads and installs nothing itself. The same
 switch covers a second lookup: opening **Settings › Providers** asks the npm registry for the
-newest Claude Code and Codex releases ([Claude Code updates](configuration.md#claude-code-updates)).
+[newest chat agent releases](configuration.md#chat-agent-updates).
 
 ## Sharing diagnostics and backups
 

@@ -138,9 +138,37 @@ const SPECS: Readonly<
   },
   "chat.default_agent": {
     kind: "enum",
-    allowed: ["claude", "codex"],
+    allowed: ["claude", "codex", "copilot"],
     value: "claude",
     applies: "next_session",
+    personal: false,
+  },
+  "chat.copilot_mode": {
+    kind: "enum",
+    allowed: ["ask", "accept_edits", "auto", "full_access"],
+    value: "ask",
+    applies: "next_session",
+    personal: false,
+  },
+  "chat.copilot_model": {
+    kind: "string",
+    allowed: null,
+    value: null,
+    applies: "next_session",
+    personal: false,
+  },
+  "chat.copilot_effort": {
+    kind: "string",
+    allowed: null,
+    value: null,
+    applies: "next_session",
+    personal: false,
+  },
+  "chat.copilot_unchecked": {
+    kind: "bool",
+    allowed: null,
+    value: false,
+    applies: "now",
     personal: false,
   },
   "chat.codex_mode": {

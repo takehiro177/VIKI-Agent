@@ -75,7 +75,7 @@ The folder you added as a project, as opposed to a worktree of it. A chat there 
 A tool server Claude Code can call during a chat. Turn one on or off from the chat bar's **MCP servers** dialog, or for one Bot in **Bot settings** on the Bots page, then **MCP servers**.
 
 ### Permission mode
-Choose Manual, Accept edits, Auto or Plan for Claude Code. Codex offers Ask for approval, Approve for me and Full access.
+Choose Manual, Accept edits, Auto or Plan for Claude Code. Codex offers Ask for approval, Approve for me and Full access. GitHub Copilot offers Ask, Accept edits, Auto and Full access.
 Set each agent's default in **Settings** › **Chat**. Profile chats keep their profile's mode.
 
 ### Profile
@@ -98,7 +98,7 @@ cards' `owner/<seat>` tag. A routine set to **Only when a card is waiting** skip
 time when no `todo` card waits for its seat. **Not started** on a seat means its conversation has no message yet.
 
 ### Session
-A conversation with Claude Code or Codex. Its turns and tool activity belong to the session
+A conversation with a chat agent. Its turns and tool activity belong to the session
 even when you close its tab.
 
 ### Skill

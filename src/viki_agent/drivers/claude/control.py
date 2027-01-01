@@ -8,8 +8,7 @@ fed by ClaudeTransport, which only ever passes it control frames. This stays fre
 from __future__ import annotations
 
 import asyncio
-import base64
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,15 +23,10 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import HookEvent
 
+from viki_agent.drivers import images
 from viki_agent.drivers.claude import no_tools
 from viki_agent.drivers.claude.transport import ClaudeTransport
-from viki_agent.turn_input import (
-    Attachment,
-    AttachmentUnavailable,
-    TurnInput,
-    TurnInputError,
-    coerce,
-)
+from viki_agent.turn_input import TurnInput, TurnInputError, coerce
 
 # Modes VIKI may start a session in or switch to. Never bypassPermissions or dontAsk.
 # CLI 2.1.259 lists "manual" where older builds said "default"; scripts/capture.py records
@@ -338,7 +332,7 @@ class ClaudeControl:
         self,
         turn: str | TurnInput,
         session_id: str,
-        resolve_attachment: Callable[[Attachment], Awaitable[bytes]] | None = None,
+        resolve_attachment: images.ReadImage | None = None,
         *,
         steer_id: str | None = None,
     ) -> None:
@@ -354,34 +348,13 @@ class ClaudeControl:
             else:
                 await self._client.query(_user_frame(value.text, steer_id), session_id=session_id)
             return
-        if resolve_attachment is None:
-            raise AttachmentUnavailable
-
         # Every block is built before query(), so a refusal here has written nothing to the CLI.
-        content: list[dict[str, Any]] = []
+        content: list[dict[str, Any]] = [
+            {"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}}
+            for kind, data in await images.encoded(value.attachments, resolve_attachment)
+        ]
         if value.text:
-            content.append({"type": "text", "text": value.text})
-        for attachment in value.attachments:
-            try:
-                data = await resolve_attachment(attachment)
-            except Exception as exc:  # never CancelledError: a shutdown stays a cancellation
-                transient = getattr(exc, "code", None) == "busy"
-                raise AttachmentUnavailable(transient=transient) from None
-            if not isinstance(data, bytes) or len(data) != attachment.byte_size:
-                raise AttachmentUnavailable
-            encoded = await asyncio.to_thread(
-                lambda data=data: base64.b64encode(data).decode("ascii")
-            )
-            content.append(
-                {
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": attachment.media_type,
-                        "data": encoded,
-                    },
-                }
-            )
+            content.insert(0, {"type": "text", "text": value.text})
         await self._client.query(_user_frame(content, steer_id), session_id=session_id)
 
     async def interrupt(self) -> None:

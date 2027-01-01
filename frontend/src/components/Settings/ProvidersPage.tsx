@@ -1,4 +1,4 @@
-/** Compare Claude Code and Codex account details and checks above the Git check.
+/** Compare chat agent accounts and checks above the Git check.
  * CLI setup offers copyable commands and a guide. The optional Magpie dashboard starts
  * its own supervised process when opened or used for inference. */
 import { useState } from "react";

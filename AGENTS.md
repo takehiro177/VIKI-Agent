@@ -1,6 +1,6 @@
 # VIKI Agent contributor rules
 
-VIKI Agent runs local Claude Code and Codex chats, Bots and terminals alongside a Markdown
+VIKI Agent runs local chat agents, Bots and terminals alongside a Markdown
 vault. The server lives in `src/viki_agent/`, the React window in `frontend/src/` and the
 Electron host in `desktop/`. Support Windows 11, Apple silicon macOS and desktop Linux with
 glibc 2.28 or later. The requester approves work unless a rule names the Project Owner,
@@ -59,8 +59,11 @@ steps in `CONTRIBUTING.md`. The Project Owner can merge by hand.
 - Design chat features for every provider. Add the table answer, the line in CONTRIBUTING.md
   under "Add a chat provider" and the test in the same pull request. Use `drivers/provider.py` and
   `frontend/src/state/chatAgents.ts` for capabilities. The server asks
-  `ChatProvider` in that provider's `chats.py` for the rest. Keep provider-specific decisions
+  `ChatProvider` for the rest. Keep provider-specific decisions
   inside that provider's folder. A control can claim success only for implemented behavior.
+- Keep `drivers/kit/` free of agent names and chat protocols. `drivers/acp/` knows the Agent
+  Client Protocol and no agent by name. An agent's folder holds its record, its program and its
+  answers. Give each new answer in `Dialect` a default that leaves existing agents unchanged.
 - Test with injected time. Sleep only to poll real OS state in process tests. Guard an expected
   event with at least 30 seconds (`HANG_GUARD_S` or `HANG_GUARD_MS`) and no shorter timeout.
   To check absence, advance time or wait for a sibling event. Keep real work bounds distinct.
@@ -102,6 +105,14 @@ excerpts only to build the run's prompt.
 
 ### Providers and tools
 
+- If reading history would start the agent, keep a private record in `<data>/chats/<id>`.
+  Write each message before sending it. Stop the chat if the record cannot be written.
+- Keep this app's settings for an agent under app data. Never change the user's own settings
+  or fall back to them silently.
+- Outside Auto, an agent that asks before each step must wait for the app's yes before
+  changing anything. Send a yes only on the agent's own pipe. A hook may only hold back
+  or refuse. End the process if a step ran without a yes. Offer a mode only on versions that
+  passed its check.
 - Keep provider credentials in native sign-in. The app may unseal only its own user-entered
   connection keys. Exclude connections and qualified defaults from exports and refuse
   portable imports of qualified defaults. Require explicit model selection for unconfigured
@@ -133,12 +144,12 @@ excerpts only to build the run's prompt.
   before each ask (`code/review_copy.py`, `code/review_folders.py`). Write nothing in the copied
   folder or its `.git`. Let nothing there that an agent takes as settings or orders reach the
   copy as the change left it.
-- An ordinary chat can go on with the other agent and back. Keep it one chat made of parts
+- An ordinary chat can go on with another agent and back. Keep it one chat made of parts
   (`conversations/chat_parts.py`). Send the conversation text that agent has not seen only with
   the next explicit message.
 - No automatic process respawns or turn retries. Preserve WebSocket reconnection. A Kanban
   retry or Ops delivery is a fresh start and must respect an owner's Stop.
-- Never install Claude Code or Codex. Update them only on **Update all**, one at a time
+- Never install chat agents. Update them only on **Update all**, one at a time
   in Jobs via the installed updaters.
   Skip the SDK copy. Never run a package manager, stop another process to free a file or log
   updater output. Keep npm version lookups in `app/cli_updates.py` behind `updates.check`.

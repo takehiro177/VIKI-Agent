@@ -54,6 +54,11 @@ export const catalog = defineCatalog({
     "onboarding.guide.codex.account.title": "Sign in to Codex",
     "onboarding.guide.codex.account.body":
       "Sign in with ChatGPT for VIKI Agent. Choose Codex beside the message box when you start a chat.",
+    "onboarding.guide.copilot.title": "Install GitHub Copilot CLI",
+    "onboarding.guide.copilot.body": "Use GitHub Copilot CLI version 1.0.127 or later.",
+    "onboarding.guide.copilot.account.title": "Sign in to GitHub Copilot",
+    "onboarding.guide.copilot.account.body":
+      "Copilot opens your browser for sign-in. It can also use your GitHub CLI (gh) sign-in. Choose GitHub Copilot beside the message box to start a chat.",
     "onboarding.guide.vault.title": "Create or open a vault",
     "onboarding.guide.vault.body":
       "A vault is a folder of Markdown notes that you and VIKI share. Notes, Bots, Kanban and the persona need one. Without one, chats still run in a shared temporary folder.",

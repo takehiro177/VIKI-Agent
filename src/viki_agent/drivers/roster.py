@@ -9,6 +9,7 @@ from typing import assert_never
 
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.codex.record import CODEX
+from viki_agent.drivers.copilot.record import COPILOT
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider, Provider
 
 
@@ -18,6 +19,8 @@ def provider(agent: AgentProvider) -> Provider:
             return CLAUDE
         case "codex":
             return CODEX
+        case "copilot":
+            return COPILOT
         case _:
             assert_never(agent)
 
@@ -39,6 +42,19 @@ _GEMINI_INSTRUCTION = "gemini.md"
 
 
 def instruction_names() -> frozenset[str]:
-    return frozenset(name.casefold() for record in PROVIDERS for name in record.instructions) | {
-        _GEMINI_INSTRUCTION
-    }
+    """The names, without their folders, of every agent's instruction files."""
+    return frozenset(
+        path.rpartition("/")[2].casefold() for record in PROVIDERS for path in record.instructions
+    ) | {_GEMINI_INSTRUCTION}
+
+
+_AGENT_PLACES = PROVIDER_HOMES | {
+    path.casefold() for record in PROVIDERS for path in record.project_paths
+}
+
+
+def agent_place(relative: str) -> bool:
+    """Whether a path in a project, with `/` between its parts, is or lies in a place where an
+    agent finds settings, hooks, servers or skills."""
+    name = f"/{relative.casefold()}/"
+    return any(f"/{place}/" in name for place in _AGENT_PLACES)

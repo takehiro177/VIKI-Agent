@@ -10,7 +10,7 @@ import type { Attachment, UnavailableAttachment } from "./turnInput";
 
 export const PROTOCOL_VERSION = 2;
 
-export type AgentProvider = "claude" | "codex";
+export type AgentProvider = "claude" | "codex" | "copilot";
 
 export interface Command {
   name: string;

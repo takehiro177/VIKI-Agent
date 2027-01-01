@@ -84,7 +84,7 @@ Checks and previews run with your permissions. You can ship even if these checks
 **⋯ More** has **Open terminal**, **Copy path** and **Remove worktree…**.
 
 ## New worktree
-For a new Claude Code or Codex chat, choose a trusted project under **Work in**. The first **Send** creates a worktree named `chat-…` on a new `viki/chat-…` branch from the last commit in the project's local checkout. You can change the selection while drafting without creating anything. If VIKI cannot confirm the worktree, select **Send** again to check for it or start a new session.
+For a new chat, choose a trusted project under **Work in**. The first **Send** creates a worktree named `chat-…` on a new `viki/chat-…` branch from the last commit in the project's local checkout. You can change the selection while drafting without creating anything. If VIKI cannot confirm the worktree, select **Send** again to check for it or start a new session.
 
 To name the worktree, choose another starting point or work across projects, select **New worktree** in **Projects** or on a project's page.
 - **Project**, and **Name**: lowercase letters, numbers and `.` `_` `-`, up to 64 characters.

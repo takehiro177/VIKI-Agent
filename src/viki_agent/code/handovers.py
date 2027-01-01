@@ -74,6 +74,7 @@ _REFUSALS = {
     "not_allowed": "not_allowed",
     "plan_mode": "plan_mode",
     "agent_unavailable": "agent_not_ready",
+    "worker_unsupported": "cannot_take",
     "worker_mode_changed": "mode_changed",
     "workers_full": "full",
     "workers_used_up": "used_up",

@@ -17,6 +17,7 @@ const CREDENTIALS_JSON = "." + "credentials" + ".json";
 const WRITE_SET_MEMBERS = [
   ".claude",
   ".codex",
+  ".copilot",
   ".git",
   ".viki",
   "credentials",
@@ -30,6 +31,7 @@ const WRITE_SET_MEMBERS = [
   "agents.override.md",
   "claude.md",
   "claude.local.md",
+  "copilot-instructions.md",
   "gemini.md",
   ".viki-stage-x",
   ".viki-backup-x",

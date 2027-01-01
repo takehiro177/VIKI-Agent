@@ -25,7 +25,7 @@ const validRef = (value: unknown): value is string =>
 // would. EXCLUDED_DIRS/PRIVATE_NAMES/WRITE_ONLY_NAMES/STAGE_PREFIX/BACKUP_PREFIX below name the
 // same sets as src/viki_agent/vaults/vault.py, compared with toLowerCase(), which does not fold `ſ` the way Python's
 // casefold() does; the server may still refuse a few exotic spellings this mirror would pass.
-const EXCLUDED_DIRS = new Set([".claude", ".codex", ".git", ".viki"]);
+const EXCLUDED_DIRS = new Set([".claude", ".codex", ".copilot", ".git", ".viki"]);
 const PRIVATE_NAMES = new Set([
   "credentials",
   "credentials.json",
@@ -37,7 +37,9 @@ const PRIVATE_NAMES = new Set([
 const GEMINI_INSTRUCTION = "gemini.md";
 const WRITE_ONLY_NAMES = new Set([
   ...CHAT_AGENTS.flatMap((agent) =>
-    CHAT_CAPABILITIES[agent].instructions.map((name) => name.toLowerCase()),
+    CHAT_CAPABILITIES[agent].instructions.map((path) =>
+      path.slice(path.lastIndexOf("/") + 1).toLowerCase(),
+    ),
   ),
   GEMINI_INSTRUCTION,
 ]);
