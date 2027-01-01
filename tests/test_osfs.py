@@ -542,10 +542,9 @@ def test_long_path_lists_and_stats_a_300_character_path(tmp_path: Path) -> None:
     """A path past MAX_PATH lists and stats through `long_path`; with long paths off (the
     Windows default) the plain spelling of the same path does not."""
     folders = [tmp_path]
-    while osfs.path_units(folders[-1]) < 280:
+    while osfs.path_units(folders[-1] / "note.md") < 300:
         folders.append(folders[-1] / ("d" * 60))
     note = folders[-1] / "note.md"
-    assert osfs.path_units(note) >= 300
     for folder in folders[1:]:
         os.mkdir(osfs.long_path(folder))
     try:
