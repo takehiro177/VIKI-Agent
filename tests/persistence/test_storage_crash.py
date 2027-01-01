@@ -159,7 +159,7 @@ service = CommandService(state, Path(sys.argv[1]).parent / 'vault', owner=sys.ar
 value = CommandInput(sys.argv[4], sys.argv[5], sys.argv[6], 1)
 phase, boundary = sys.argv[7:9]
 if phase != 'accept':
-    service.accept(value)
+    service.accept(value, agent="claude")
 if phase == 'finish':
     service.mark_dispatching(value.command_id)
 original_connect = sqlite3.connect
@@ -174,7 +174,7 @@ class Connection(sqlite3.Connection):
         return result
 sqlite3.connect = lambda *a, **kw: original_connect(*a, factory=Connection, **kw)
 if phase == 'accept':
-    service.accept(value)
+    service.accept(value, agent="claude")
 elif phase == 'intent':
     service.mark_dispatching(value.command_id)
 else:
@@ -1134,7 +1134,10 @@ def test_command_acceptance_and_intent_survive_real_process_death(
     else:
         command = service.get(cid)
         assert command.state == "unknown" and command.text == text
-        assert service.accept(CommandInput(cid, sid, generation, 1)) == (command, False)
+        assert service.accept(CommandInput(cid, sid, generation, 1), agent="claude") == (
+            command,
+            False,
+        )
         durable = (
             "unknown"
             if phase == "finish" and boundary == "commit"

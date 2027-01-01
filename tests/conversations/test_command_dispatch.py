@@ -726,7 +726,7 @@ def test_attachment_refusal_reasons_are_recorded(tmp_path: Path, reason: str) ->
     state = AppState(tmp_path / "data" / "state.json", Prefs())
     DraftService(state, tmp_path / "vault").save(SID, 0, "synthetic")
     service = CommandService(state, tmp_path / "vault", owner=OWNER)
-    service.accept(CommandInput(CID, SID, GEN, 1))
+    service.accept(CommandInput(CID, SID, GEN, 1), agent="claude")
     service.mark_dispatching(CID)
     finished = service.finish(CID, "not_dispatched", reason)
     assert (finished.state, finished.reason) == ("not_dispatched", reason)

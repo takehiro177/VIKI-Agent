@@ -227,6 +227,10 @@ class CodexRPC:
     def pid(self) -> int | None:
         return self._child.pid if self._child is not None else None
 
+    def listen(self, on_notification: Notification) -> None:
+        """Hear Codex from here on, and not what it said while it started."""
+        self._on_notification = on_notification
+
     async def open(self) -> None:
         async with self._spawn_lock:
             if self._child is not None or self._closing:

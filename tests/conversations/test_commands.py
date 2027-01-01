@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any, cast, get_args
 
@@ -59,7 +60,7 @@ def drafts(tmp_path: Path) -> DraftService:
 def test_acceptance_copies_encrypted_draft_without_changing_editor_or_session(
     service: CommandService, tmp_path: Path
 ) -> None:
-    record, created = service.accept(INPUT)
+    record, created = service.accept(INPUT, agent="claude")
     assert created and record.state == "accepted" and record.text == SECRET
     assert record.bytes == len(SECRET.encode()) and record.draft_revision == 1
     assert record.created_at == record.updated_at and record.created_at.endswith("Z")
@@ -78,13 +79,13 @@ def test_acceptance_copies_encrypted_draft_without_changing_editor_or_session(
 def test_duplicate_and_lookup_recover_immutable_copy_after_draft_clear(
     service: CommandService, tmp_path: Path
 ) -> None:
-    original, _ = service.accept(INPUT)
+    original, _ = service.accept(INPUT, agent="claude")
     drafts(tmp_path).save(SID, 1, "")
-    assert service.accept(INPUT) == (original, False)
+    assert service.accept(INPUT, agent="claude") == (original, False)
     assert service.lookup(INPUT) == original
     assert service.get(CID) == original
     with pytest.raises(CommandConflict):
-        service.accept(dataclasses.replace(INPUT, draft_revision=2))
+        service.accept(dataclasses.replace(INPUT, draft_revision=2), agent="claude")
     with pytest.raises(CommandConflict):
         service.lookup(dataclasses.replace(INPUT, session_id=OTHER))
     assert service.lookup(dataclasses.replace(INPUT, command_id=OTHER)) is None
@@ -119,7 +120,7 @@ def test_attachment_command_snapshots_input_and_keeps_the_asset_referenced(
     editor = drafts(tmp_path)
     saved = editor.save(SID, 1, TurnInput("", (attachment,)))
     value = CommandInput(OTHER, SID, GEN, saved.revision)
-    record, created = service.accept(value)
+    record, created = service.accept(value, agent="claude")
     assert created and record.text == "" and record.bytes == 0
     assert record.attachments == (attachment,)
     # Editing the draft through the legacy text API drops its draft ref only. The admitted
@@ -179,7 +180,7 @@ def test_submission_refuses_an_attachment_that_is_not_stored_locally(
             connection.execute("DELETE FROM assets")  # The store never enables foreign keys.
         connection.commit()
     with pytest.raises(CommandError) as failure:
-        service.accept(dataclasses.replace(INPUT, draft_revision=saved.revision))
+        service.accept(dataclasses.replace(INPUT, draft_revision=saved.revision), agent="claude")
     assert failure.value.code == "attachment_unavailable"
     assert _query(service, "SELECT count(*) FROM commands") == [(0,)]
     assert _query(service, "SELECT owner_kind,asset_id FROM asset_refs") == [("draft", ASSET)]
@@ -193,7 +194,7 @@ def test_submission_refuses_an_attachment_over_the_claude_envelope(
     image = _put_image(service, byte_size, width)
     saved = drafts(tmp_path).save(SID, 1, TurnInput("", (image,)))
     with pytest.raises(CommandError) as failure:
-        service.accept(dataclasses.replace(INPUT, draft_revision=saved.revision))
+        service.accept(dataclasses.replace(INPUT, draft_revision=saved.revision), agent="claude")
     assert failure.value.code == "unsupported_attachment"
     assert _query(service, "SELECT count(*) FROM commands") == [(0,)]
     assert _query(service, "SELECT owner_kind FROM asset_refs") == [("draft",)]
@@ -203,7 +204,7 @@ def test_submission_refuses_an_attachment_over_the_claude_envelope(
 def test_restart_projects_nonterminal_old_owner_as_unknown_without_writing(
     service: CommandService, tmp_path: Path, state: str
 ) -> None:
-    original, _ = service.accept(INPUT)
+    original, _ = service.accept(INPUT, agent="claude")
     if state == "dispatching":
         original = service.mark_dispatching(CID)
     elif state in {"unknown", "not_dispatched"}:
@@ -219,7 +220,7 @@ def test_restart_projects_nonterminal_old_owner_as_unknown_without_writing(
     else:
         assert recovered == original
     assert reopened.list().commands[0].state == recovered.state
-    assert reopened.accept(INPUT) == (recovered, False)
+    assert reopened.accept(INPUT, agent="claude") == (recovered, False)
     assert service._store.path.read_bytes() == before
     with pytest.raises(CommandConflict):
         reopened.mark_dispatching(CID)
@@ -228,7 +229,7 @@ def test_restart_projects_nonterminal_old_owner_as_unknown_without_writing(
 
 
 def test_dispatch_claim_is_once_and_terminal_receipt_is_immutable(service: CommandService) -> None:
-    service.accept(INPUT)
+    service.accept(INPUT, agent="claude")
     assert service.mark_dispatching(CID).state == "dispatching"
     with pytest.raises(CommandConflict):
         service.mark_dispatching(CID)
@@ -238,12 +239,12 @@ def test_dispatch_claim_is_once_and_terminal_receipt_is_immutable(service: Comma
         service.finish(CID, "not_dispatched", "send_failed")
     with pytest.raises(CommandConflict):
         service.mark_dispatching(CID)
-    assert service.accept(INPUT) == (final, False)
+    assert service.accept(INPUT, agent="claude") == (final, False)
 
 
 @pytest.mark.parametrize("claimed", [False, True])
 def test_proven_no_call_can_finish_not_dispatched(service: CommandService, claimed: bool) -> None:
-    service.accept(INPUT)
+    service.accept(INPUT, agent="claude")
     if claimed:
         service.mark_dispatching(CID)
     assert service.finish(CID, "not_dispatched", "runtime_changed").state == "not_dispatched"
@@ -265,7 +266,7 @@ def test_lookup_and_accept_validate_even_without_an_actor(
     service: CommandService, field: str, value: Any
 ) -> None:
     bad = dataclasses.replace(INPUT, **{field: value})
-    for call in (service.lookup, service.accept):
+    for call in (service.lookup, partial(service.accept, agent="claude")):
         with pytest.raises(CommandError) as failure:
             call(bad)
         assert failure.value.code == "invalid_command"
@@ -280,11 +281,11 @@ def test_scope_and_missing_draft_and_revision_are_explicit(
         dataclasses.replace(INPUT, draft_revision=2),
     ):
         with pytest.raises(CommandError) as failure:
-            service.accept(value)
+            service.accept(value, agent="claude")
         assert failure.value.code == "draft_conflict"
     drafts(tmp_path).save(SID, 1, "")
     with pytest.raises(CommandError) as failure:
-        service.accept(dataclasses.replace(INPUT, draft_revision=2))
+        service.accept(dataclasses.replace(INPUT, draft_revision=2), agent="claude")
     assert failure.value.code == "empty_draft"
     with pytest.raises(CommandError) as missing:
         service.get(CID)
@@ -301,7 +302,7 @@ def test_two_clients_race_to_one_acceptance_and_one_dispatch_claim(service: Comm
     def accept():
         barrier.wait()
         try:
-            return service.accept(INPUT)
+            return service.accept(INPUT, agent="claude")
         except CommandError as exc:
             return exc
 
@@ -309,7 +310,7 @@ def test_two_clients_race_to_one_acceptance_and_one_dispatch_claim(service: Comm
         outcomes = [future.result() for future in (pool.submit(accept), pool.submit(accept))]
     assert sum(isinstance(value, tuple) and value[1] for value in outcomes) == 1
     assert all(not isinstance(value, CommandError) or value.code == "busy" for value in outcomes)
-    assert service.accept(INPUT)[1] is False
+    assert service.accept(INPUT, agent="claude")[1] is False
     barrier.reset()
 
     def claim():
@@ -343,7 +344,7 @@ def test_failed_acceptance_publishes_no_receipt_and_preserves_draft(
     with monkeypatch.context() as patch:
         patch.setattr(sqlite3, "connect", lambda *a, **kw: original(*a, factory=Connection, **kw))
         with pytest.raises(CommandError) as failure:
-            service.accept(INPUT)
+            service.accept(INPUT, agent="claude")
         assert failure.value.code == "unavailable" and "synthetic" not in str(failure.value)
     assert service.lookup(INPUT) is None and drafts(tmp_path).get(SID).text == SECRET
 
@@ -352,7 +353,7 @@ def test_failed_acceptance_publishes_no_receipt_and_preserves_draft(
 def test_failed_transition_commit_preserves_last_durable_state(
     service: CommandService, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
-    original_record, _ = service.accept(INPUT)
+    original_record, _ = service.accept(INPUT, agent="claude")
     original = sqlite3.connect
 
     class Connection(sqlite3.Connection):
@@ -383,7 +384,7 @@ def test_protection_failure_has_no_plaintext_fallback_or_command(
     with monkeypatch.context() as patch:
         patch.setattr(protection, helper, fail)
         with pytest.raises(CommandError) as failure:
-            service.accept(INPUT)
+            service.accept(INPUT, agent="claude")
         assert failure.value.code == "protection"
     assert service.lookup(INPUT) is None
 
@@ -391,9 +392,9 @@ def test_protection_failure_has_no_plaintext_fallback_or_command(
 def test_list_is_metadata_only_and_paginated(
     service: CommandService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    service.accept(INPUT)
+    service.accept(INPUT, agent="claude")
     drafts(tmp_path).save(SID, 1, "second metadata")
-    service.accept(dataclasses.replace(INPUT, command_id=OTHER, draft_revision=2))
+    service.accept(dataclasses.replace(INPUT, command_id=OTHER, draft_revision=2), agent="claude")
     monkeypatch.setattr(
         protection, "unprotect", lambda *a, **kw: pytest.fail("list decrypted text")
     )
@@ -415,7 +416,7 @@ def test_recent_pages_newest_first_without_a_gap_or_a_repeat(
         sid = f"00000000-0000-4000-8000-{n + 100:012x}"
         drafts(tmp_path).save(sid, 0, f"message {revision}")
         monkeypatch.setattr(commands, "_now", lambda s=second: f"2026-10-01T00:00:0{s}.000Z")
-        service.accept(CommandInput(ids[-1], sid, GEN, 1))
+        service.accept(CommandInput(ids[-1], sid, GEN, 1), agent="claude")
 
     first = service.recent(limit=2)
     assert [row.command_id for row in first.commands] == [ids[3], ids[2]]
@@ -434,12 +435,14 @@ def test_quota_refuses_without_eviction_and_duplicates_still_recover(
     service: CommandService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quota: str
 ) -> None:
     monkeypatch.setattr(commands, quota, 1 if quota == "MAX_COMMANDS" else len(SECRET.encode()))
-    first, _ = service.accept(INPUT)
+    first, _ = service.accept(INPUT, agent="claude")
     drafts(tmp_path).save(SID, 1, "quota followup")
     with pytest.raises(CommandError) as failure:
-        service.accept(dataclasses.replace(INPUT, command_id=OTHER, draft_revision=2))
+        service.accept(
+            dataclasses.replace(INPUT, command_id=OTHER, draft_revision=2), agent="claude"
+        )
     assert failure.value.code == "capacity"
-    assert service.accept(INPUT) == (first, False)
+    assert service.accept(INPUT, agent="claude") == (first, False)
     assert len(service.list().commands) == 1
 
 
@@ -449,7 +452,7 @@ def test_quota_refuses_without_eviction_and_duplicates_still_recover(
 def test_tampered_identity_or_ciphertext_is_never_recovered(
     service: CommandService, column: str, value: Any
 ) -> None:
-    service.accept(INPUT)
+    service.accept(INPUT, agent="claude")
     with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
         connection.execute(f"UPDATE commands SET {column}=?", (value,))
         connection.commit()
@@ -461,7 +464,7 @@ def test_tampered_identity_or_ciphertext_is_never_recovered(
 def test_exact_plaintext_limit_and_cipher_context(service: CommandService, tmp_path: Path) -> None:
     text = "x" * (1 << 20)
     drafts(tmp_path).save(SID, 1, text)
-    record, _ = service.accept(dataclasses.replace(INPUT, draft_revision=2))
+    record, _ = service.accept(dataclasses.replace(INPUT, draft_revision=2), agent="claude")
     assert record.text == text and record.bytes == 1 << 20
     with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
         cipher = connection.execute("SELECT body FROM commands").fetchone()[0]
@@ -493,7 +496,7 @@ def test_acceptance_holds_the_draft_revision_until_submitted_copy_commits(
 
     monkeypatch.setattr(protection, "protect", held)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(service.accept, INPUT)
+        future = pool.submit(service.accept, INPUT, agent="claude")
         try:
             assert entered.wait(0.05)
             with pytest.raises(Exception) as busy:
@@ -523,20 +526,20 @@ def test_response_decryption_failure_after_commit_still_has_recoverable_submissi
     with monkeypatch.context() as patch:
         patch.setattr(protection, "unprotect", fail_receipt)
         with pytest.raises(CommandError) as failure:
-            service.accept(INPUT)
+            service.accept(INPUT, agent="claude")
         assert failure.value.code == "protection"
     receipt = service.get(CID)
     assert receipt.state == "accepted" and receipt.text == SECRET
-    assert service.accept(INPUT) == (receipt, False)
+    assert service.accept(INPUT, agent="claude") == (receipt, False)
 
 
 def test_ciphertext_from_another_command_cannot_replace_submitted_copy(
     service: CommandService,
     tmp_path: Path,
 ) -> None:
-    service.accept(INPUT)
+    service.accept(INPUT, agent="claude")
     drafts(tmp_path).save(SID, 1, "second ciphertext")
-    service.accept(dataclasses.replace(INPUT, command_id=OTHER, draft_revision=2))
+    service.accept(dataclasses.replace(INPUT, command_id=OTHER, draft_revision=2), agent="claude")
     with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
         cipher = connection.execute(
             "SELECT body FROM commands WHERE command_id=?", (OTHER,)
@@ -552,7 +555,7 @@ def test_ciphertext_from_another_command_cannot_replace_submitted_copy(
 def test_decrypted_length_and_utf8_are_checked(
     service: CommandService, monkeypatch: pytest.MonkeyPatch, plaintext: bytes
 ) -> None:
-    service.accept(INPUT)
+    service.accept(INPUT, agent="claude")
     monkeypatch.setattr(protection, "unprotect", lambda *a, **kw: plaintext)
     with pytest.raises(CommandError) as failure:
         service.get(CID)
@@ -568,11 +571,14 @@ def test_a_command_accepted_from_a_format_3_draft_keeps_its_excerpts(
 ) -> None:
     saved = drafts(tmp_path).save(SID, 1, "quote this", parts=(PART,))
     value = dataclasses.replace(INPUT, draft_revision=saved.revision)
-    record, created = service.accept(value)
+    record, created = service.accept(value, agent="claude")
     assert created and record.text == "quote this" and record.parts == (PART,)
     assert record.turn_input == TurnInput("quote this", (), (PART,))
     assert _query(service, "SELECT format FROM commands") == [(3,)]
-    assert service.accept(value) == (record, False)  # The stored v3 body decodes on replay.
+    assert service.accept(value, agent="claude") == (
+        record,
+        False,
+    )  # The stored v3 body decodes on replay.
     reopened = CommandService(
         AppState(tmp_path / "data" / "state.json", Prefs()), tmp_path / "vault", owner=OWNER
     )
@@ -584,7 +590,7 @@ def test_the_v3_submitted_context_binds_the_format_digit(
 ) -> None:
     saved = drafts(tmp_path).save(SID, 1, "quote this", parts=(PART,))
     value = dataclasses.replace(INPUT, draft_revision=saved.revision)
-    service.accept(value)
+    service.accept(value, agent="claude")
     body = _query(service, "SELECT body FROM commands")[0][0]
     context = (
         f"VIKI submitted turn v3\0{service._scope}\0{CID}\0{SID}\0{SID}\0{GEN}\0{saved.revision}"
@@ -647,7 +653,7 @@ def test_queue_claimed_command_row_still_reads(service: CommandService) -> None:
 
 
 def test_a_text_only_command_keeps_the_released_format_1_body(service: CommandService) -> None:
-    record, _ = service.accept(INPUT)
+    record, _ = service.accept(INPUT, agent="claude")
     stored_format, body = _query(service, "SELECT format,body FROM commands")[0]
     assert stored_format == 1 and record.parts == ()
     context = (
@@ -714,7 +720,7 @@ async def test_a_message_that_ends_while_it_is_read_is_not_told_as_unknown(
 ) -> None:
     """Its row said `dispatching`, and the runner had let go of it before it could answer."""
     runner = CommandRunner(service, cast(Any, None))
-    service.accept(INPUT)
+    service.accept(INPUT, agent="claude")
     service.mark_dispatching(CID)
 
     async def told() -> tuple[str, str]:
@@ -763,7 +769,7 @@ def test_uncertain_lists_earlier_launches_unknown_sends_only(
         sid = f"00000000-0000-4000-8000-{n:012x}"
         ids[name] = f"00000000-0000-4000-8000-{n + 100:012x}"
         drafts(tmp_path).save(sid, 0, name)
-        service.accept(CommandInput(ids[name], sid, GEN, 1))
+        service.accept(CommandInput(ids[name], sid, GEN, 1), agent="claude")
         owner, state, reason, updated = shapes[name]
         with contextlib.closing(sqlite3.connect(service._store.path)) as connection:
             connection.execute(
@@ -812,7 +818,7 @@ def _send_finished(
     model, and the editor clears."""
     saved = editor.save(session_id, editor.get(session_id).revision, text)
     value = CommandInput(str(uuid.uuid4()), session_id, GEN, saved.revision)
-    service.accept(value)
+    service.accept(value, agent="claude")
     service.mark_dispatching(value.command_id)
     service.finish(value.command_id, "unknown", "native_unconfirmed")
     editor.save(session_id, saved.revision, "")
@@ -875,7 +881,7 @@ def test_a_full_send_history_frees_an_earlier_launch_s_older_send_and_sends(
         "WHERE n.session_id=c.session_id AND n.draft_revision>c.draft_revision)",
     ) == [(chats + 1,)]
     # A window still open from the earlier launch re-posts its send: the same receipt.
-    record, created = later.accept(kept)
+    record, created = later.accept(kept, agent="claude")
     assert not created and record.text == "first message"
 
 
@@ -891,13 +897,13 @@ def test_a_full_history_of_one_send_a_chat_refuses_with_the_remedy_that_works(
     saved = editor.save(OTHER, 0, "hello again")
     value = CommandInput(CID, OTHER, GEN, saved.revision)
     with pytest.raises(CommandError) as refusal:
-        later.accept(value)
+        later.accept(value, agent="claude")
 
     # Each chat keeps its newest send, so nothing can be freed and nothing was deleted.
     assert refusal.value.code == "capacity" and refusal.value.message == FULL
     assert _send_ids(later) == before
     later._store.delete_scope_rows("commands", later._scope, LATER)
-    record, created = later.accept(value)
+    record, created = later.accept(value, agent="claude")
     assert created and record.text == "hello again"
 
 
@@ -915,9 +921,9 @@ def test_reclaim_keeps_each_chat_s_newest_send_and_a_reopened_window_never_sends
 
     assert _send_ids(later) == {newer.command_id, other_chat.command_id, sent.command_id}
     # The kept newest send answers its receipt; the reclaimed one is never sent again.
-    assert later.accept(newer)[1] is False
+    assert later.accept(newer, agent="claude")[1] is False
     with pytest.raises(CommandError) as again:
-        later.accept(older)
+        later.accept(older, agent="claude")
     assert again.value.code == "draft_conflict"
     assert _send_ids(later) == {newer.command_id, other_chat.command_id, sent.command_id}
 
@@ -939,7 +945,7 @@ def test_reclaim_skips_a_bot_thread_member_s_sends_and_a_send_with_an_attachment
     editor, later = _launch(tmp_path, LATER)
     saved = editor.save(OTHER, 0, "five")
     with pytest.raises(CommandError) as refusal:
-        later.accept(CommandInput(CID, OTHER, GEN, saved.revision))
+        later.accept(CommandInput(CID, OTHER, GEN, saved.revision), agent="claude")
 
     assert refusal.value.code == "capacity" and refusal.value.message == FULL
     assert _send_ids(later) == before
@@ -961,7 +967,7 @@ def test_a_busy_reclaim_keeps_the_capacity_answer_and_logs_once(
     saved = editor.save(OTHER, 0, "two")
     for command_id in (CID, OTHER):
         with pytest.raises(CommandError) as refusal:
-            later.accept(CommandInput(command_id, OTHER, GEN, saved.revision))
+            later.accept(CommandInput(command_id, OTHER, GEN, saved.revision), agent="claude")
         assert refusal.value.code == "capacity" and refusal.value.message == FULL
     assert [
         record.getMessage() for record in caplog.records if record.name == commands.__name__
@@ -982,3 +988,21 @@ def test_the_destination_sets_the_image_limits(
         service.accept(value, agent="codex")
     assert failure.value.code == "unsupported_attachment"
     assert service.accept(value, agent="claude")[1]
+
+
+async def test_a_message_is_held_to_the_limits_of_the_chats_own_agent(
+    service: CommandService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from viki_agent.drivers import roster
+    from viki_agent.drivers.provider import ImageLimits
+
+    limits = ImageLimits(max_file_bytes=3, max_turn_bytes=6, max_dimension=1)
+    monkeypatch.setattr(roster, "CODEX", dataclasses.replace(roster.CODEX, image_limits=limits))
+    saved = drafts(tmp_path).save(SID, 1, TurnInput("", (_put_image(service),)))
+    value = dataclasses.replace(INPUT, draft_revision=saved.revision)
+    actor = _RefusingActor("excerpt_stale")
+    monkeypatch.setattr(actor, "provider", "codex")
+    with pytest.raises(CommandError) as failure:
+        await CommandRunner(service, cast(Any, _Manager(actor))).submit(value)
+    assert failure.value.code == "unsupported_attachment"
+    assert _query(service, "SELECT count(*) FROM commands") == [(0,)]

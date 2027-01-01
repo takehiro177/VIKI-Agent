@@ -6,7 +6,8 @@ import dataclasses
 import json
 import re
 from pathlib import Path
-from typing import Literal, get_args, get_origin, get_type_hints
+from types import NoneType, UnionType
+from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 from viki_agent import events, session
 from viki_agent.automation import tasks
@@ -129,19 +130,25 @@ def _ts_literal_fields() -> dict[str, dict[str, set[str]]]:
     for name, parent, body in _TS_INTERFACE.findall(PROTOCOL):
         fields = {}
         for field_name, field_type in re.findall(r"^\s*(\w+)\??: ([^;]+);", body, flags=re.M):
-            if '"' in field_type:
-                fields[field_name] = _ts_literals(field_type)
-            elif field_type.strip() in aliases:
-                fields[field_name] = aliases[field_type.strip()]
+            kind = field_type.strip().removesuffix(" | null")
+            if '"' in kind:
+                fields[field_name] = _ts_literals(kind)
+            elif kind in aliases:
+                fields[field_name] = aliases[kind]
         found[name] = found[parent] | fields if parent else fields
     return found
 
 
 def _py_literal_fields(cls: type) -> dict[str, set[str]]:
-    hints = get_type_hints(cls)
-    return {
-        name: set(get_args(hint)) for name, hint in hints.items() if get_origin(hint) is Literal
-    }
+    """Per class, the fields typed as string literals, also those that may be None."""
+    found = {}
+    for name, hint in get_type_hints(cls).items():
+        kinds: list[Any] = [hint]
+        if get_origin(hint) is UnionType:
+            kinds = [kind for kind in get_args(hint) if kind is not NoneType]
+        if len(kinds) == 1 and get_origin(kinds[0]) is Literal:
+            found[name] = set(get_args(kinds[0]))
+    return found
 
 
 def test_literal_unions_match() -> None:

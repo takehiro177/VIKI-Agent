@@ -45,6 +45,7 @@ class Script:
     fast_callback: bool = False
     usage: dict[str, Any] | None = None
     usage_changed: bool = False
+    told_at_start: bool = False
     changed_during_models: bool = False
     usage_entered: asyncio.Event | None = None
     usage_resume: asyncio.Event | None = None
@@ -83,10 +84,15 @@ class FakeRPC:
         self.closed = asyncio.Event()
         self.calls: list[tuple[str, dict[str, Any] | None]] = []
 
+    def listen(self, on_notification: Callable[[str, dict[str, Any]], None]) -> None:
+        self.notification = on_notification
+
     async def open(self) -> None:
         if self.script.refusal is not None:
             raise CodexRPCError(self.script.refusal)
         self.active = True
+        if self.script.told_at_start and self.notification is not None:
+            self.notification("account/updated", {"authMode": "chatgpt", "planType": "plus"})
 
     async def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self.calls.append((method, params))
@@ -616,6 +622,18 @@ async def test_a_usage_check_can_invalidate_an_offer(
         script.signed_in = False
     await codex.limits()
     assert ready.state == "ready" and codex.known is None
+
+
+async def test_what_codex_reports_while_it_starts_is_no_change(
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
+) -> None:
+    script, codex, _ = client
+    script.signed_in = script.told_at_start = True
+    script.usage = {"rateLimits": {"primary": SHORT, "secondary": WEEKLY}}
+    ready = await codex.status()
+    assert ready.state == "ready" and codex.known == ready
+    assert isinstance(await codex.limits(), dict)
+    assert codex.known == ready
 
 
 async def test_a_sign_out_during_the_model_list_invalidates_status(

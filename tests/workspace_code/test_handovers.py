@@ -1036,11 +1036,11 @@ async def test_events_read_no_store(chats: Chats, monkeypatch: pytest.MonkeyPatc
 @pytest.mark.parametrize(
     ("mode", "agent", "setting", "expected"),
     [
-        ("plan", "claude", "auto", None),
+        ("plan", "claude", "auto", "plan"),
         ("plan", "codex", "auto", None),
         ("default", "claude", "auto", "manual"),
         ("manual", "codex", "auto", "ask"),
-        ("acceptEdits", "claude", "auto", "manual"),
+        ("acceptEdits", "claude", "auto", "acceptEdits"),
         ("acceptEdits", "codex", "auto", "ask"),
         ("acceptEdits", "claude", "ask", "manual"),
         ("auto", "claude", "auto", "auto"),
@@ -1303,12 +1303,18 @@ async def test_a_worker_in_a_worktree_is_no_handover(chats: Chats) -> None:
     assert [view.number for view in chats.handovers.views(CALLER)] == [1]
 
 
-def test_only_worker_modes_can_be_handed_over() -> None:
-    for agent in CHAT_AGENTS:
-        modes = provider(agent).worker_modes
-        for mode in provider("claude").modes:
-            given = handover_mode("claude", mode, agent, "auto")
-            assert given is None or (modes is not None and given in modes.values())
+def test_an_agent_with_its_own_account_works_in_its_worker_modes_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    edits = replace(
+        provider("codex"),
+        modes={"ask": "ask", "accept_edits": "edits", "auto_review": "auto"},
+    )
+    monkeypatch.setattr(roster, "CODEX", edits)
+    for mode in provider("claude").modes:
+        given = handover_mode("claude", mode, "codex", "auto")
+        assert given in (None, "ask", "auto_review"), mode
+    assert handover_mode("claude", "acceptEdits", "codex", "auto") == "ask"
 
 
 @pytest.mark.parametrize(
