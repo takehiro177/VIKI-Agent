@@ -75,7 +75,8 @@ Your terminal’s Copilot settings, hooks and servers do not carry over. Check t
 <code>.github</code>, <code>.agents</code> and <code>.claude</code>. Copilot also reads skills from folders above the project.
 If a chat folder or any folder above it contains a file matching <code>.github/hooks/*.json</code>,
 VIKI Agent refuses to start Copilot and names the file. That hook could run without asking.
-It does the same for a settings or hook file in the private folder that VIKI Agent did not write.</p>
+It does the same for a hook file (<code>hooks/*.json</code>) in the private folder that it did not write.
+It puts its own hook file and the <code>settings.json</code> there back in place before each message.</p>
 </section><section class="manual-section" aria-labelledby="changing-chat-agents"><h2 id="changing-chat-agents">Changing chat agents</h2>
 <p>Choosing another agent from the chat menu leaves your draft unchanged.
 Your next <strong>Send</strong> shares the messages of this chat that the other agent has not seen with its
