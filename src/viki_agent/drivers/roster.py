@@ -39,13 +39,17 @@ PROVIDER_HOMES = frozenset(record.home for record in PROVIDERS)
 
 # Kept off limits until its provider can declare it.
 _GEMINI_INSTRUCTION = "gemini.md"
+# Every agent's instruction files, in lower case. One that has its place in a folder is a path.
+INSTRUCTIONS = frozenset(
+    path.casefold() for record in PROVIDERS for path in record.instructions
+) | {_GEMINI_INSTRUCTION}
 
 
-def instruction_names() -> frozenset[str]:
-    """The names, without their folders, of every agent's instruction files."""
-    return frozenset(
-        path.rpartition("/")[2].casefold() for record in PROVIDERS for path in record.instructions
-    ) | {_GEMINI_INSTRUCTION}
+def instruction_file(relative: str) -> bool:
+    """Whether a path in a vault or a project, with `/` between its parts, is an agent's
+    instruction file, in whichever folder the agent would work."""
+    name = f"/{relative.casefold()}"
+    return any(name.endswith(f"/{path}") for path in INSTRUCTIONS)
 
 
 _AGENT_PLACES = PROVIDER_HOMES | {

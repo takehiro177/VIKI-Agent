@@ -262,43 +262,48 @@ async def both_sides(trial: Trial) -> tuple[VersionChecks, str]:
     return checks, await checks.admit(trial.cli, "2")
 
 
-@pytest.mark.parametrize("saves", [True, False], ids=["the second time", "never"])
+@pytest.mark.parametrize("saves", ["the second time", "on closing", "never"])
 async def test_a_failure_that_cannot_be_saved_revives_no_pass(
-    trial: Trial, monkeypatch: pytest.MonkeyPatch, saves: bool
+    trial: Trial, monkeypatch: pytest.MonkeyPatch, saves: str
 ) -> None:
     checks, passed = await both_sides(trial)
     save, tries = check.write, []
 
     def broken(folder: Path, files: dict[str, str]) -> bool:
         tries.append(files)
-        if len(tries) == 1 or not saves:
+        if saves == "never" or len(tries) <= ("the second time", "on closing").index(saves) + 1:
             raise OSError("private path")
         return save(folder, files)
 
     monkeypatch.setattr(check, "write", broken)
-    checks.distrust(passed, "2")
+    told = checks.distrust(passed, "2")
+    assert ("couldn't save" in told) is (saves != "the second time")
     with pytest.raises(StartError, match="2.*without") as refused:
         await checks.admit(trial.cli, "2")
-    assert ("couldn't save" in refused.value.message) is not saves
+    assert told in refused.value.message
     with pytest.raises(StartError, match="1.*without"):
         await checks.admit(trial.cli, "1")
+    await checks.close()
     monkeypatch.undo()
     tried = len(trial.calls)
-    for version in "12":  # after a restart
-        if saves:
-            with pytest.raises(StartError, match=f"{version}.*without"):
-                await trial.checks().admit(trial.cli, version)
-        else:
-            await trial.checks().admit(trial.cli, version)
-    assert len(trial.calls) == tried + (0 if saves else 2)
+    again = trial.checks()  # after a restart
+    with pytest.raises(StartError, match="1.*without"):
+        await again.admit(trial.cli, "1")
+    if saves == "never":  # as the user was told
+        await again.admit(trial.cli, "2")
+    else:
+        with pytest.raises(StartError, match="2.*without"):
+            await again.admit(trial.cli, "2")
+    assert len(trial.calls) == tried
 
 
-async def test_a_failure_replaces_a_store_that_cannot_be_read(trial: Trial) -> None:
+async def test_a_store_that_cannot_be_read_any_more_loses_no_failure(trial: Trial) -> None:
     checks, passed = await both_sides(trial)
     trial.path.write_bytes(b"{")
-    checks.distrust(passed, "2")
-    with pytest.raises(StartError, match="2.*without"):
-        await trial.checks().admit(trial.cli, "2")
+    assert checks.distrust(passed, "2") == ""
+    for version in "12":
+        with pytest.raises(StartError, match=f"{version}.*without"):
+            await trial.checks().admit(trial.cli, version)
 
 
 async def test_a_pass_that_cannot_be_saved_admits_no_chat(
@@ -342,3 +347,26 @@ async def test_every_chat_of_a_version_hears_at_once_that_it_lost_its_pass(trial
     assert len(heard) == 2
     with pytest.raises(StartError, match="1.*without"):
         checks.watch(first, heard.append)  # one that was let in and has only now opened
+
+
+async def test_a_check_that_fails_later_ends_the_chats_that_run_without_one(trial: Trial) -> None:
+    checks = trial.checks()
+    trial.unchecked, trial.result = True, CheckResult("untried", "The model did not answer.")
+    heard: list[str] = []
+    leave = checks.watch(await checks.admit(trial.cli, "1"), heard.append)
+    other = await checks.admit(trial.cli, "2")
+    checks.watch(other, heard.append)
+    trial.result = CheckResult("failed", "A refused edit ran.")
+    with pytest.raises(StartError, match="refused edit"):
+        await checks.admit(trial.cli, "1")
+    assert len(heard) == 1 and "Version 1" in heard[0] and "refused edit" in heard[0]
+    leave()
+    assert list(checks._chats) == [other]
+
+
+async def test_nothing_is_kept_of_a_chat_that_closed(trial: Trial) -> None:
+    checks = trial.checks()
+    leave = checks.watch(await checks.admit(trial.cli, "1"), lambda why: None)
+    leave()
+    leave()
+    assert checks._chats == {}

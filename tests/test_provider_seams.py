@@ -214,8 +214,9 @@ def test_the_window_guards_the_same_instruction_files() -> None:
     window = (REPO / "frontend/src/state/vaultApi.ts").read_text(encoding="utf-8")
     extra = re.search(r'const GEMINI_INSTRUCTION = "([^"]+)"', window)
     assert extra
-    names = {Path(name).name.lower() for r in roster.PROVIDERS for name in r.instructions}
-    assert names | {extra[1]} == vault.WRITE_ONLY_NAMES
+    declared = {path.lower() for r in roster.PROVIDERS for path in r.instructions}
+    assert declared | {extra[1]} == roster.INSTRUCTIONS
+    assert {path for path in roster.INSTRUCTIONS if "/" not in path} == vault.WRITE_ONLY_NAMES
 
 
 def test_only_a_provider_s_folder_spells_its_home() -> None:

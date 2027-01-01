@@ -25,9 +25,9 @@ from viki_agent.events import (
     ToolStarted,
 )
 
-# Of one block's text as JSON, half of what the window's socket takes at once. No model writes as
-# much, so only a runaway text is ever cut.
-MAX_BLOCK = 2 * 1024 * 1024
+# Of one block's text as JSON, which goes to the window twice: piece by piece, then whole. Its
+# socket takes four times this at once. No model writes as much, so only a runaway text is cut.
+MAX_BLOCK = 1024 * 1024
 MAX_ESCAPED = 12  # bytes that one character can take there
 
 
@@ -75,9 +75,10 @@ class Reply:
     stopping: bool = False
     steering: bool = False  # a message that joins it is on its way
     early: bool = False  # the agent has begun to work by itself while the message is prepared
+    apart: bool = False  # that message does not go out, and the chat has ended its turn
     stop: asyncio.Task[None] | None = None
     failure: Error | None = None
-    over: Ended | None = None  # the agent's word for its end
+    over: Ended | None = None  # the agent's word for the end of it, or of what it did by itself
     timer: asyncio.TimerHandle | None = None
     _said: _Block | None = None
     _thought: _Block | None = None

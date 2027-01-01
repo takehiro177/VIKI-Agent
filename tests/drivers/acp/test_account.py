@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 from collections.abc import AsyncIterator
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -281,6 +282,39 @@ async def test_one_sign_in_at_a_time_and_leaving_it_is_no_failure(rig: Rig) -> N
         await account.cancel()
         status = await account.status()
     assert not status.login_pending and not status.login_failed
+
+
+async def test_a_sign_in_that_is_left_before_it_begins_leaves_nothing_open(rig: Rig) -> None:
+    account = rig.account(SIGNED_OUT, sign_in="import time; time.sleep(60)")
+    async with asyncio.timeout(HANG_GUARD_S):
+        beginning = asyncio.create_task(account.begin())
+        await asyncio.sleep(0)  # the sign-in is due, and has not run yet
+        assert account._login is not None
+        await account.cancel()
+        assert await beginning == "start_failed"
+        status = await account.status()
+    assert not status.login_pending and not status.login_failed
+
+
+async def test_the_next_sign_in_waits_until_the_last_one_has_cleared_up(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = rig.account(SIGNED_OUT, sign_in="raise SystemExit(0)")
+    clear, clearing, hold = account._clear, threading.Event(), threading.Event()
+
+    def slow() -> None:
+        clearing.set()
+        assert hold.wait(HANG_GUARD_S)
+        clear()
+
+    monkeypatch.setattr(account, "_clear", slow)
+    async with asyncio.timeout(HANG_GUARD_S):
+        assert await account.begin() is None
+        await asyncio.to_thread(clearing.wait, HANG_GUARD_S)
+        assert await account.begin() == "overloaded"
+        hold.set()
+        while account._login is not None:
+            await asyncio.sleep(0.005)
 
 
 async def test_no_sign_in_starts_while_a_check_runs(rig: Rig) -> None:

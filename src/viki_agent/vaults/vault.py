@@ -33,7 +33,7 @@ from viki_agent.conversations.turn_parts import (
     render_excerpt_block,
 )
 from viki_agent.domain import CanonicalRoot
-from viki_agent.drivers.roster import PROVIDER_HOMES, instruction_names
+from viki_agent.drivers.roster import INSTRUCTIONS, PROVIDER_HOMES, instruction_file
 from viki_agent.text_pages import SNIFF_BYTES, TextPage, page, sniff
 from viki_agent.vaults.note_metadata import (
     DisplayMetadata,
@@ -74,8 +74,9 @@ PRIVATE_NAMES = frozenset(
 )
 NOTE_SUFFIXES = frozenset({".md", ".markdown"})
 # Names the reader shows but no save may create: agent instruction files the providers load, and
-# the writer's own stage and backup entries.
-WRITE_ONLY_NAMES = instruction_names()
+# the writer's own stage and backup entries. `excluded_write` adds the files that count only in a
+# folder of their own.
+WRITE_ONLY_NAMES = frozenset(path for path in INSTRUCTIONS if "/" not in path)
 STAGE_PREFIX = ".viki-stage-"
 BACKUP_PREFIX = ".viki-backup-"
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -387,6 +388,14 @@ def excluded_part(part: str, *, write: bool) -> bool:
         return True
     return write and (
         lowered in WRITE_ONLY_NAMES or lowered.startswith((STAGE_PREFIX, BACKUP_PREFIX))
+    )
+
+
+def excluded_write(parts: Sequence[str]) -> bool:
+    """Whether no save may make a file here: a part of its ref is off limits, or the whole is an
+    agent's instruction file."""
+    return any(excluded_part(part, write=True) for part in parts) or instruction_file(
+        "/".join(parts)
     )
 
 

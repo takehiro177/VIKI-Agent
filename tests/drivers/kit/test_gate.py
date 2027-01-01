@@ -226,13 +226,15 @@ def test_a_folder_that_was_taken_away_asks_in_every_mode(chat: Chat) -> None:
     assert gate.judge(step("edit", chat.shared / "a.txt")).verdict == "yes"
 
 
-def test_an_answer_says_whether_its_place_was_taken_away(chat: Chat) -> None:
-    gate, wanted = chat.gate(), step("edit", chat.shared / "tree" / "a.txt")
-    before = gate.judge(wanted)
-    gate.left_out = (chat.shared / "tree",)  # another chat's worktree is there now
-    after = gate.judge(wanted)
-    assert (before.verdict, before.places) == (after.verdict, after.places)
-    assert (before.away, after.away) == (False, True)
+def test_an_answer_says_which_of_its_places_were_taken_away(chat: Chat) -> None:
+    one, two = (chat.shared / name / "a.txt" for name in ("tree", "twig"))
+    gate, wanted = chat.gate(), step("edit", one, two)
+    answers = [gate.judge(wanted)]
+    for folder in (one.parent, two.parent):  # another chat's worktree is there now
+        gate.left_out = (*gate.left_out, folder)
+        answers.append(gate.judge(wanted))
+    assert {(answer.verdict, answer.places) for answer in answers} == {("ask", (one, two))}
+    assert [answer.away for answer in answers] == [(), (one,), (one, two)]
 
 
 @pytest.mark.parametrize("other", ["DATA-CAFÉ", "data-cafe\u0301"], ids=["case", "form"])

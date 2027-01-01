@@ -84,7 +84,7 @@ from viki_agent.events import (
     Usage,
 )
 from viki_agent.session_temp import TempFolder
-from viki_agent.turn_input import Attachment, TurnInput
+from viki_agent.turn_input import Attachment, AttachmentUnavailable, TurnInput
 
 START_TIMEOUT_S = 90.0  # a program can unpack itself at its first start
 STOP_WAIT_S = 4.0
@@ -213,8 +213,9 @@ class AcpDriver:
         self._closing = False
         self._ending: asyncio.Task[None] | None = None
         self._shut = False  # the record is another process's from now on
-        self._early: list[Event] | None = None  # what came before the message that is prepared
-        self._preparing: Reply | None = None
+        self._preparing: Reply | None = None  # its message has not gone out
+        # What the agent did by itself meanwhile. Nobody knows yet whose turn that is in.
+        self._early: list[Event] | None = None
         self._reply: Reply | None = None
         self._prompts = 0  # the newest one's number
         self._work = Running(0)
@@ -236,7 +237,12 @@ class AcpDriver:
 
     @property
     def busy(self) -> bool:
-        return self._preparing is not None or self._reply is not None
+        return self._shown is not None
+
+    @property
+    def _shown(self) -> Reply | None:
+        """The reply that the chat shows, which it does from before its message goes out."""
+        return self._reply or self._preparing
 
     @property
     def models(self) -> list[ModelOption]:
@@ -261,13 +267,14 @@ class AcpDriver:
         self._model = model
 
     def _emit(self, event: Event) -> None:
+        if self._early is not None:
+            self._early.append(event)
+            return
         self._note(event)
         self._start.emit(event)
 
     def _note(self, event: Event) -> None:
-        if self._early is not None:
-            self._early.append(event)
-        elif not self._shut:
+        if not self._shut:
             self._record.note(event)
 
     async def _check_folders(self) -> None:
@@ -471,7 +478,6 @@ class AcpDriver:
         if self._shut:
             return
         if self._preparing is not None:
-            self._preparing.emit = self._note
             self._go_alone(self._preparing)
         self._shut = True
         reply, self._reply = self._reply, None
@@ -496,9 +502,7 @@ class AcpDriver:
             return
         self._closing = True
         self._withdraw(None)
-        # The chat shows a reply already while it is prepared.
-        reply = self._reply or self._preparing
-        if reply is not None:
+        if (reply := self._shown) is not None:
             self._go_alone(reply)
             self._end(reply, "error")
         self._ending = asyncio.create_task(self.close())
@@ -528,19 +532,22 @@ class AcpDriver:
             prompt: Object = {"sessionId": self._session, "prompt": content}
             await self._weigh(prompt)
             await self._prepare(reply, text, len(attachments))
+        except AttachmentUnavailable:
+            # This process goes on. The chat ends the message's turn as soon as it hears of this.
+            reply.apart = True
+            asyncio.get_running_loop().call_soon(self._go_alone, reply)
+            raise
         except BaseException:
             self._go_alone(reply)
-            # The chat shows such a reply once it has said why the message did not go.
-            asyncio.get_running_loop().call_soon(self._show, reply)
             raise
-        finally:
-            self._preparing = self._early = None
+        self._preparing = None
         if reply.stopping:
-            if reply.early:  # the agent works, although no message has gone out
+            if reply.early and reply.over is None:  # the agent works, although nothing went out
                 self._reply, reply.heard = reply, True
                 await self._stop(reply)
             else:
-                self._end(reply, "cancelled")
+                going = reply.over is not None and reply.over.unsure
+                self._end(reply, "cancelled", working=going)
             return
         if (command := named_command(text)) in self._agent.refused_commands:
             reply.failure = Error(
@@ -553,7 +560,7 @@ class AcpDriver:
             return
         if not self.alive:
             raise SendError("provider_disconnected", f"{self.name} is disconnected.", unsent=True)
-        self._reply = reply
+        self._reply, reply.over = reply, None
         self._dialect.prompted()
         self._prompts += 1
         number = self._prompts
@@ -591,39 +598,45 @@ class AcpDriver:
             raise SendError(
                 "bad_request", f"{self.name} did not take the chosen model.", unsent=True
             ) from None
-        if not self._saved:
-            await self._bind(reply)
-        if reply.stopping or not self.alive:
-            self._go_alone(reply)
-            return
         try:
+            if not self._saved:
+                await self._record.create()  # a chat that is bound has one
+                await self._bind(reply)
+            if reply.stopping or not self.alive:
+                self._go_alone(reply)
+                return
             await self._record.sending(text, pictures)
         except OSError:
             raise SendError("internal", MSG_NO_RECORD, unsent=True) from None
         early, self._early = self._early or [], None
         for event in early:
-            self._note(event)
+            self._emit(event)
 
     def _go_alone(self, reply: Reply) -> None:
         """The message that `reply` is prepared for does not go out. So what the agent did by
-        itself meanwhile is a reply of its own, which may go on."""
-        if self._early is None:
+        itself meanwhile is a turn of its own, which may go on. The chat shows it as one too where
+        it has ended the message's turn (`apart`), else in that turn."""
+        if self._early is None or self._preparing is not reply:
             return
-        reply.pause()
-        early, self._early = self._early, None
-        words = (TextDone, ThinkingDone, ToolStarted)
-        if not reply.early and not any(isinstance(event, words) for event in early):
-            return
-        for event in (TurnStarted(turn_id=str(uuid.uuid4())), *early):
-            self._note(event)
-        if reply.early:
+        self._preparing = None
+        open_still = reply.early and (reply.over is None or reply.apart)
+        if open_still:
             self._reply, reply.heard = reply, True
         else:
-            self._note(TurnDone(status="success", usage=Usage()))
-
-    def _show(self, reply: Reply) -> None:
-        if self._reply is reply:
-            self._start.emit(TurnStarted(turn_id=str(uuid.uuid4())))
+            reply.close()
+        early, self._early = self._early, None
+        tell = self._emit if reply.apart else self._note
+        words = (TextDone, ThinkingDone, ToolStarted)
+        own = reply.early or any(isinstance(event, words) for event in early)
+        if own:
+            tell(TurnStarted(turn_id=str(uuid.uuid4())))
+        for event in early:
+            self._emit(event)
+        if open_still and reply.over is not None:
+            self._ended(reply, reply.over)
+        elif own and not open_still:
+            over = reply.over or Ended()
+            tell(TurnDone(status=over.status, usage=over.usage))
 
     async def _bind(self, reply: Reply) -> None:
         """Tie the chat to the agent's session now that a message is due. A busy store is asked
@@ -676,8 +689,9 @@ class AcpDriver:
         try:
             reply.keep(self._record.note)
             await self._record.sending(message.text, 0)
-            # A Stop can come while the message is saved.
-            if reply.stopping or not self._dialect.joined(await self._rpc.call(*joining)):
+            # A Stop or the reply's end can come while the message is saved.
+            late = reply.stopping or reply.over is not None
+            if late or not self._dialect.joined(await self._rpc.call(*joining)):
                 self._record.refused()
                 raise SteerRefused
             self._emit(SteerEnded(steer_id=steer_id, outcome="started"))
@@ -761,8 +775,7 @@ class AcpDriver:
             self._signal(signal)
 
     def _signal(self, signal: Signal) -> None:
-        reply = self._reply
-        shown = reply or self._preparing
+        reply, shown = self._reply, self._shown
         match signal:
             case Heard():
                 if reply is not None:
@@ -788,7 +801,7 @@ class AcpDriver:
                 if reply is not None and reply.heard:
                     self._ended(reply, signal)
                 elif reply is None and shown is not None:
-                    shown.early = False
+                    shown.over = signal  # of what the agent did by itself
             case Error():
                 if reply is not None:
                     reply.failure = signal  # told after the reply's end
@@ -800,17 +813,18 @@ class AcpDriver:
                 self._emit(signal)
 
     def _began(self) -> None:
-        """The agent works. Without an open reply it is one that the agent starts itself. While a
-        message is prepared, the chat shows a reply already, so that one takes it in."""
+        """The agent works. Without an open reply it is one that the agent starts itself. A reply
+        that a message is on its way to takes it in."""
         if self._closing:
             return
-        if self._reply is not None and self._reply.over is not None:
-            self._end(self._reply, self._reply.over.status, working=True)
-        if self._reply is not None:
-            return
         if self._preparing is not None:
-            self._preparing.early = True
+            self._preparing.early, self._preparing.over = True, None
             return
+        if (reply := self._reply) is not None:
+            if reply.over is None or reply.steering:
+                reply.over = None
+                return
+            self._end(reply, reply.over.status, working=True)
         self._reply = Reply(self._emit, heard=True)
         self._emit(TurnStarted(turn_id=str(uuid.uuid4())))
 
@@ -819,22 +833,23 @@ class AcpDriver:
         why, gate = self._held_back.get(call.id), self._gate
         if call.ran and gate is not None and gate.ran_unasked(step):
             what = step.command or ", ".join(step.paths) or step.detail or step.tool or step.label
+            self._unwatch()  # this chat says more than the others
+            unsaved = self._checks.distrust(self._pass, self._version)
             self._give_up(
                 Error(
                     code="bad_request",
                     message=f"{self.name} {self._version} did something without asking, so VIKI "
-                    f"Agent ended it. Check what it changed: {what[:300]}",
+                    f"Agent ended it.{unsaved} Check what it changed: {what[:300]}",
                     recoverable=False,
                 )
             )
-            self._checks.distrust(self._pass, self._version)
             return
         # Its own notes show a row only where the window has words for them, and a subagent's
         # steps are its own business: its row says how far it is.
-        reply = self._reply or self._preparing
+        reply = self._shown
         if reply is not None and not call.agent and (step.kind != "own" or step.label):
             reply.called(call, step, why)
-        if call.state == "open":
+        if call.state == "open" and not call.shared:
             return
         self._held_back.pop(call.id, None)
         if call.ran and gate is not None:
@@ -842,11 +857,14 @@ class AcpDriver:
         for card_id, card in tuple(self._cards.items()):
             if card.step.id == call.id:
                 self._take_back(card_id, card.answer)
+        for card_id, form in tuple(self._forms.items()):
+            if form.call_id == call.id:
+                self._take_back(card_id, form.answer)
 
     def _running(self, work: Running) -> None:
-        reply = self._reply
+        reply = self._shown
         if not work.agents and reply is not None and reply.over is not None:
-            if reply.steering:
+            if reply.steering or reply is self._preparing:
                 reply.over = replace(reply.over, unsure=False)
             else:
                 self._end(reply, reply.over.status)
@@ -929,61 +947,75 @@ class AcpDriver:
             return reason
         return MSG_SILENT if self._gate is None else self._gate.refusal(step)
 
-    def _request(self, _id: Id, method: str, params: Object) -> Awaitable[Object] | None:
+    def _request(self, _id: Id, method: str, params: Object) -> Awaitable[Object] | Object | None:
+        """Each request is read here, at its place among the frames. Only the answer can wait."""
         if method == "session/request_permission":
             return self._permit(params)
         if method == "elicitation/create":
             return self._question(params)
         return None
 
-    def _may_ask(self) -> bool:
-        """Whether a request can belong to something this chat still runs, and can get a yes."""
-        reply = self._reply
+    def _may_ask(self, helper: str) -> bool:
+        """Whether a request can belong to something this chat still runs, and can get a yes. A
+        `helper`'s, a subagent, can outlive the reply."""
+        reply = self._shown
         return (
             self._opened
             and not self._closing
             and not self._record.failed
-            and (bool(self._work.agents) or (reply is not None and not reply.stopping))
+            and (
+                (reply is not None and not reply.stopping)
+                or (bool(helper) and bool(self._work.agents))
+            )
         )
 
-    def _waits(self, step: Step, reply: Reply | None) -> bool:
-        """Whether a step that asked while `reply` was open still waits for its answer. A
-        subagent's can outlive the reply."""
+    def _waits(self, call: Call, step: Step, reply: Reply | None) -> bool:
+        """Whether a call that asked while `reply` was open still waits for its answer. Another
+        one can have its id by now."""
+        known = self._dialect.calls.find(call.id)
         return (
-            self._may_ask()
-            and (bool(step.agent) or self._reply is reply)
-            and self._dialect.calls.find(step.id) is not None
+            self._may_ask(step.agent)
+            and (bool(step.agent) or self._shown is reply)
+            and known is not None
+            and known.number == call.number
+            and not known.shared
         )
 
-    async def _permit(self, params: Object) -> Object:
+    def _permit(self, params: Object) -> Awaitable[Object] | Object:
         wanted = self._dialect.permission(params)
         if wanted is None or params.get("sessionId") != self._session or self._gate is None:
             return _WITHDRAWN
-        refused = _WITHDRAWN if wanted.no is None else _selected(wanted.no)
+        no = _WITHDRAWN if wanted.no is None else _selected(wanted.no)
         step = self._dialect.step(wanted.call)
-        if wanted.yes is None or not self._may_ask() or self._refusal(step) is not None:
-            return refused
-        reply = None if step.agent else self._reply
-        seen = await self._judge(self._gate, step)
+        if wanted.yes is None or not self._may_ask(step.agent) or self._refusal(step) is not None:
+            return no
+        reply = None if step.agent else self._shown
+        return self._decide(self._gate, wanted.call, step, reply, yes=_selected(wanted.yes), no=no)
+
+    async def _decide(
+        self, gate: Gate, call: Call, step: Step, reply: Reply | None, *, yes: Object, no: Object
+    ) -> Object:
+        """The answer to a request, as soon as the gate or the user gives it."""
+        seen = await self._judge(gate, step)
         allowed = seen.verdict == "yes"
-        if seen.verdict == "ask" and self._waits(step, reply):
-            answer = await self._ask_user(step, reply, self._gate.elsewhere(step, seen.places))
+        if seen.verdict == "ask" and self._waits(call, step, reply):
+            answer = await self._ask_user(step, reply, gate.elsewhere(step, seen.places))
             if answer is None:
                 return _WITHDRAWN
             if answer:
                 # The card can have been open for long. What it allows must still hold, and its
                 # paths must lead where they did, in folders that are as much the chat's.
-                now = await self._judge(self._gate, step)
+                now = await self._judge(gate, step)
                 same = (now.places, now.away) == (seen.places, seen.away)
                 allowed = now.verdict != "no" and same
-        if not self._waits(step, reply):
+        if not self._waits(call, step, reply):
             return _WITHDRAWN
         if not allowed:
             why = "Refused by VIKI Agent" if seen.verdict == "no" else "Not allowed"
             self._held_back.setdefault(step.id, why)
-            return refused
-        self._gate.note_yes(step.id)
-        return _selected(wanted.yes)
+            return no
+        gate.note_yes(step.id)
+        return yes
 
     async def _judge(self, gate: Gate, step: Step) -> Judged:
         """What the gate says with the chat's folders as they are at this moment."""
@@ -1009,18 +1041,22 @@ class AcpDriver:
             if self._cards.pop(card_id, None) is not None:
                 self._emit(RequestAnswered(tool_use_id=card_id))
 
-    async def _question(self, params: Object) -> Object:
+    def _question(self, params: Object) -> Awaitable[Object] | Object:
         form = questions.form(params)
+        asks = None if form is None else self._dialect.calls.find(form.call_id)
         if (
             form is None
             or params.get("sessionId") != self._session
-            or not self._may_ask()
+            or not self._may_ask(asks.agent if asks is not None else "")
             or len(self._cards) + len(self._forms) >= MAX_PENDING_CARDS
         ):
             return questions.words(questions.MSG_NOT_SHOWN)
-        card_id = form.card.tool_use_id
-        self._forms[card_id] = form
+        self._forms[form.card.tool_use_id] = form
         self._emit(form.card)
+        return self._answer_form(form)
+
+    async def _answer_form(self, form: questions.Form) -> Object:
+        card_id = form.card.tool_use_id
         try:
             return form.result(await form.answer)
         finally:

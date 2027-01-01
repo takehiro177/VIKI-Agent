@@ -848,6 +848,59 @@ def test_a_bare_layout_in_a_parent_folder_also_needs_the_git_acknowledgement(
     assert service.inspect_policy(workspace.workspace_id).markers["git"] is True
 
 
+COPILOT_INSTRUCTIONS = ".github/copilot-instructions.md"
+
+
+def test_an_instruction_file_in_a_folder_of_its_own_counts_like_the_others(tmp_path: Path) -> None:
+    root = tmp_path / "vault"
+    (root / ".github").mkdir(parents=True)
+    write_lf(root / COPILOT_INSTRUCTIONS, "# synthetic\n")
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    inspection = service.inspect_policy(workspace.workspace_id)
+    (file,) = inspection.instructions
+    assert (file.path, file.head, file.bytes) == (COPILOT_INSTRUCTIONS, "# synthetic\n", 12)
+    assert inspection.acknowledgements_required == ["instructions_present"]
+    assert list(service.get(workspace.workspace_id).identity.instruction_hashes) == [file.path]
+
+
+@pytest.mark.parametrize("link", ["folder", "file"])
+def test_an_instruction_file_behind_a_link_is_named_and_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    outside, root = tmp_path / "outside", tmp_path / "vault"
+    for folder in (outside, root):
+        folder.mkdir()
+    secret = outside / "copilot-instructions.md"
+    write_lf(secret, "secret\n")
+    if link == "folder":
+        if sys.platform == "win32":
+            make_junction(root / ".github", outside)
+        else:
+            (root / ".github").symlink_to(outside, target_is_directory=True)
+    else:
+        (root / ".github").mkdir()
+        try:
+            (root / COPILOT_INSTRUCTIONS).symlink_to(secret)
+        except OSError:
+            pytest.skip("this account may not make links")
+    read = workspaces.osfs.read_regular
+
+    def guarded(path: Path, *args: Any, **options: Any) -> bytes:
+        assert Path(path).resolve() != secret, "the file behind the link was opened"
+        return read(path, *args, **options)
+
+    monkeypatch.setattr(workspaces.osfs, "read_regular", guarded)
+    service = service_at(tmp_path)
+    workspace, _ = service.register_existing(COMMAND, str(root))
+    inspection = service.inspect_policy(workspace.workspace_id)
+    (file,) = inspection.instructions
+    assert (file.path, file.bytes, file.sha256, file.head) == (COPILOT_INSTRUCTIONS, 0, None, None)
+    assert not file.too_large
+    assert inspection.acknowledgements_required == ["instructions_present"]
+    assert service.get(workspace.workspace_id).identity.instruction_hashes == {}
+
+
 def test_instruction_head_is_null_when_previews_are_hidden(tmp_path: Path) -> None:
     root = tmp_path / "vault"
     root.mkdir()

@@ -41,6 +41,7 @@ from viki_agent.vaults.vault import (
     STAGE_PREFIX,
     _unsafe_name,
     excluded_part,
+    excluded_write,
     is_bot_memory_ref,
 )
 from viki_agent.workspaces import chain_has_reparse, root_key
@@ -960,7 +961,7 @@ def _safe_ref(ref: str, *, suffixes: frozenset[str] = _NOTE_SUFFIXES) -> tuple[s
     parts = tuple(ref.split("/"))
     if any(part in {"", ".", ".."} for part in parts):
         raise MutationError("invalid_ref")
-    if any(excluded_part(part, write=True) for part in parts):
+    if excluded_write(parts):
         raise MutationError("excluded_path")
     if (
         any(_refused_name(part) for part in parts)

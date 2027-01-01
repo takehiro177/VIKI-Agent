@@ -240,6 +240,16 @@ class ChatLog:
             self._failed = True
             asyncio.get_running_loop().call_soon(self.on_failed)
 
+    async def create(self) -> None:
+        """Make the file before the chat is known to have one: without it, it would seem lost.
+        Raises `OSError`."""
+        if self._size is None and self._writer is None and not self._failed:
+            self._saved = asyncio.get_running_loop().create_future()
+            self._writer = asyncio.create_task(self._write())
+        await self.flush()
+        if self._failed:
+            raise OSError
+
     async def sending(self, text: str, images: int) -> None:
         if self._failed or not 0 <= images <= MAX_ATTACHMENTS:
             self._fail()
@@ -288,7 +298,7 @@ class ChatLog:
 
     async def _write(self) -> None:
         try:
-            while self._pending:
+            while self._pending or self._size is None:
                 entries, self._pending = self._pending, []
                 saved, size, live = self._saved, self._bytes, self._turn
                 assert saved is not None

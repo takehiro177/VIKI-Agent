@@ -66,12 +66,12 @@ class Step:
 
 @dataclass(frozen=True)
 class Judged:
-    """This app's answer to a step, with where the step's paths led as it was given, and whether
-    one of them is in a folder that was taken away from the chat."""
+    """This app's answer to a step, with where the step's paths led as it was given, and which of
+    those places are in a folder that was taken away from the chat."""
 
     verdict: Verdict
     places: tuple[Path, ...] = ()
-    away: bool = False
+    away: tuple[Path, ...] = ()
 
 
 class Kept:
@@ -156,7 +156,7 @@ class Gate:
             return Judged("no")
         if any(map(self._kept.holds, (*places, *perhaps))):
             return Judged("no")
-        away = any(map(self._taken_away, places))
+        away = tuple(filter(self._taken_away, places))
         return Judged("ask" if away else self._verdict(step, places), places, away)
 
     def _verdict(self, step: Step, places: tuple[Path, ...]) -> Verdict:

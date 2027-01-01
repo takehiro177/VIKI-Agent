@@ -30,6 +30,7 @@ class Call:
     # `tool`, `input` and `agent` are from the agent's own record of what it runs.
     sure: bool = False
     shared: bool = False  # another call of this moment has its id, so a request could mean either
+    number: int = field(default=0, compare=False)  # tells it from a later call with its id
 
     @property
     def ran(self) -> bool:

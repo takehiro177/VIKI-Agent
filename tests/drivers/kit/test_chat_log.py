@@ -124,6 +124,32 @@ async def test_sending_waits_for_the_notes_and_syncs_before_returning(
     assert len(events) == 8
 
 
+async def test_a_record_is_made_before_the_first_message(folder: Path) -> None:
+    logs = ChatLogs(folder, AGENT)
+    log = logs.log(SID)
+    await log.create()
+    assert await page(ChatLogs(folder, AGENT)) == HistoryPage([], None)  # after a restart
+    await log.create()
+    await log.sending("first", 0)
+    assert messages(await page(logs)) == ["first"]
+
+
+async def test_a_record_that_cannot_be_made_says_so(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: object) -> int:
+        raise OSError("full")
+
+    monkeypatch.setattr(chat_log, "_append", refuse)
+    log, lost = ChatLogs(folder, AGENT).log(SID), []
+    log.on_failed = lambda: lost.append(1)
+    for _ in range(2):
+        with pytest.raises(OSError):
+            await log.create()
+    await asyncio.sleep(0)
+    assert lost == [1] and log.failed
+
+
 async def test_only_the_records_own_reads_wait_for_its_writer(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

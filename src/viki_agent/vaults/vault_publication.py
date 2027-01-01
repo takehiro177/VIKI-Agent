@@ -17,7 +17,7 @@ from anyio.to_thread import run_sync
 
 from viki_agent.persistence.feature_schemas import JOURNAL_SCHEMA as JOURNAL_SCHEMA
 from viki_agent.storage import StateError
-from viki_agent.vaults.vault import excluded_part, is_bot_memory_ref
+from viki_agent.vaults.vault import excluded_write, is_bot_memory_ref
 from viki_agent.vaults.vault_mutation import (
     BACKUP_PREFIX,
     INSTRUCTION_REFS,
@@ -155,9 +155,7 @@ def _valid_ref(ref: str) -> bool:
         return False
     # This gates new reservations and each row's recovery. NTFS names are the lease's `_safe_ref`
     # refusal, so a row holding one blocks at its lease.
-    return PurePosixPath(parts[-1]).suffix.casefold() == ".md" and not any(
-        excluded_part(part, write=True) for part in parts
-    )
+    return PurePosixPath(parts[-1]).suffix.casefold() == ".md" and not excluded_write(parts)
 
 
 def _is_attachment(ref: str) -> bool:

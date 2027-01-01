@@ -82,7 +82,7 @@ export const catalog = defineCatalog({
     "workspaces.marker.absent": "Not present",
 
     "workspaces.ack.instructions_present":
-      "This folder already has CLAUDE.md/AGENTS.md content; the policy will not change it.",
+      "This folder already has instructions for chat agents, such as CLAUDE.md or AGENTS.md; the policy will not change them.",
     "workspaces.ack.hooks_present":
       "This folder already has Claude Code hooks configured; the policy will not change them.",
     "workspaces.ack.git_present":
@@ -106,7 +106,7 @@ export const catalog = defineCatalog({
     "workspaces.use_ack.title": "Before chats run in this folder",
     "workspaces.use_ack.use": "Use this folder",
     "workspaces.use_ack.instructions_present":
-      "It has CLAUDE.md, CLAUDE.local.md or AGENTS.md instructions. Chats here follow them.",
+      "It has instructions for chat agents, such as CLAUDE.md or AGENTS.md. Chats here follow them.",
     "workspaces.use_ack.hooks_present":
       "It has Claude Code hooks. Chats here run them without asking.",
     "workspaces.use_ack.claude_config_present":

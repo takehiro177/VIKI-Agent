@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from viki_agent import osfs, protection, storage
 from viki_agent.storage import StateError
-from viki_agent.vaults.vault import excluded_part
+from viki_agent.vaults.vault import excluded_write
 from viki_agent.vaults.vault_mutation import MAX_PUBLICATION_BYTES, OrdinaryMutationRoot
 from viki_agent.vaults.vault_publication import (
     PublicationError,
@@ -129,7 +129,7 @@ def _valid_path(ref: object, *, note: bool) -> bool:
     if not isinstance(ref, str) or not 1 <= len(ref) <= 512 or any(c in ref for c in "\x00\\:"):
         return False
     parts = ref.split("/")
-    if any(part in {"", ".", ".."} or excluded_part(part, write=True) for part in parts):
+    if any(part in {"", ".", ".."} for part in parts) or excluded_write(parts):
         return False
     return not note or PurePosixPath(parts[-1]).suffix.casefold() == ".md"
 

@@ -417,8 +417,7 @@ def test_review_omits_project_settings_at_any_depth(agent: AgentProvider) -> Non
             assert path in AGENT_FOLDERS and path in MSG_VAULT
             assert (path in SHELL_SKILL_FOLDERS) == record.shell_skills
     for path, how in record.instructions.items():
-        name = Path(path).name.casefold()
-        assert name in INSTRUCTION_NAMES
+        assert Path(path).name.casefold() in INSTRUCTION_NAMES
         assert review_copy._left_out(path) == (how == "omit")
         assert review_copy._left_out(f"sub/{path.upper()}") == (how == "omit")
-        assert (name in review_copy._ORDERS) == (how == "base")
+        assert (f"/{path.casefold()}" in review_copy._ORDERS) == (how == "base")

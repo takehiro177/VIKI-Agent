@@ -60,6 +60,7 @@ class Calls:
     def __init__(self) -> None:
         self._open: dict[str, Call] = {}
         self._over: dict[str, Call] = {}  # oldest first
+        self._begun = 0  # how many calls there were
 
     def update(self, call_id: str, **known: Any) -> Called | None:
         if not call_id:
@@ -73,7 +74,9 @@ class Calls:
             if over.ran or not late.ran:
                 return None
             call, known, new = over, {"state": "done", "exit_code": late.exit_code}, False
-        call = call or Call(id=call_id)
+        if call is None:
+            self._begun += 1
+            call = Call(id=call_id, number=self._begun)
         if call.sure:
             own = {name: known.pop(name) for name in _OWN if name in known}
             if sure and any(getattr(call, name) != value for name, value in own.items()):

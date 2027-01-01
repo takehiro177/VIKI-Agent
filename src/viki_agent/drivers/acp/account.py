@@ -73,7 +73,7 @@ class AcpAccount:
         self._files = self._dialect.settings_files(hook_argv(silent))
         self.known: AccountStatus | None = None
         self._probe: asyncio.Task[AccountStatus] | None = None
-        self._login: asyncio.Task[None] | None = None
+        self._login: asyncio.Task[str] | None = None
         self._login_failed = False
         self._closed = False
         # Told of the program and the version that are ready for a chat.
@@ -216,17 +216,26 @@ class AcpAccount:
         self._login_failed = False
         opened: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
         self._login = asyncio.create_task(self._sign_in(opened))
+
+        def over(login: asyncio.Task[str]) -> None:
+            # Of one that was cancelled before it ran, nothing else tells.
+            self._login = None
+            if not opened.done():
+                failed = login.cancelled() or login.exception() is not None
+                opened.set_result("start_failed" if failed else login.result())
+
+        self._login.add_done_callback(over)
         return await asyncio.shield(opened)
 
-    async def _sign_in(self, opened: asyncio.Future[str | None]) -> None:
-        """Run the agent's own sign-in, which opens the browser and ends with the outcome."""
+    async def _sign_in(self, opened: asyncio.Future[str | None]) -> str:
+        """Run the agent's own sign-in, which opens the browser and ends with the outcome.
+        Returns why it did not open."""
         child: winproc.Child | None = None
-        refusal, done = "start_failed", False
+        done = False
         try:
             exe = await asyncio.to_thread(self._find_cli)
             if exe is None:
-                refusal = "provider_unavailable"
-                return
+                return "provider_unavailable"
             child = await winproc.spawn(
                 [str(exe), *self._agent.sign_in],
                 cwd=self._empty,
@@ -245,12 +254,10 @@ class AcpAccount:
             if child is not None:
                 child.kill_tree()
                 child.release()
-            self._login = None
             if opened.done():
                 self._login_failed = not done
-            else:
-                opened.set_result(refusal)
             await asyncio.to_thread(self._clear)
+        return "start_failed"
 
     async def cancel(self) -> None:
         if (login := self._login) is not None:
