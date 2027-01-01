@@ -17,6 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 from claude_agent_sdk import CLIConnectionError
@@ -47,6 +48,8 @@ from viki_agent.drivers.claude.driver import (
     menu_commands,
 )
 from viki_agent.drivers.claude.mapper import Mapper
+from viki_agent.drivers.provider import Provider
+from viki_agent.drivers.roster import PROVIDERS
 from viki_agent.events import (
     BackgroundChanged,
     BackgroundShell,
@@ -735,6 +738,33 @@ async def test_transcript_expected_follows_the_launch(tmp_path: Path) -> None:
     await fresh.send("hello")
     await seen.until("error")
     assert fresh.transcript_expected  # the crash re-armed a resume: the file is expected now
+
+
+@pytest.mark.parametrize("agent", [a for a in PROVIDERS if a.own_account], ids=lambda a: a.id)
+def test_only_a_record_that_this_app_keeps_has_to_be_there(tmp_path: Path, agent: Provider) -> None:
+    """An agent's own history can be empty for a chat that was used before. It is older than this
+    process all the same."""
+    manager, _spawner = setup(tmp_path, [])
+
+    def bound(session_id: str, native: str | None) -> SessionActor:
+        return manager.attach(
+            session_id,
+            agent.id,
+            Mock(),
+            root=Mock(),
+            context=Mock(),
+            folders=None,
+            native_id=native,
+            mode="ask",
+            worker=False,
+            profile=False,
+            app_tools=None,
+        )
+
+    used, new = bound(SID, "thread"), bound(FORK, None)
+    new.native_id = "thread"  # by its first message
+    assert used.transcript_expected is agent.app_record and not new.transcript_expected
+    assert (used._had_turns, new._had_turns) == (True, False)
 
 
 async def test_a_session_live_elsewhere_is_blocked_before_any_spawn(tmp_path: Path) -> None:

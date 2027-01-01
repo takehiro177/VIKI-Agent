@@ -156,7 +156,10 @@ def several(*labels: str) -> dict[str, Any]:
         ("Red, dark", "Red", "dark"),
         # No label is made of the others, yet "a, b, c" still reads two ways.
         ("a, b", "c", "a", "b, c"),
+        # It can read one way only, but to find that out would take long.
+        (", ".join(["x"] * 200), ", ".join(["y"] * 200)),
     ],
+    ids=["a label of two", "a part of one", "no label of others", "many commas"],
 )
 async def test_several_choices_that_join_two_ways_are_asked_in_plain_text(
     labels: tuple[str, ...],

@@ -52,6 +52,7 @@ class Thought:
 @dataclass(frozen=True, slots=True)
 class Called:
     call: Call
+    new: bool = False  # a call begins here, maybe under the id of one that is over
 
 
 @dataclass(frozen=True, slots=True)

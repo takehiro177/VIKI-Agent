@@ -115,25 +115,6 @@ async def test_codex_dispatch_reads_reviewed_excerpt_from_its_selected_vault(
         await actor.close()
 
 
-@pytest.mark.parametrize("bound", [False, True])
-def test_a_missing_history_is_a_loss_only_for_a_chat_that_was_bound_before(
-    tmp_path: Path, bound: bool
-) -> None:
-    rig = Rig(tmp_path)
-    binding = rig.state.store.create_provider_session(
-        "codex", ident(), draft_scope(rig.vault), None, "2000-01-01", mode="full_access"
-    )
-    if bound:
-        binding["thread_id"] = NATIVE_ID
-
-    async def root(_sid: str) -> Path:
-        return rig.vault
-
-    actor = chats.open_codex(rig.manager(), binding, root=root, home=rig.data / "codex")
-    actor.native_id = NATIVE_ID  # the first message binds a new chat
-    assert actor.transcript_expected is bound
-
-
 def _client(rig: Rig) -> TestClient:
     return TestClient(
         create_app(
@@ -208,7 +189,8 @@ class FakeCodex:
 def _open(ws: WebSocketTestSession, sid: str, **fields: Any) -> dict[str, Any]:
     request = ident()
     ws.send_json({"type": "session.open", "session_id": sid, "request_id": request, **fields})
-    frame = recv(ws, HANG_GUARD_S)
+    while not (frame := recv(ws, HANG_GUARD_S))["request_id"]:
+        pass  # for every window, whenever it comes
     if frame["type"] == "session.snapshot":
         frame = recv(ws, HANG_GUARD_S)
         assert frame["type"] == "session.synced"

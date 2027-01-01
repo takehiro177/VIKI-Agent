@@ -176,6 +176,7 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
         "instructions": list(record.instructions),
         "ownAccount": record.own_account,
         "profiles": record.profiles,
+        "appRecord": record.app_record,
         "npm": record.cli.npm is not None,
         "appTools": record.app_tools,
         "worker": record.worker_modes is not None,

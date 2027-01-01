@@ -220,26 +220,26 @@ async def test_distrust_wins_over_an_earlier_and_a_later_pass(
     trial: Trial, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     checks = trial.checks()
-    await checks.admit(trial.cli, "1")
-    checks.distrust(trial.cli, "1", "sensitive tool name")
+    checks.distrust(await checks.admit(trial.cli, "1"), "1")
     trial.unchecked = True
     monkeypatch.setattr(check, "REVISION", check.REVISION + 1)
     with pytest.raises(StartError, match="1.*without"):
         await trial.checks().admit(trial.cli, "1")
-    assert b"sensitive" not in trial.path.read_bytes()
     assert len(trial.calls) == 1
+    first = await checks.admit(trial.cli, "2")
+    trial.path.unlink()
     trial.started.clear()
     trial.release.clear()
     async with asyncio.timeout(HANG_GUARD_S):
         waiting = asyncio.create_task(checks.admit(trial.cli, "2"))
         await trial.started.wait()
-        checks.distrust(trial.cli, "2", "tool")
+        checks.distrust(first, "2")
         trial.release.set()
         with pytest.raises(StartError, match="2.*without"):
             await waiting
     with pytest.raises(StartError, match="2.*without"):
         await trial.checks().admit(trial.cli, "2")
-    assert len(trial.calls) == 2
+    assert len(trial.calls) == 3
 
 
 @pytest.mark.parametrize(
@@ -255,32 +255,90 @@ async def test_unreadable_store_may_hold_a_failure(trial: Trial, broken: bytes) 
     assert not trial.calls and trial.path.read_bytes() == broken
 
 
-async def test_storage_failure_cannot_interrupt_distrust_or_revive_a_pass(
+async def both_sides(trial: Trial) -> tuple[VersionChecks, str]:
+    """A store with one version that failed in a real chat, and one that passed."""
+    checks = trial.checks()
+    checks.distrust(await checks.admit(trial.cli, "1"), "1")
+    return checks, await checks.admit(trial.cli, "2")
+
+
+@pytest.mark.parametrize("saves", [True, False], ids=["the second time", "never"])
+async def test_a_failure_that_cannot_be_saved_revives_no_pass(
+    trial: Trial, monkeypatch: pytest.MonkeyPatch, saves: bool
+) -> None:
+    checks, passed = await both_sides(trial)
+    save, tries = check.write, []
+
+    def broken(folder: Path, files: dict[str, str]) -> bool:
+        tries.append(files)
+        if len(tries) == 1 or not saves:
+            raise OSError("private path")
+        return save(folder, files)
+
+    monkeypatch.setattr(check, "write", broken)
+    checks.distrust(passed, "2")
+    with pytest.raises(StartError, match="2.*without") as refused:
+        await checks.admit(trial.cli, "2")
+    assert ("couldn't save" in refused.value.message) is not saves
+    with pytest.raises(StartError, match="1.*without"):
+        await checks.admit(trial.cli, "1")
+    monkeypatch.undo()
+    tried = len(trial.calls)
+    for version in "12":  # after a restart
+        if saves:
+            with pytest.raises(StartError, match=f"{version}.*without"):
+                await trial.checks().admit(trial.cli, version)
+        else:
+            await trial.checks().admit(trial.cli, version)
+    assert len(trial.calls) == tried + (0 if saves else 2)
+
+
+async def test_a_failure_replaces_a_store_that_cannot_be_read(trial: Trial) -> None:
+    checks, passed = await both_sides(trial)
+    trial.path.write_bytes(b"{")
+    checks.distrust(passed, "2")
+    with pytest.raises(StartError, match="2.*without"):
+        await trial.checks().admit(trial.cli, "2")
+
+
+async def test_a_pass_that_cannot_be_saved_admits_no_chat(
     trial: Trial, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(*args: object) -> None:
         raise OSError("private path")
 
-    checks = trial.checks()
-    await checks.admit(trial.cli, "1")
     monkeypatch.setattr(check, "write", broken)
     with pytest.raises(StartError, match="data folder"):
-        await checks.admit(trial.cli, "2")
-    checks.distrust(trial.cli, "1", "tool")
-    with pytest.raises(StartError, match="1.*without permission"):
-        await checks.admit(trial.cli, "1")
-    assert "1" in (checks.withdrawn(trial.cli, "1") or "")
-    monkeypatch.undo()
-    tried = len(trial.calls)  # after a restart the pass of before counts no more
-    await trial.checks().admit(trial.cli, "1")
-    assert len(trial.calls) == tried + 1
+        await trial.checks().admit(trial.cli, "1")
 
 
-async def test_a_running_chat_can_ask_whether_its_version_still_passes(trial: Trial) -> None:
+async def test_a_program_that_is_gone_by_then_still_fails_alone(trial: Trial) -> None:
     checks = trial.checks()
-    await checks.admit(trial.cli, "1")
-    await checks.admit(trial.cli, "2")
-    assert checks.withdrawn(trial.cli, "1") is None
-    trial.cli.unlink()  # an update can have taken the program away since
-    checks.distrust(trial.cli, "1", "tool")
-    assert checks.withdrawn(trial.cli, "1") and checks.withdrawn(trial.cli, "2") is None
+    first, _second = await checks.admit(trial.cli, "1"), await checks.admit(trial.cli, "2")
+    stamp, held = trial.cli.stat(), trial.cli.read_bytes()
+    trial.cli.unlink()  # an update took it away
+    checks.distrust(first, "1")
+    trial.cli.write_bytes(held)
+    os.utime(trial.cli, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    for asked in (checks, trial.checks()):
+        await asked.admit(trial.cli, "2")
+        with pytest.raises(StartError, match="1.*without"):
+            await asked.admit(trial.cli, "1")
+    assert len(trial.calls) == 2
+
+
+async def test_every_chat_of_a_version_hears_at_once_that_it_lost_its_pass(trial: Trial) -> None:
+    checks = trial.checks()
+    first, second = await checks.admit(trial.cli, "1"), await checks.admit(trial.cli, "2")
+    heard: list[str] = []
+    stays = checks.watch(first, lambda why: heard.append(f"a: {why}"))
+    checks.watch(first, lambda why: heard.append(f"b: {why}"))
+    checks.watch(second, lambda why: heard.append(f"c: {why}"))
+    checks.watch(first, lambda why: heard.append(f"d: {why}"))()  # closed before
+    checks.distrust(first, "1")
+    assert [words[:12] for words in heard] == ["a: Version 1", "b: Version 1"]
+    stays()  # a chat closes after it was told
+    checks.distrust(first, "1")
+    assert len(heard) == 2
+    with pytest.raises(StartError, match="1.*without"):
+        checks.watch(first, heard.append)  # one that was let in and has only now opened

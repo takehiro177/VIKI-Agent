@@ -658,9 +658,10 @@ class SessionActor:
         # The transcript that holds the history: a fork's source (its entries are copied into
         # the fork with the same uuids and timestamps, and the fork's own file appears late).
         self.history_source = launch.fork_of or session_id
-        self._reopened = native_id is not None  # bound to its agent's session before
+        # Used before, with a record that this app keeps.
+        self._recorded = native_id is not None and provider_record(provider).app_record
         # Whether the chat is older than this launch.
-        self._had_turns = self.transcript_expected
+        self._had_turns = self.transcript_expected or native_id is not None
 
     @property
     def generation(self) -> str:
@@ -888,11 +889,12 @@ class SessionActor:
     @property
     def transcript_expected(self) -> bool:
         """This session's transcript should already be there: a resumed session, a
-        fork (its history is the source's file) or a session whose process was dropped after a
-        send, which re-arms a resume. False for a brand-new session during its first process:
-        the file appears on the first turn, and a reload racing that first write must not read
-        as a missing transcript, so `_sent` is deliberately not consulted."""
-        return bool(self._launch.resume or self._launch.fork_of is not None or self._reopened)
+        fork (its history is the source's file), a session whose process was dropped after a
+        send, which re-arms a resume, or one whose record this app keeps. False for a brand-new
+        session during its first process: the file appears on the first turn, and a reload racing
+        that first write must not read as a missing transcript, so `_sent` is deliberately not
+        consulted."""
+        return bool(self._launch.resume or self._launch.fork_of is not None or self._recorded)
 
     @property
     def own_run(self) -> bool:

@@ -65,13 +65,14 @@ class Calls:
         if not call_id:
             return None
         call, sure = self._open.get(call_id), known.get("sure", False)
+        new = call is None
         if call is None and not sure and (over := self._over.get(call_id)) is not None:
             late = Call(
                 id=call_id, state=known.get("state", "open"), exit_code=known.get("exit_code")
             )
             if over.ran or not late.ran:
                 return None
-            call, known = over, {"state": "done", "exit_code": late.exit_code}
+            call, known, new = over, {"state": "done", "exit_code": late.exit_code}, False
         call = call or Call(id=call_id)
         if call.sure:
             own = {name: known.pop(name) for name in _OWN if name in known}
@@ -91,7 +92,7 @@ class Calls:
             )
             if len(self._over) > MAX_OVER:
                 del self._over[next(iter(self._over))]
-        return Called(call)
+        return Called(call, new)
 
     def find(self, call_id: str) -> Call | None:
         """A call that is not over."""

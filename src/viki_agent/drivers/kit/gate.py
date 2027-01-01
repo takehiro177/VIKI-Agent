@@ -22,6 +22,7 @@ from typing import Literal
 from viki_agent.drivers.kit.hook import ENV as HOOK_ENV
 from viki_agent.drivers.provider import ModeReach
 from viki_agent.drivers.roster import agent_place
+from viki_agent.workspaces import root_key
 
 MAX_REMEMBERED = 4096
 
@@ -65,10 +66,12 @@ class Step:
 
 @dataclass(frozen=True)
 class Judged:
-    """This app's answer to a step, and where the step's paths led as it was given."""
+    """This app's answer to a step, with where the step's paths led as it was given, and whether
+    one of them is in a folder that was taken away from the chat."""
 
     verdict: Verdict
     places: tuple[Path, ...] = ()
+    away: bool = False
 
 
 class Kept:
@@ -80,7 +83,7 @@ class Kept:
         """`env` is the environment of the agent's process, whose variables can name the folder.
         `open_folders`, inside the folder, are the chat's own."""
         real = folder.resolve()
-        self._folders = {folder, real}
+        self._folders = {_same(folder), _same(real)}
         # Each with where it has to be: a link in its place opens nothing.
         self.open = {own: real / own.relative_to(folder) for own in open_folders}
         spelled, names = {str(folder)}, [HOOK_ENV.casefold()]
@@ -111,7 +114,7 @@ class Kept:
         ) or any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) for name in self._names)
 
     def holds(self, path: Path) -> bool:
-        return any(map(path.is_relative_to, self._folders)) and not any(
+        return any(map(_same(path).is_relative_to, self._folders)) and not any(
             path.is_relative_to(own) or path.is_relative_to(real) for own, real in self.open.items()
         )
 
@@ -153,10 +156,11 @@ class Gate:
             return Judged("no")
         if any(map(self._kept.holds, (*places, *perhaps))):
             return Judged("no")
-        return Judged(self._verdict(step, places), places)
+        away = any(map(self._taken_away, places))
+        return Judged("ask" if away else self._verdict(step, places), places, away)
 
     def _verdict(self, step: Step, places: tuple[Path, ...]) -> Verdict:
-        if step.kind == "question" or any(map(self._taken_away, places)):
+        if step.kind == "question":
             return "ask"
         if self._reach == "full":
             return "yes"
@@ -208,7 +212,7 @@ class Gate:
         )
 
     def _taken_away(self, path: Path) -> bool:
-        return any(path.is_relative_to(folder.resolve()) for folder in self.left_out)
+        return any(_same(path).is_relative_to(_same(folder.resolve())) for folder in self.left_out)
 
     def _inside(self, path: Path, writes: bool) -> bool:
         """Whether a real path is in one of the chat's folders. An edit must also be of an
@@ -234,6 +238,12 @@ class Gate:
             return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
         except OSError, ValueError, RuntimeError:
             return False
+
+
+def _same(path: Path) -> Path:
+    """A path for a refusal to compare: in one spelling, where this system's disks take several for
+    one place. What opens a folder compares exactly."""
+    return Path(root_key(path))
 
 
 def _plain(raw: str) -> bool:

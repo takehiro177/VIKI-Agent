@@ -135,16 +135,22 @@ async def test_the_models_come_with_their_levels_and_without_what_the_plan_refus
     assert rig.calls.count("session/new") == 2
 
 
-@pytest.mark.parametrize("there", [False, True], ids=["a new chat", "a chat of before"])
+@pytest.mark.parametrize(
+    "there",
+    ["", SESSION.upper(), SESSION],
+    ids=["a new chat", "a chat of before", "one in other letters"],
+)
 async def test_a_check_leaves_nothing_of_its_own_and_takes_nothing_else(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, there: bool
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, there: str
 ) -> None:
     home = rig.data / "copilot"
-    notes = home / "session-state" / SESSION
+    notes = home / "session-state" / SESSION.upper()
     other = home / "session-state" / "a-chat"
-    account = rig.account(SIGNED_IN)
+    opened = {"sessionId": notes.name, **settings("auto")}
+    account = rig.account({**SIGNED_IN, "session/new": [{"reply": opened}]})
     await read(account)  # makes the private folder
-    for folder in (other, *([notes] if there else [])):
+    before = [other, *([notes.with_name(there)] if there else [])]
+    for folder in before:
         folder.mkdir(parents=True)
     call = Rpc.call
 
@@ -156,7 +162,8 @@ async def test_a_check_leaves_nothing_of_its_own_and_takes_nothing_else(
 
     monkeypatch.setattr(Rpc, "call", opens)
     await read(account)
-    assert notes.exists() is there and other.is_dir()
+    assert all(folder.is_dir() for folder in before)
+    assert there or not notes.exists()
     assert not (home / "no-project").exists()
 
 

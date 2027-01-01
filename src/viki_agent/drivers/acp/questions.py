@@ -16,6 +16,7 @@ from viki_agent.events import Question, QuestionAsked, QuestionOption
 
 MAX_FIELDS = 8
 MAX_OPTIONS = 64
+MAX_LABEL_PARTS = 256  # of all labels together, cut at their commas
 # A form's own "decline" can tell an agent to decide by itself. So each reply goes back as words.
 ANSWER = "answer"
 MSG_DISMISSED = "The owner did not choose an answer. Do not assume one; ask in the chat."
@@ -85,8 +86,11 @@ def _several(picked: str, options: Mapping[str, Any]) -> list[str]:
 
 
 def _joins_two_ways(labels: Iterable[str]) -> bool:
-    """Whether the card's comma-joined answer could stand for two different sets of labels."""
+    """Whether the card's comma-joined answer could stand for two different sets of labels, or
+    has too many commas to tell."""
     words = {tuple(label.split(", ")) for label in labels}
+    if sum(map(len, words)) > MAX_LABEL_PARTS:
+        return True
     # Sardinas-Patterson: follow what one reading is ahead of the other by. The two readings
     # end together when that is a whole label.
     ahead = {b[len(a) :] for a in words for b in words if a != b and b[: len(a)] == a}

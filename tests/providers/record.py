@@ -52,6 +52,7 @@ def _record(agent: str, name: str, home: str, *, plain: bool) -> Provider:
         watches_bot_chats=False,
         forks=False,
         profiles=False,
+        app_record=plain,
     )
 
 

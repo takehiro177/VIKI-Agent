@@ -216,6 +216,7 @@ class CopilotDialect(Dialect):
         self._asked = False  # the newest prompt has no answer yet
         self._spent = Usage()  # by the newest reply and its helpers
         self._idle = False  # that reply is over
+        self._quiet = False  # and so is all its work, which was said before the prompt's answer
         # The running subagents, each with the id of its row and the name there.
         self._helpers: dict[str, tuple[str, str]] = {}
 
@@ -329,6 +330,7 @@ class CopilotDialect(Dialect):
             case "user.message":
                 yield Heard()
             case "assistant.turn_start":
+                self._quiet = False
                 if self._idle:
                     self._idle, self._spent = False, Usage()
                 yield Began()
@@ -337,7 +339,9 @@ class CopilotDialect(Dialect):
                 status: TurnStatus = "cancelled" if about.get("aborted") is True else "success"
                 yield Ended(status=status, usage=self._spent, unsure=True)
             case "session.idle":
-                if not self._asked:  # else the prompt's answer comes now, with the tokens
+                if self._asked:
+                    self._quiet = True  # the prompt's answer comes now, with the tokens
+                else:
                     yield Running(0)
             case "session.usage_info":
                 if limit := count(about.get("tokenLimit")):
@@ -368,14 +372,14 @@ class CopilotDialect(Dialect):
             )
 
     def prompted(self) -> None:
-        self._asked = True
+        self._asked, self._quiet = True, False
 
     def answered(self, result: Object) -> Iterable[Signal]:
         self._asked = False
         stopped = result.get("stopReason") in STOPPED
         # The answer's own count is for the whole session.
         yield Ended(status="cancelled" if stopped else "success", usage=self._spent)
-        if not stopped:  # a Stop leaves the background work running, until `session.idle`
+        if not stopped or self._quiet:  # a Stop can leave background work, until `session.idle`
             yield Running(0)
 
     def _spend(self, about: Object) -> None:

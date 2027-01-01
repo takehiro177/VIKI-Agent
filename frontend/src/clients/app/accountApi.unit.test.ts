@@ -155,16 +155,19 @@ test("a file VIKI Agent did not write is passed on with its absolute path", asyn
   }
 });
 
-test("an own account's status waits out a first start, its other reads do not", async () => {
+test.each([
+  ["codex", 30_000],
+  ["copilot", 95_000], // its program unpacks itself at its first start
+] as const)("only the status of %s waits as long as its program may need", async (agent, wait) => {
   const timeout = vi.spyOn(AbortSignal, "timeout");
   const fetchImpl = vi.fn<typeof fetch>();
   fetchImpl.mockResolvedValueOnce(
     Response.json({ state: "ready", models: [], login_pending: false }),
   );
   fetchImpl.mockResolvedValueOnce(Response.json({ observation: null }));
-  const api = createAccountApi("copilot", "", fetchImpl);
+  const api = createAccountApi(agent, "", fetchImpl);
   await api.status();
-  expect(timeout).toHaveBeenLastCalledWith(95_000);
+  expect(timeout).toHaveBeenLastCalledWith(wait);
   await api.limits();
   expect(timeout).toHaveBeenLastCalledWith(30_000);
   timeout.mockRestore();

@@ -49,6 +49,8 @@ export interface AgentRow {
   skillsBeforeStart: boolean;
   /** Whether VIKI Agent keeps the chat's record itself, not the agent. */
   appRecord: boolean;
+  /** How long the window waits to hear whether it is signed in: a little longer than the server. */
+  statusSeconds: number;
   notes: boolean;
   replyTimes: boolean;
 }
@@ -113,6 +115,7 @@ export const CHAT_CAPABILITIES = {
     skills: "commands",
     skillsBeforeStart: true,
     appRecord: false,
+    statusSeconds: 15,
     notes: true,
     replyTimes: false,
   },
@@ -168,6 +171,7 @@ export const CHAT_CAPABILITIES = {
     skills: "text",
     skillsBeforeStart: true,
     appRecord: false,
+    statusSeconds: 30,
     notes: false,
     replyTimes: true,
   },
@@ -230,6 +234,7 @@ export const CHAT_CAPABILITIES = {
     skills: "commands",
     skillsBeforeStart: false,
     appRecord: true,
+    statusSeconds: 95,
     notes: false,
     replyTimes: true,
   },

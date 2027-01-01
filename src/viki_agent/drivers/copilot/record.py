@@ -50,6 +50,7 @@ COPILOT = Provider(
     forks=False,
     own_account=True,
     profiles=False,
+    app_record=True,
     bots=None,
     mode_restarts=True,
 )

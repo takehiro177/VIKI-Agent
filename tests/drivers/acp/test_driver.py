@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from viki_agent import protection
+from viki_agent.conversations.stream_state import encoded_size
 from viki_agent.drivers.acp import driver as driver_module
 from viki_agent.drivers.acp import reply as reply_module
 from viki_agent.drivers.acp.dialect import AUTH_REQUIRED
@@ -55,7 +56,7 @@ from viki_agent.events import (
     UserMessage,
 )
 from viki_agent.session_temp import SessionTemp
-from viki_agent.turn_input import Attachment, TurnInput
+from viki_agent.turn_input import Attachment, AttachmentUnavailable, TurnInput
 
 HANG_GUARD_S = 30
 SESSION = "0f61e587-6bc6-4705-bec7-4a2137125b23"
@@ -249,22 +250,34 @@ class Record:
 class Checks:
     def __init__(self) -> None:
         self.admitted: list[str] = []
-        self.distrusted: list[tuple[str, str]] = []
+        self.distrusted: list[str] = []
         self.refusal: StartError | None = None
-        self.gone: str | None = None  # why this version no longer passes
+        self.lost = ""  # why this version no longer passes
+        self.chats: list[Callable[[str], None]] = []
         self.meanwhile: Callable[[], None] = lambda: None  # what happens while it checks
 
-    async def admit(self, cli: Path, version: str) -> None:
+    async def admit(self, cli: Path, version: str) -> str:
         self.admitted.append(version)
         self.meanwhile()
         if self.refusal is not None:
             raise self.refusal
+        return f"{cli.name} {version}"
 
-    def withdrawn(self, cli: Path, version: str) -> str | None:
-        return self.gone
+    def watch(self, key: str, stop: Callable[[str], None]) -> Callable[[], None]:
+        if self.lost:
+            raise StartError("bad_request", self.lost)
+        self.chats.append(stop)
+        return lambda: self.chats.remove(stop) if stop in self.chats else None
 
-    def distrust(self, cli: Path, version: str, tool: str) -> None:
-        self.distrusted.append((version, tool))
+    def distrust(self, key: str, version: str) -> None:
+        assert key == f"copilot.exe {version}"
+        self.distrusted.append(version)
+        self.lose()
+
+    def lose(self) -> None:
+        self.lost = "Version 1.0.129 ran a tool without permission."
+        for stop in tuple(self.chats):
+            stop(self.lost)
 
 
 @dataclass
@@ -496,6 +509,43 @@ async def test_a_hook_that_appears_during_the_start_ends_it(chat: Chat, when: st
     assert len(opened) == (when == "as the session opens")
 
 
+@pytest.mark.parametrize("when", ["while the version is checked", "as the session opens"])
+async def test_a_session_opens_with_this_apps_settings_alone(chat: Chat, when: str) -> None:
+    hook = chat.data / "copilot" / "hooks" / "viki-agent.json"
+    opened_with: list[bool] = []
+
+    def whole() -> bool:
+        return "preToolUse" in hook.read_text(encoding="utf-8")
+
+    def change() -> None:
+        hook.write_text("{}", encoding="utf-8")
+
+    async def opens(params: Object) -> Object:
+        opened_with.append(whole())
+        if when == "as the session opens":
+            change()
+        return {"sessionId": SESSION, **chat.agent.options()}
+
+    driver = chat.make()
+    chat.agent.answers["session/new"] = opens
+    if when == "as the session opens":  # it can have read either
+        assert "settings changed" in (await refused_start(chat)).message
+    else:
+        chat.checks.meanwhile = change
+        await driver.open()
+    assert opened_with == [True] and whole()
+
+
+async def test_a_version_that_loses_its_pass_during_the_start_opens_no_chat(chat: Chat) -> None:
+    async def opens(params: Object) -> Object:
+        chat.checks.lose()
+        return {"sessionId": SESSION, **chat.agent.options()}
+
+    chat.make()
+    chat.agent.answers["session/new"] = opens
+    assert "1.0.129" in (await refused_start(chat)).message
+
+
 async def test_settings_of_someone_else_start_no_program(chat: Chat) -> None:
     await chat.open()
     await chat.driver.close()
@@ -563,18 +613,34 @@ async def test_a_message_too_large_for_the_pipe_is_not_recorded(
     await chat.driver.send("é" * 400)
 
 
-async def test_a_version_that_lost_its_pass_in_another_chat_goes_no_further(chat: Chat) -> None:
+@pytest.mark.parametrize("working", [True, False])
+async def test_a_version_that_loses_its_pass_in_another_chat_ends_this_one(
+    chat: Chat, working: bool
+) -> None:
     await chat.open(mode="full_access")
     await chat.send()
-    chat.agent.begin("c", "powershell", command="x")
-    chat.checks.gone = "Version 1.0.129 ran a tool without permission."
-    assert (await chat.agent.permission("c"))["outcome"]["optionId"] == "reject_once"
-    with pytest.raises(SendError, match="1.0.129"):
-        await chat.driver.steer(TurnInput("And this"), "steer-1")
-    chat.agent.answer()
-    with pytest.raises(SendError, match="1.0.129") as refused:
-        await chat.driver.send("More")
-    assert refused.value.unsent and len(chat.record.sent) == 1
+    if not working:
+        chat.agent.answer()
+    chat.checks.lose()
+    assert not chat.driver.alive and not chat.driver.busy
+    assert [done.status for done in chat.of(TurnDone)] == ["error" if working else "success"]
+    error = chat.events[-1]
+    assert isinstance(error, Error) and error.message.startswith("GitHub Copilot was stopped")
+    assert "1.0.129" in error.message
+    await chat.until(lambda: not chat.agent.active)
+    assert chat.checks.chats == []
+
+
+async def test_a_closed_chat_is_held_by_nothing_it_shared(chat: Chat) -> None:
+    await chat.open()
+    lost = chat.record.on_failed
+    await chat.driver.close()
+    assert chat.record.on_failed != lost and chat.checks.chats == []
+    await chat.open()
+    first, next_one = chat.driver, lambda: None
+    chat.record.on_failed = next_one  # the chat's next process came before this one was gone
+    await first.close()
+    assert chat.record.on_failed is next_one
 
 
 @pytest.mark.parametrize("fault", ["store", "record", "folders"])
@@ -749,11 +815,11 @@ async def test_a_step_that_ran_without_a_yes_ends_the_process(chat: Chat, mode: 
     chat.agent.begin("c", "powershell", command="New-Item x")
     chat.agent.finish("c")
     await chat.until(lambda: not chat.agent.active)
-    assert chat.checks.distrusted == [("1.0.129", "powershell")]
+    assert chat.checks.distrusted == ["1.0.129"]
     assert not chat.driver.alive and not chat.driver.busy
     assert [done.status for done in chat.of(TurnDone)] == ["error"]
-    error = chat.events[-1]
-    assert isinstance(error, Error) and "New-Item x" in error.message
+    (error,) = chat.of(Error)
+    assert chat.events[-1] is error and "New-Item x" in error.message
     with pytest.raises(SendError):
         await chat.driver.send("More")
 
@@ -765,7 +831,7 @@ async def test_a_step_that_runs_against_a_deny_ends_the_process(chat: Chat) -> N
     await chat.agent.step("c", "powershell", command="x")
     chat.agent.finish("c")  # it ran against the user's word
     await chat.until(lambda: not chat.agent.active)
-    assert chat.checks.distrusted == [("1.0.129", "powershell")]
+    assert chat.checks.distrusted == ["1.0.129"]
 
 
 async def test_a_step_that_seemed_to_fail_still_needs_its_yes(chat: Chat) -> None:
@@ -776,7 +842,7 @@ async def test_a_step_that_seemed_to_fail_still_needs_its_yes(chat: Chat) -> Non
     assert chat.driver.alive
     chat.agent.finish("c")
     await chat.until(lambda: not chat.agent.active)
-    assert chat.checks.distrusted == [("1.0.129", "powershell")]
+    assert chat.checks.distrusted == ["1.0.129"]
     (error,) = chat.of(Error)
     assert "New-Item x" in error.message
 
@@ -793,6 +859,18 @@ async def test_a_yes_is_for_one_run(chat: Chat) -> None:
     chat.agent.begin("c", "powershell", command="z")
     chat.agent.finish("c")
     await chat.until(lambda: not chat.driver.alive)
+
+
+async def test_a_yes_that_was_not_used_is_none_for_the_next_call_of_that_id(chat: Chat) -> None:
+    await chat.open()
+    await chat.send()
+    chat.yes = True
+    assert await chat.agent.step("c", "powershell", command="x") == "allow_once"
+    chat.agent.finish("c", ok=False, output="No such command")
+    chat.agent.begin("c", "powershell", command="y")
+    chat.agent.finish("c")
+    await chat.until(lambda: not chat.driver.alive)
+    assert chat.checks.distrusted == ["1.0.129"]
 
 
 async def test_in_auto_the_agents_reviewer_decides_first(chat: Chat) -> None:
@@ -865,6 +943,53 @@ async def test_a_folder_taken_away_while_a_card_is_open_still_counts(chat: Chat)
     assert await asked == "allow_once"
 
 
+async def test_a_yes_counts_for_no_folder_that_was_taken_away_since(chat: Chat) -> None:
+    await chat.open()
+    await chat.send()
+    asked = asyncio.create_task(chat.agent.step("w", "create", path="tree/a.txt"))
+    await chat.until(lambda: chat.driver.pending())
+    chat.left_out = (chat.project / "tree",)  # another chat's worktree is there now
+    chat.driver.respond(chat.driver.pending()[0], PermissionAnswer(True))
+    assert await asked == "reject_once"
+
+
+@pytest.mark.parametrize("mode", ["ask", "full_access"])
+@pytest.mark.parametrize("since", ["a stop", "another message", "its call ended"])
+async def test_a_step_that_nobody_waits_for_any_more_gets_no_card_and_no_yes(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch, mode: str, since: str
+) -> None:
+    held, hold = [True], asyncio.Event()
+
+    async def slow() -> tuple[Path, ...]:
+        if held:
+            held.clear()
+            await hold.wait()
+        return ()
+
+    await chat.open(mode=mode)
+    await chat.send()
+    monkeypatch.setattr(chat.driver, "_start", replace(chat.driver._start, check_roots=slow))
+    chat.agent.begin("c", "powershell", command="x")
+    asked = chat.agent.permission("c")
+    await chat.until(lambda: not held)
+    stopping: list[asyncio.Task[None]] = []
+    if since == "its call ended":
+        chat.agent.finish("c", ok=False)
+    else:
+        stopping.append(asyncio.create_task(chat.driver.interrupt()))
+        await chat.until(lambda: chat.agent.calls[-1][0] == "session/cancel")
+        if since == "another message":
+            chat.agent.answer("cancelled")
+            await chat.send("Something else")
+    hold.set()
+    async with asyncio.timeout(HANG_GUARD_S):
+        assert (await asked)["outcome"] == {"outcome": "cancelled"}
+    assert chat.of(PermissionRequested) == []
+    chat.agent.answer("cancelled")
+    await asyncio.gather(*stopping)
+    assert chat.driver.alive
+
+
 async def test_a_late_yes_counts_only_while_the_folders_are_the_chats(
     chat: Chat, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -925,6 +1050,30 @@ async def test_a_helpers_card_goes_with_what_it_was_for(chat: Chat, end: str) ->
         chat.agent.answer()
     assert (await asked)["outcome"] == {"outcome": "cancelled"}
     assert not chat.driver.pending() and len(chat.of(RequestCancelled)) == 1
+
+
+@pytest.mark.parametrize("first", ["the work", "the answer"])
+async def test_a_stop_that_ends_a_helper_takes_its_card(chat: Chat, first: str) -> None:
+    await chat.open()
+    await chat.send()
+    chat.agent.begin("c", "powershell", agent="helper", command="x")
+    asked = chat.agent.permission("c")
+    await chat.until(lambda: chat.driver.pending())
+    stopping = asyncio.create_task(chat.driver.interrupt())
+    await chat.until(lambda: chat.agent.calls[-1][0] == "session/cancel")
+    chat.agent.event("assistant.idle", aborted=True)
+    assert chat.driver.pending()  # a helper can outlive a Stop
+    for _ in range(2):  # which of the two Copilot says first is not settled
+        if first == "the work":
+            chat.agent.event("session.idle")
+            first = "the answer"
+        else:
+            chat.agent.answer("cancelled")
+            first = "the work"
+    await stopping
+    async with asyncio.timeout(HANG_GUARD_S):
+        assert (await asked)["outcome"] == {"outcome": "cancelled"}
+    assert not chat.driver.pending() and chat.driver.alive
 
 
 async def test_a_request_for_another_chat_or_after_the_reply_gets_nothing(chat: Chat) -> None:
@@ -996,16 +1145,19 @@ async def test_a_reply_is_told_once_in_order(chat: Chat) -> None:
 async def test_a_reply_of_any_length_arrives_whole(
     chat: Chat, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(reply_module, "MAX_TEXT", 10)
+    # A block is one event, and the window's socket takes none of 4 MiB.
+    assert reply_module.MAX_BLOCK + 65536 < 4 << 20
+    monkeypatch.setattr(reply_module, "MAX_BLOCK", 100)
     await chat.open()
     await chat.send()
-    for piece in ("0123456", "789abcdefghijklmnopqrstuv", "wxyz"):
+    pieces = ("0123456", "ab \U0001f30d" * 30, "é" * 40, "\x01" * 17, "x" * 98, "end")
+    for piece in pieces:
         chat.agent.say(piece)
     chat.agent.event("assistant.idle")
     chat.agent.answer()
     blocks = [done.text for done in chat.of(TextDone)]
-    assert "".join(blocks) == "0123456789abcdefghijklmnopqrstuvwxyz"
-    assert max(map(len, blocks)) == 10
+    assert "".join(blocks) == "".join(pieces) and all(blocks)
+    assert 50 < max(map(encoded_size, blocks)) <= 102  # with its quotes
     by_block: dict[str, str] = {}
     for piece in chat.of(TextDelta):
         by_block[piece.block_id] = by_block.get(piece.block_id, "") + piece.text
@@ -1251,7 +1403,7 @@ async def test_a_record_that_the_disk_refuses_ends_the_chat(chat: Chat) -> None:
     chat.record.failed = True
     (card,) = chat.of(PermissionRequested)
     chat.driver.respond(card.tool_use_id, PermissionAnswer(True))
-    assert (await asked)["outcome"]["optionId"] == "reject_once"  # before anyone is told
+    assert (await asked)["outcome"] == {"outcome": "cancelled"}  # before anyone is told
     chat.record.fail()
     (error,) = chat.of(Error)
     assert "record" in error.message and not chat.driver.alive
@@ -1370,6 +1522,70 @@ async def test_a_stop_during_preparation_ends_what_the_agent_does_by_itself(
         await sending
     assert [done.status for done in chat.of(TurnDone)] == ["cancelled"]
     assert chat.driver.alive and not chat.driver.busy and chat.record.sent == []
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["which goes on", "which is over"])
+@pytest.mark.parametrize("why", ["picture", "folders", "stop", "crash"])
+async def test_what_the_agent_says_by_itself_is_kept_when_the_message_does_not_go(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch, why: str, over: bool
+) -> None:
+    await chat.open()
+    agent, hold = chat.agent, asyncio.Event()
+
+    async def slow(attachment: Attachment | None = None) -> Any:
+        await hold.wait()
+        if why == "folders":
+            raise StartError("bad_request", "The folders changed.")
+        return () if attachment is None else b"not its bytes"
+
+    async def send() -> None:
+        """As the chat does it: it says why a message failed, and ends the process or not."""
+        image = (IMAGE,) if why == "picture" else ()
+        try:
+            await chat.driver.send_turn(TurnInput("Look", image))
+        except (AttachmentUnavailable, SendError) as failure:
+            chat.events.append(Error(code="bad_request", message="Not sent.", recoverable=True))
+            if isinstance(failure, SendError):
+                await chat.driver.close()
+
+    slows = {"read_image" if why == "picture" else "check_roots": slow}
+    monkeypatch.setattr(chat.driver, "_start", replace(chat.driver._start, **slows))
+    sending = asyncio.create_task(send())
+    await chat.until(lambda: chat.driver.busy)
+    agent.event("assistant.turn_start")
+    agent.say("One helper", "own")
+    if over:
+        agent.event("assistant.idle")
+    if why == "stop":
+        await chat.driver.interrupt()
+    if why == "crash":
+        agent.die()
+    hold.set()
+    if why == "stop" and not over:
+        await chat.until(lambda: agent.calls[-1][0] == "session/cancel")
+        agent.event("assistant.idle", aborted=True)
+        agent.event("session.idle")
+    await sending
+    shown, goes_on = chat.of(TurnStarted), why == "picture" and not over
+    assert len(shown) == goes_on and chat.record.sent == []
+    if goes_on:
+        assert chat.events.index(chat.of(Error)[0]) < chat.events.index(shown[0])
+        agent.say(" is done.", "own")
+        agent.event("assistant.idle")
+        agent.event("session.idle")
+    told = TurnStarted | TextDone | TurnDone
+    started, *kept = [event for event in chat.record.events if isinstance(event, told)]
+    assert isinstance(started, TurnStarted)
+    said = [event.text for event in kept if isinstance(event, TextDone)]
+    assert said == ["One helper", " is done."][: 1 + goes_on]
+    (first, *_) = [event for event in kept if isinstance(event, TurnDone)]
+    assert kept.index(first) == len(said)
+    ends = {"stop": "cancelled", "folders": "cancelled", "crash": "error"}
+    assert first.status == ("success" if over else ends.get(why, "success"))
+    assert chat.driver.alive == (why in ("picture", "stop")) and not chat.driver.busy
+    if chat.driver.alive:
+        await chat.send("Again")
+        assert chat.record.sent == [("Again", 0)]
 
 
 async def test_the_menu_leaves_out_what_this_chat_refuses(chat: Chat) -> None:

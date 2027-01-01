@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from viki_agent.conversations.artifacts import MAX_ARTIFACT_PREVIEW_BYTES, result_preview
+from viki_agent.conversations.stream_state import encoded_size
 from viki_agent.drivers.acp.signals import Call, Ended, Said
 from viki_agent.drivers.kit.gate import Step
 from viki_agent.drivers.tool_rows import command_detail, compact, shell_row
@@ -24,7 +25,10 @@ from viki_agent.events import (
     ToolStarted,
 )
 
-MAX_TEXT = 4 * 1024 * 1024
+# Of one block's text as JSON, half of what the window's socket takes at once. No model writes as
+# much, so only a runaway text is ever cut.
+MAX_BLOCK = 2 * 1024 * 1024
+MAX_ESCAPED = 12  # bytes that one character can take there
 
 
 def started_row(step: Step, block_id: str) -> ToolStarted:
@@ -53,11 +57,13 @@ class _Block:
         return "".join(self._pieces)
 
     def take(self, text: str) -> tuple[str, str]:
-        """Add as much of `text` as a block holds. Returns that and the rest."""
-        taken, rest = text[: MAX_TEXT - self.size], text[MAX_TEXT - self.size :]
-        self._pieces.append(taken)
-        self.size += len(taken)
-        return taken, rest
+        """Add as much of `text` as surely fits. Returns that and the rest, for the next block."""
+        room, rest = MAX_BLOCK - self.size, ""
+        if len(text) > room or encoded_size(text) > room:
+            text, rest = text[: room // MAX_ESCAPED], text[room // MAX_ESCAPED :]
+        self._pieces.append(text)
+        self.size += encoded_size(text)
+        return text, rest
 
 
 @dataclass(eq=False)
@@ -86,18 +92,25 @@ class Reply:
         while rest:
             block = self._said = self._said or _Block(piece.message)
             text, rest = block.take(rest)
-            self.emit(TextDelta(block_id=block.id, text=text))
-            if block.size >= MAX_TEXT:
-                self._end_said()  # what follows goes on in the next one
+            if text:
+                self.emit(TextDelta(block_id=block.id, text=text))
+            if rest:
+                self._end_said()
 
     def thought(self, text: str) -> None:
         self._end_said()
         while text:
             block = self._thought = self._thought or _Block()
             taken, text = block.take(text)
-            self.emit(ThinkingDelta(block_id=block.id, text=taken))
-            if block.size >= MAX_TEXT:
+            if taken:
+                self.emit(ThinkingDelta(block_id=block.id, text=taken))
+            if text:
                 self._end_thought()
+
+    def pause(self) -> None:
+        """End the open text: what follows it stands in another turn."""
+        self._end_thought()
+        self._end_said()
 
     def keep(self, note: Callable[[Event], None]) -> None:
         """Put on record what is said so far: a message is about to join, and comes after it. The
@@ -136,8 +149,7 @@ class Reply:
 
     def close(self) -> None:
         """End what is still open, in the order it began."""
-        self._end_thought()
-        self._end_said()
+        self.pause()
         for call_id, block_id in self._steps.items():
             self._ended.add(call_id)
             summary = "Tool stopped" if self.stopping else "No result received"

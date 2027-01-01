@@ -91,15 +91,16 @@ class VersionChecks:
         self._running: dict[str, asyncio.Task[CheckResult]] = {}
         self._lock = threading.Lock()
         self._failed: dict[str, str] = {}
-        self._withdrawn: dict[tuple[Path, str], str] = {}
-        self._blocked = ""
+        self._chats: dict[str, list[Callable[[str], None]]] = {}  # how to end each that runs
+        self._closed = ""  # why no check is left to wait for
         self._early: dict[tuple[Path, str], asyncio.Task[None]] = {}
 
-    async def admit(self, cli: Path, version: str) -> None:
-        """Wait until it is known that this version asks before each step. Raises `StartError`."""
+    async def admit(self, cli: Path, version: str) -> str:
+        """Wait until it is known that this version asks before each step. Returns the name for
+        what was let in, which the file keeps when another takes its place. Raises `StartError`."""
         try:
             key = await asyncio.to_thread(_key, cli, version)
-            if failure := self._blocked or self._failed.get(key):
+            if failure := self._closed or self._failed.get(key):
                 raise StartError("bad_request", failure)
             task = self._running.get(key)
             if task is None:
@@ -118,7 +119,7 @@ class VersionChecks:
                 f"VIKI Agent couldn't read the program or keep its checks for version {version}. "
                 "Check access to the program and the app's data folder, then try again.",
             ) from None
-        if failure := self._failed.get(key) or self._blocked:
+        if failure := self._failed.get(key) or self._closed:
             raise StartError("bad_request", failure)
         if not allowed:
             raise StartError(
@@ -126,6 +127,21 @@ class VersionChecks:
                 f"VIKI Agent couldn't check version {version}. {result.reason} Try again or "
                 'turn on "Use versions that could not be checked" in Settings.',
             )
+        return key
+
+    def watch(self, key: str, stop: Callable[[str], None]) -> Callable[[], None]:
+        """Have `stop` told why as soon as what was let in as `key` loses its pass. Returns what a
+        chat calls when it closes. Raises `StartError` when the pass is lost already."""
+        if failure := self._failed.get(key):
+            raise StartError("bad_request", failure)
+        chats = self._chats.setdefault(key, [])
+        chats.append(stop)
+
+        def leave() -> None:
+            if stop in chats:
+                chats.remove(stop)
+
+        return leave
 
     def expect(self, cli: Path, version: str) -> None:
         """Check a version before a chat has to wait for it. Once: a chat that gets no yes from
@@ -150,7 +166,7 @@ class VersionChecks:
             result = await self._trial(cli, version)
         except asyncio.CancelledError:
             # Only `close` cancels this. The chats that wait for it hear why.
-            return CheckResult("untried", self._blocked)
+            return CheckResult("untried", self._closed)
         except Exception:
             result = CheckResult("untried", "The check stopped before it finished.")
         if await asyncio.to_thread(_key, cli, version) != key:
@@ -191,28 +207,39 @@ class VersionChecks:
                 _save(self._path, entries)
             return result
 
-    def distrust(self, cli: Path, version: str, tool: str) -> None:
-        """This version ran `tool` without asking."""
+    def distrust(self, key: str, version: str) -> None:
+        """What was let in as `key` ran a tool without asking. Every chat that runs it ends now,
+        and none starts with it again. No disk error stops this."""
         result = CheckResult("failed", "A tool ran without VIKI Agent's permission.")
-        why = f"Version {version} ran a tool without permission."
         try:
-            key = _key(cli, version)
             self._stored(key, version, result, seen=True)
-            why = self._failed[key]
         except _STORE_ERRORS:
-            # Never let a disk error interrupt the driver's stop or revive a pass.
-            why += " VIKI Agent couldn't save that failure. Check access to the app's data folder."
-            self._blocked = why
-            with suppress(OSError):
-                self._path.unlink(missing_ok=True)  # it still says that this version passed
-        self._withdrawn[cli, version] = why
+            self._failed[key] = f"Version {version} ran a tool without permission."
+            if not self._kept_failures(key, _Entry(version, SEEN, result.reason)):
+                self._failed[key] += (
+                    " VIKI Agent couldn't save that failure. Check access to the app's data folder."
+                )
+        for stop in tuple(self._chats.pop(key, ())):
+            stop(self._failed[key])
 
-    def withdrawn(self, cli: Path, version: str) -> str | None:
-        """Why a version that a running chat was let in with must not go on. Reads no disk."""
-        return self._withdrawn.get((cli, version))
+    def _kept_failures(self, key: str, failure: _Entry) -> bool:
+        """Take back a pass that the store could not change: start it anew with the failures alone.
+        Returns whether they are saved."""
+        with self._lock:
+            entries: dict[str, _Entry] = {}
+            with suppress(*_STORE_ERRORS):
+                entries = {
+                    name: entry for name, entry in _read(self._path).items() if entry.failure
+                }
+            try:
+                self._path.unlink(missing_ok=True)  # even if nothing can be written in its place
+                _save(self._path, {**entries, key: failure})
+            except _STORE_ERRORS:
+                return False
+            return True
 
     async def close(self) -> None:
-        self._blocked = "VIKI Agent is closing."
+        self._closed = "VIKI Agent is closing."
         tasks = tuple(self._running.values())
         for task in tasks:
             task.cancel()

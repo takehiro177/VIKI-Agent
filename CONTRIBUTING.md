@@ -141,14 +141,15 @@ the same short identifier throughout. The roster is part of the build.
    Check the minimum supported CLI version on startup of its process and report the
    `outdated` account state for older versions, as in `drivers/codex/account.py`.
    If reading history requires starting the agent, use a private chat record for `OwnHistory`
-   outside the thread binding. Write before sending and stop on a failed write.
-   A `missing` page is empty for a new chat, but the window warns that it cannot find
-   the record when it expects a transcript.
+   outside the thread binding. Write before sending and stop on a failed write. Set `app_record`
+   for it. A `missing` page is empty for a new chat, but the window warns that it cannot find
+   the record when it expects one.
 3. Add an `AgentRow` to `CHAT_CAPABILITIES` in `state/chatAgents.ts`. Match the server's
-   defaults, modes and reach. Set `listsServers`, `skillsBeforeStart` and `appRecord` to what the
-   agent does. Add the account hook to `accounts` in `App.tsx`, error wording to `ERROR_COPY` in
-   `components/Cards/ErrorCard.tsx` and setup help to `MCP_GUIDES` in
-   `components/Mcp/McpSetup.tsx`. Add the agent's names and prompts in `i18n/chatAgents.ts`.
+   defaults, modes and reach. Set `listsServers`, `skillsBeforeStart`, `appRecord` and
+   `statusSeconds` to what the agent does. Add the account hook to `accounts` in `App.tsx`,
+   error wording to `ERROR_COPY` in `components/Cards/ErrorCard.tsx` and setup help to
+   `MCP_GUIDES` in `components/Mcp/McpSetup.tsx`. Add the agent's names and prompts in
+   `i18n/chatAgents.ts`.
    Register a local logo in `components/AgentMark/agentIcons.ts` or use the letter tile.
    In `i18n/settings.ts`, add `settings.value.chat_default_agent.<id>` and
    `settings.value.chat_worker_agent.<id>`. Label and describe each new setting.

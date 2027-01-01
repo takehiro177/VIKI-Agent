@@ -2,6 +2,7 @@ import type { CodexModelOption } from "../../protocol";
 import {
   type AccountAgent,
   CHAT_AGENTS,
+  CHAT_CAPABILITIES,
   type ChatAgent,
   hasOwnAccount,
 } from "../../state/chatAgents";
@@ -268,7 +269,7 @@ export function createAccountApi(
         version,
         reason,
         config_path,
-      } = await request(path, "GET", signal, own ? 95_000 : timeoutMs);
+      } = await request(path, "GET", signal, CHAT_CAPABILITIES[agent].statusSeconds * 1000);
       const status = STATES.find((name) => name === state);
       if (
         !status ||

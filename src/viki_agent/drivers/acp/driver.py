@@ -75,6 +75,9 @@ from viki_agent.events import (
     RequestCancelled,
     SessionStarted,
     SteerEnded,
+    TextDone,
+    ThinkingDone,
+    ToolStarted,
     TurnDone,
     TurnStarted,
     TurnStatus,
@@ -199,6 +202,8 @@ class AcpDriver:
         self._session = start.thread_id or ""
         self._saved = start.thread_id is not None
         self._version = ""
+        self._pass = ""  # what the version's check calls the program that runs
+        self._unwatch: Callable[[], None] = lambda: None
         self._model, self._effort = start.model, start.effort
         self._settings: dict[str, updates.Choice] = {}
         self._written: dict[str, str] = {}  # the model and the thinking level this app chose
@@ -271,7 +276,8 @@ class AcpDriver:
             self._gate.left_out = left_out
 
     async def _check_project(self) -> None:
-        """Refuse a project with a file that the agent would run by itself."""
+        """Refuse a project with a file that the agent would run by itself. One that comes and goes
+        while a session opens stays unseen: who can do that runs programs here already."""
         folders = (self._launch.cwd, *self._launch.folders)
         runs = await asyncio.to_thread(homes.brought, folders, self._agent.runs_from_projects)
         if runs is not None:
@@ -288,11 +294,9 @@ class AcpDriver:
             raise SendError(exc.code, exc.message, unsent=True) from None
 
     async def _before_message(self) -> None:
-        """What has to hold before any message: the chat's folders, its version's pass and this
-        app's settings in the private folder."""
+        """What has to hold before any message: the chat's folders, and this app's settings in the
+        private folder."""
         await self._check_access()
-        if (why := self._checks.withdrawn(self._start.cli, self._version)) is not None:
-            raise SendError("bad_request", why, unsent=True)
         try:
             if await asyncio.to_thread(self._home.restore, self._files):
                 log.warning("%s's settings in its private folder had changed", self.name)
@@ -348,9 +352,16 @@ class AcpDriver:
         await self._rpc.start([str(self._start.cli), *agent.arguments], cwd=launch.cwd, env=env)
         await self._greet()
         await self._check_folders()
-        await self._check_project()  # to check a new version takes time enough for one to come
+        # To check a new version takes time enough for a file to come, and for one to change.
+        await self._check_project()
+        await asyncio.to_thread(self._home.restore, self._files)
         session = await self._open_session()
-        await self._check_project()  # one that came in this moment can have run
+        # What came in this moment can have run, and what changed can have been read.
+        await self._check_project()
+        if await asyncio.to_thread(self._home.restore, self._files):
+            raise StartError(
+                "bad_request", f"{self.name}'s settings changed while this chat started. Try again."
+            )
         folders = (launch.cwd, *launch.folders)
         notes = self._dialect.workspace(self._session)
         own = [launch.own, *([notes] if notes is not None else [])]
@@ -362,6 +373,7 @@ class AcpDriver:
         await self._check_folders()
         if not self.alive:
             raise RpcError("closed")
+        self._unwatch = self._checks.watch(self._pass, self._lose_pass)
         self._opened = True
         return SessionStarted(
             model=self.model or "",
@@ -382,7 +394,7 @@ class AcpDriver:
             oldest = ".".join(map(str, self._agent.oldest))
             raise StartError("bad_request", f"Update {self.name} to {oldest} or later.")
         self._version = ".".join(map(str, version))
-        await self._checks.admit(self._start.cli, self._version)
+        self._pass = await self._checks.admit(self._start.cli, self._version)
 
     async def _open_session(self) -> Object:
         where: Object = {"cwd": str(self._launch.cwd), "mcpServers": []}
@@ -443,11 +455,14 @@ class AcpDriver:
 
     async def close(self) -> None:
         self._closing = True
+        self._unwatch()
         self._withdraw(None)
         self._end_record()
         await self._rpc.close()
         await self._desk.close()
         await self._record.flush()
+        if self._record.on_failed == self._lose_record:  # else the chat's next process has it
+            self._record.on_failed = lambda: None
         await asyncio.to_thread(self._temp.release)
 
     def _end_record(self) -> None:
@@ -455,7 +470,10 @@ class AcpDriver:
         while this one still closes."""
         if self._shut:
             return
-        self._shut, self._early = True, None
+        if self._preparing is not None:
+            self._preparing.emit = self._note
+            self._go_alone(self._preparing)
+        self._shut = True
         reply, self._reply = self._reply, None
         if reply is not None:
             # Whoever closes a chat shows how its reply ended. Only the record has to be told.
@@ -481,6 +499,7 @@ class AcpDriver:
         # The chat shows a reply already while it is prepared.
         reply = self._reply or self._preparing
         if reply is not None:
+            self._go_alone(reply)
             self._end(reply, "error")
         self._ending = asyncio.create_task(self.close())
         self._emit(error)
@@ -509,6 +528,11 @@ class AcpDriver:
             prompt: Object = {"sessionId": self._session, "prompt": content}
             await self._weigh(prompt)
             await self._prepare(reply, text, len(attachments))
+        except BaseException:
+            self._go_alone(reply)
+            # The chat shows such a reply once it has said why the message did not go.
+            asyncio.get_running_loop().call_soon(self._show, reply)
+            raise
         finally:
             self._preparing = self._early = None
         if reply.stopping:
@@ -569,14 +593,37 @@ class AcpDriver:
             ) from None
         if not self._saved:
             await self._bind(reply)
-        if not reply.stopping and self.alive:
-            try:
-                await self._record.sending(text, pictures)
-            except OSError:
-                raise SendError("internal", MSG_NO_RECORD, unsent=True) from None
-            early, self._early = self._early or [], None
-            for event in early:
-                self._note(event)
+        if reply.stopping or not self.alive:
+            self._go_alone(reply)
+            return
+        try:
+            await self._record.sending(text, pictures)
+        except OSError:
+            raise SendError("internal", MSG_NO_RECORD, unsent=True) from None
+        early, self._early = self._early or [], None
+        for event in early:
+            self._note(event)
+
+    def _go_alone(self, reply: Reply) -> None:
+        """The message that `reply` is prepared for does not go out. So what the agent did by
+        itself meanwhile is a reply of its own, which may go on."""
+        if self._early is None:
+            return
+        reply.pause()
+        early, self._early = self._early, None
+        words = (TextDone, ThinkingDone, ToolStarted)
+        if not reply.early and not any(isinstance(event, words) for event in early):
+            return
+        for event in (TurnStarted(turn_id=str(uuid.uuid4())), *early):
+            self._note(event)
+        if reply.early:
+            self._reply, reply.heard = reply, True
+        else:
+            self._note(TurnDone(status="success", usage=Usage()))
+
+    def _show(self, reply: Reply) -> None:
+        if self._reply is reply:
+            self._start.emit(TurnStarted(turn_id=str(uuid.uuid4())))
 
     async def _bind(self, reply: Reply) -> None:
         """Tie the chat to the agent's session now that a message is due. A busy store is asked
@@ -729,6 +776,8 @@ class AcpDriver:
                 if shown is not None and not shown.stopping:
                     shown.thought(signal.text)
             case Called():
+                if signal.new and self._gate is not None:
+                    self._gate.spend(signal.call.id)  # a yes for an earlier call of that id
                 self._called(signal.call)
             case Allowed():
                 if self._gate is not None:
@@ -770,7 +819,6 @@ class AcpDriver:
         why, gate = self._held_back.get(call.id), self._gate
         if call.ran and gate is not None and gate.ran_unasked(step):
             what = step.command or ", ".join(step.paths) or step.detail or step.tool or step.label
-            self._checks.distrust(self._start.cli, self._version, step.tool)
             self._give_up(
                 Error(
                     code="bad_request",
@@ -779,6 +827,7 @@ class AcpDriver:
                     recoverable=False,
                 )
             )
+            self._checks.distrust(self._pass, self._version)
             return
         # Its own notes show a row only where the window has words for them, and a subagent's
         # steps are its own business: its row says how far it is.
@@ -853,6 +902,12 @@ class AcpDriver:
         """The disk refuses this chat's record. Nothing more may happen that is not kept."""
         self._give_up(Error(code="internal", message=MSG_NOT_KEPT, recoverable=False))
 
+    def _lose_pass(self, why: str) -> None:
+        """Another chat's process of this version did something without asking."""
+        self._give_up(
+            Error(code="bad_request", message=f"{self.name} was stopped. {why}", recoverable=False)
+        )
+
     # What the agent wants to do.
 
     def _hooked(self, told: Object) -> Object:
@@ -888,8 +943,16 @@ class AcpDriver:
             self._opened
             and not self._closing
             and not self._record.failed
-            and self._checks.withdrawn(self._start.cli, self._version) is None
             and (bool(self._work.agents) or (reply is not None and not reply.stopping))
+        )
+
+    def _waits(self, step: Step, reply: Reply | None) -> bool:
+        """Whether a step that asked while `reply` was open still waits for its answer. A
+        subagent's can outlive the reply."""
+        return (
+            self._may_ask()
+            and (bool(step.agent) or self._reply is reply)
+            and self._dialect.calls.find(step.id) is not None
         )
 
     async def _permit(self, params: Object) -> Object:
@@ -900,18 +963,22 @@ class AcpDriver:
         step = self._dialect.step(wanted.call)
         if wanted.yes is None or not self._may_ask() or self._refusal(step) is not None:
             return refused
+        reply = None if step.agent else self._reply
         seen = await self._judge(self._gate, step)
         allowed = seen.verdict == "yes"
-        if seen.verdict == "ask":
-            answer = await self._ask_user(step, self._gate.elsewhere(step, seen.places))
+        if seen.verdict == "ask" and self._waits(step, reply):
+            answer = await self._ask_user(step, reply, self._gate.elsewhere(step, seen.places))
             if answer is None:
                 return _WITHDRAWN
             if answer:
                 # The card can have been open for long. What it allows must still hold, and its
-                # paths must lead where they did.
+                # paths must lead where they did, in folders that are as much the chat's.
                 now = await self._judge(self._gate, step)
-                allowed = now.verdict != "no" and now.places == seen.places
-        if not allowed or not self._may_ask():
+                same = (now.places, now.away) == (seen.places, seen.away)
+                allowed = now.verdict != "no" and same
+        if not self._waits(step, reply):
+            return _WITHDRAWN
+        if not allowed:
             why = "Refused by VIKI Agent" if seen.verdict == "no" else "Not allowed"
             self._held_back.setdefault(step.id, why)
             return refused
@@ -926,13 +993,15 @@ class AcpDriver:
             return Judged("no")
         return await asyncio.to_thread(gate.judge, step)
 
-    async def _ask_user(self, step: Step, elsewhere: tuple[str, ...]) -> bool | None:
+    async def _ask_user(
+        self, step: Step, reply: Reply | None, elsewhere: tuple[str, ...]
+    ) -> bool | None:
         """Allow once or Deny, from the user. None when the request was withdrawn."""
         if len(self._cards) + len(self._forms) >= MAX_PENDING_CARDS:
             return False
         answer: asyncio.Future[bool | None] = asyncio.get_running_loop().create_future()
         card_id = f"step-{uuid.uuid4()}"
-        self._cards[card_id] = _Card(step, None if step.agent else self._reply, answer)
+        self._cards[card_id] = _Card(step, reply, answer)
         self._emit(_card(card_id, step, elsewhere, self._launch.cwd))
         try:
             return await answer

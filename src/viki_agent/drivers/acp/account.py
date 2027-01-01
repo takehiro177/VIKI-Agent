@@ -29,6 +29,7 @@ from viki_agent.drivers.kit import home as homes
 from viki_agent.drivers.kit.hook import hook_argv
 from viki_agent.drivers.kit.rpc import Object, Rpc, RpcError
 from viki_agent.events import CodexModelOption
+from viki_agent.workspaces import root_key
 
 LOGIN_TIMEOUT_S = 600.0
 MAX_MODELS = 64
@@ -143,7 +144,7 @@ class AcpAccount:
     def _noted(self) -> set[str]:
         """The chats that have a folder for their notes."""
         one = self._dialect.workspace("one")
-        return {path.name for path in one.parent.glob("*")} if one is not None else set()
+        return set() if one is None else {root_key(path.name) for path in one.parent.glob("*")}
 
     async def _ask(self, exe: Path, rpc: Rpc) -> AccountStatus:
         env = await self._prepare()
@@ -166,7 +167,7 @@ class AcpAccount:
                 raise
             return AccountStatus("signed_out", version=version)
         opened = self._dialect.workspace(updates.text(session.get("sessionId")))
-        if opened is not None and opened.name not in before:
+        if opened is not None and root_key(opened.name) not in before:
             self._opened = opened
         models = await self._list(rpc, session, (exe, version))
         return AccountStatus("ready", [*models], version=version)
