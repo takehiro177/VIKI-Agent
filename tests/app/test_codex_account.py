@@ -91,6 +91,9 @@ class FakeRPC:
         if self.script.refusal is not None:
             raise CodexRPCError(self.script.refusal)
         self.active = True
+        self.tell_at_start()
+
+    def tell_at_start(self) -> None:
         if self.script.told_at_start and self.notification is not None:
             self.notification("account/updated", {"authMode": "chatgpt", "planType": "plus"})
 
@@ -98,6 +101,7 @@ class FakeRPC:
         self.calls.append((method, params))
         match method:
             case "account/read":
+                self.tell_at_start()
                 return {
                     "requiresOpenaiAuth": True,
                     "account": {
@@ -624,7 +628,7 @@ async def test_a_usage_check_can_invalidate_an_offer(
     assert ready.state == "ready" and codex.known is None
 
 
-async def test_what_codex_reports_while_it_starts_is_no_change(
+async def test_what_codex_reports_before_its_first_answer_is_no_change(
     client: tuple[Script, CodexAccount, httpx.AsyncClient],
 ) -> None:
     script, codex, _ = client

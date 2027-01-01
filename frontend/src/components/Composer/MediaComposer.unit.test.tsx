@@ -968,3 +968,42 @@ test("adding an image after the limits could not be read reads them again", asyn
   expect(capabilities).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("alert").textContent).toContain("Checking the image limits");
 });
+
+test("a box for text alone says nothing of image limits while the draft holds an image", async () => {
+  const capabilities = vi.fn(async () => ({
+    maxAttachments: 10,
+    maxFileBytes: 1,
+    maxTurnBytes: 1,
+    maxDimension: 1,
+  }));
+  const api: AssetsApi = { upload: vi.fn(), read: vi.fn(async () => new Blob()), capabilities };
+  const image: Attachment = {
+    asset_id: "123e4567-e89b-12d3-a456-426614174022",
+    media_type: "image/png",
+    byte_size: 2,
+    width: 2,
+    height: 2,
+    name: "one.png",
+    modified_at: null,
+    source: "history",
+  };
+  render(
+    <MediaComposer
+      api={api}
+      textOnly
+      destinationAgent="codex"
+      attachments={[image]}
+      onAttachments={vi.fn()}
+      destinationLabel="Session"
+      editorKey="s-1"
+      running={false}
+      onStop={vi.fn()}
+      onSend={async () => true}
+    />,
+  );
+  await act(async () => flush());
+  expect(screen.getByText("Send to: Session")).toBeTruthy();
+  expect(capabilities).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Image limits/)).toBeNull();
+  expect(screen.queryByText(/choose a smaller/)).toBeNull();
+});

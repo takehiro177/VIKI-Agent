@@ -185,10 +185,10 @@ class CodexAccount:
         if self._last_read and self._last_read[0] != exe:
             self._last_read = self.known = None
         await rpc.open()
-        rpc.listen(self._notification)
         if self._last_read and self._last_read[1] != rpc.version:
             self._last_read = self.known = None
         ready, mode = await read_account(rpc)
+        rpc.listen(self._notification)
         if self._last_read != (exe, rpc.version, ready):
             self.known = None
             self._last_read = (exe, rpc.version, ready)

@@ -228,7 +228,7 @@ class CodexRPC:
         return self._child.pid if self._child is not None else None
 
     def listen(self, on_notification: Notification) -> None:
-        """Hear Codex from here on, and not what it said while it started."""
+        """Hear Codex from here on, and not what it said before."""
         self._on_notification = on_notification
 
     async def open(self) -> None:
