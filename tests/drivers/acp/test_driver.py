@@ -57,6 +57,7 @@ from viki_agent.events import (
     TurnStarted,
     UserMessage,
 )
+from viki_agent.session import SessionActor
 from viki_agent.session_temp import SessionTemp
 from viki_agent.turn_input import Attachment, AttachmentUnavailable, TurnInput
 
@@ -1753,28 +1754,17 @@ def turns(stream: Iterable[tuple[str, Object]], words: str) -> list[tuple[str, s
     return [(said, end) for said, end in seen]
 
 
-@pytest.mark.parametrize("over", [False, True], ids=["which goes on", "which is over"])
-@pytest.mark.parametrize(
-    ("why", "ends"),
-    [("picture", "error"), ("folders", "error"), ("stop", "cancelled"), ("crash", "error")],
-)
-async def test_what_the_agent_says_by_itself_is_kept_when_the_message_does_not_go(
-    chat: Chat, monkeypatch: pytest.MonkeyPatch, why: str, ends: str, over: bool
-) -> None:
+def attached(chat: Chat) -> SessionActor:
+    """The app's own session over this chat."""
+
     async def project(session_id: str) -> Path:
         return chat.project
 
     async def context(session_id: str) -> None:
         return None
 
-    async def told(*args: object) -> TurnInput:
-        return TurnInput("Look", (IMAGE,) if why == "picture" else ())
-
-    async def noted() -> None:
-        return None
-
     manager, _spawner = setup(chat.root, [])
-    actor = manager.attach(
+    return manager.attach(
         SID,
         "copilot",
         lambda launch, prefs, emit: chat.make(emit=emit),
@@ -1787,6 +1777,62 @@ async def test_what_the_agent_says_by_itself_is_kept_when_the_message_does_not_g
         profile=False,
         app_tools=None,
     )
+
+
+async def noted() -> None:
+    return None
+
+
+async def test_a_message_waits_for_no_one_behind_a_picture_that_cannot_be_read(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actor = attached(chat)
+    await actor.send("Hi")
+
+    async def read(attachment: Attachment) -> bytes:
+        return b"not its bytes"
+
+    monkeypatch.setattr(chat.driver, "_start", replace(chat.driver._start, read_image=read))
+    waiting: list[TurnInput] = []
+
+    def send(message: TurnInput) -> asyncio.Task[Any]:
+        async def accept(*args: object) -> TurnInput:
+            return message
+
+        return asyncio.create_task(
+            actor.send_command(
+                expected_generation=actor.generation,
+                accept=accept,
+                dispatch_intent=noted,
+                on_wait=lambda: waiting.append(message),
+            )
+        )
+
+    picture = send(TurnInput("Look", (IMAGE,)))
+    await chat.until(lambda: len(waiting) == 1)
+    words = send(TurnInput("Then this"))
+    await chat.until(lambda: len(waiting) == 2)
+    chat.agent.event("user.message")
+    chat.agent.answer()
+    await chat.until(lambda: len(chat.agent.prompts) == 2)
+    await picture
+    await words
+    assert [text for text, _ in chat.record.sent] == ["Hi", "Then this"]
+    await actor.close()
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["which goes on", "which is over"])
+@pytest.mark.parametrize(
+    ("why", "ends"),
+    [("picture", "error"), ("folders", "error"), ("stop", "cancelled"), ("crash", "error")],
+)
+async def test_what_the_agent_says_by_itself_is_kept_when_the_message_does_not_go(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch, why: str, ends: str, over: bool
+) -> None:
+    async def told(*args: object) -> TurnInput:
+        return TurnInput("Look", (IMAGE,) if why == "picture" else ())
+
+    actor = attached(chat)
     window = watch(actor)
     await actor.send("Hi")
     agent, hold = chat.agent, asyncio.Event()

@@ -533,9 +533,14 @@ class AcpDriver:
             await self._weigh(prompt)
             await self._prepare(reply, text, len(attachments))
         except AttachmentUnavailable:
-            # This process goes on. The chat ends the message's turn as soon as it hears of this.
+            # This process goes on. The chat ends the message's turn as soon as it hears of this
+            # and then looks for the next message, for which this reply must be gone by then. Only
+            # what the agent did by itself is told after it.
             reply.apart = True
-            asyncio.get_running_loop().call_soon(self._go_alone, reply)
+            if self._early or reply.early:
+                asyncio.get_running_loop().call_soon(self._go_alone, reply)
+            else:
+                self._go_alone(reply)
             raise
         except BaseException:
             self._go_alone(reply)
