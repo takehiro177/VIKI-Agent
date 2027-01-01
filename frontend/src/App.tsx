@@ -11580,15 +11580,15 @@ export function App({
             formOpen={newWorktreeOpen}
             startSession={(record, draft) => startRecordedRef.current(record, true, draft)}
           />
-          {addingProject ? (
-            <AddProjectDialog
-              api={shellApi}
-              state={commandFor("workspace.open", shellSnapshot, view)}
-              onAdded={() => shellStore.afterMutation(["capabilities", "workspaces"])}
-              onTrust={(workspaceId) => openProjectTrust(workspaceId)}
-              onClose={() => setAddingProject(false)}
-            />
-          ) : null}
+          <AddProjectDialog
+            open={addingProject}
+            projects={shellSnapshot.workspaces ? codeFolders : undefined}
+            api={shellApi}
+            state={commandFor("workspace.open", shellSnapshot, view)}
+            onAdded={() => shellStore.afterMutation(["capabilities", "workspaces"])}
+            onTrust={(workspaceId) => openProjectTrust(workspaceId)}
+            onClose={() => setAddingProject(false)}
+          />
           {cleanUp ? (
             <ConfirmDialog
               label={tf("projects.cleanup.title", { name: cleanUp.name })}

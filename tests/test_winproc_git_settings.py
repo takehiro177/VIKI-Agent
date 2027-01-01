@@ -91,7 +91,7 @@ def test_default_git_argv_and_environment_are_unchanged(
 
     monkeypatch.setattr(winproc, "run", run)
     index = tmp_path / "private" / "index" if with_index else None
-    options = {"isolated_config": False} if explicit else {}
+    options: dict[str, Any] = {"isolated_config": False} if explicit else {}
     assert (
         winproc.git(tmp_path, "status", timeout=0.04, index=index, **options) == "synthetic-output"
     )

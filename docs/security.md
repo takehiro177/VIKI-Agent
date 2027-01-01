@@ -530,6 +530,42 @@ all the attributes being checked can go unnoticed. Reopen the tab to read the fi
 The page reader skips the vault's `bot-memory/` folder and has no access to Bot memory
 in the app's data folder or to conversation transcripts.
 
+### Cloning a GitHub project
+
+Opening **From GitHub** asks the window-only `GET /api/v2/code/github/repositories` route
+to list up to 100 repositories by last push. `GhCli` runs `gh api user/repos` once from
+an empty temporary folder with your GitHub CLI sign-in. The list can include private
+repositories you own or access as a collaborator or organization member. VIKI Agent
+keeps the names, private, fork and archived flags and last push times in memory.
+Typing filters the list in the window.
+
+The window can ask VIKI Agent to download one GitHub repository into a new folder
+(`POST /api/v2/code/clone`). A chat's `viki-agent` commands cannot start or cancel a clone.
+
+- VIKI Agent builds the github.com address from the owner and repository names. An HTTPS or
+  SSH address selects that protocol. For `owner/name`, VIKI Agent asks
+  `gh config get git_protocol -h github.com` with a three-second timeout and defaults to HTTPS.
+- Your Git runs with `GIT_ALLOW_PROTOCOL` set to that one protocol. Your own `insteadOf` rules
+  can still change the host. Git uses your credential manager or SSH agent. Terminal prompts
+  are off, but the credential manager may open a window. VIKI Agent supplies no credentials.
+- `CloneService` reserves the final folder and a new `.viki-clone-<id>` folder beside it.
+  Git downloads into the latter with `clone --no-checkout`, an empty template and hooks off.
+  Checkout runs with hooks, file system monitoring, filters and network transports off.
+  Submodules stay empty and Git LFS files stay as pointers.
+- On Windows, the repository's symbolic links arrive as small text files containing the
+  link targets, as in the default Git for Windows setup. VIKI Agent sets `core.symlinks=false`
+  in the new repository and on the checkout command.
+- Before renaming the folder, VIKI Agent checks for a top-level `commondir` and reads the
+  root commits of a nonempty repository. It checks `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+  `.mcp.json` and the entire `.claude` and `.viki` folders. On Windows it refuses any link or
+  reparse point there. On macOS and Linux it refuses absolute link targets, loops and paths
+  that leave the checkout.
+- The rename preserves any existing destination. Registration compares the root commits
+  and instruction file hashes with protected folders. The project starts untrusted or protected.
+- After registration, `code.clone_folder` remembers the parent folder.
+  See [Configuration](configuration.md#work-home-and-storage) and
+  [Troubleshooting](troubleshooting.md) for locations and interrupted downloads.
+
 ### GitHub issues and pull requests
 
 A project's **Issues** tab and a worktree's **Pull request** tab, and a chat's

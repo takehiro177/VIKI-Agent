@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DATA_FLOWS } from "../productFacts";
 import {
   askText,
   HELP_GROUPS,
@@ -10,6 +11,24 @@ import {
 } from "./helpTopics";
 
 describe("HELP_TOPICS", () => {
+  it("explains the GitHub choice in Projects, the manual and What's new", async () => {
+    const manual = await import("../../../docs/using-the-app.md?raw");
+    for (const page of [
+      HELP_TOPICS.find((t) => t.id === "projects")?.body,
+      manual.default,
+      (await loadWhatsNew()).default,
+    ]) {
+      expect.soft(page).toContain("**From GitHub**");
+      expect.soft(page).toContain("**Clone into**");
+      expect.soft(page).toContain("100 most recently pushed");
+    }
+    for (const page of [
+      HELP_TOPICS.find((t) => t.id === "data")?.body,
+      DATA_FLOWS.find((row) => row.label === "Projects")?.fact,
+    ]) {
+      expect.soft(page).toContain("list your repositories");
+    }
+  });
   it("has the 17 topics in order, titled and grouped", () => {
     expect(HELP_TOPICS.map((t) => t.id)).toEqual([
       "welcome",

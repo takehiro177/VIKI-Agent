@@ -141,6 +141,7 @@ export const HIDDEN_KEYS: ReadonlySet<string> = new Set([
   "layout.launcher_panel",
   "onboarding.completed",
   "vaults.updates_seen",
+  "code.clone_folder", // Remembered by Add project.
   "routines.paused",
   "notifications.enabled",
   "notifications.quiet_start",

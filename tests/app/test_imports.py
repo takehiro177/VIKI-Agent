@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.app.test_exports import content_text, retained_settings_exporter
 from viki_agent.app.diagnostics import redact
 from viki_agent.app.imports import (
     _MAX_EXECUTABLE_DEPTH,
@@ -943,3 +944,25 @@ def test_a_pending_import_excludes_a_second_selection_until_it_fails_or_commits(
     expected = {"privacy.hide_previews": True} if first_fails else {"appearance.theme": "dark"}
     assert settings.import_snapshot().values == expected
     assert settings.import_snapshot().revision == 1
+
+
+def test_clone_folder_is_personal_and_rejects_redacted_paths(tmp_path: Path) -> None:
+    path = f"{tmp_path.anchor}projects"
+    exporter, _ = retained_settings_exporter(
+        tmp_path, {"code.clone_folder": path, "code.work_home": path}
+    )
+    for include in (False, True):
+        text = content_text(exporter.preview("settings", {"identity": include}))
+        values = json.loads(text)["settings"]["values"]
+        assert ("code.clone_folder" in values) == include
+        assert values.get("code.clone_folder") == values.get("code.work_home")
+    spec = KEYS["code.clone_folder"]
+    assert spec.personal and spec.max_len == 1024 and spec.default == ""
+    svc = ImportService(settings_specs=KEYS, current_settings=lambda: snapshot(), patch=FakePatch())
+    for value, action in (
+        (f"{Path.cwd().anchor}projects", "apply"),
+        ("relative", "invalid_value"),
+        (f"{Path.cwd().anchor}<home>/projects", "invalid_value"),
+    ):
+        (row,) = svc.preview("settings", envelope({"code.clone_folder": value})).changes
+        assert row.action == action

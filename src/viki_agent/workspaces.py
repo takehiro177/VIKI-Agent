@@ -59,6 +59,7 @@ GIT_TIMEOUT_S = 5.0
 MAX_INSTRUCTION_BYTES = 1 << 20
 HEAD_BYTES = 4096
 MAX_IDENTITY_OIDS = 8
+ROOT_COMMITS = ("rev-list", "--missing=allow-promisor", "--max-parents=0", "HEAD", "--")
 MAX_IDENTITY_BYTES = 4096  # the `identity` column CHECK; never the thing that refuses a root
 # The search for a protected vault that no longer resolves (moved or deleted on its drive): it
 # lists at most this many folders of the folder being admitted, for at most this long, and runs
@@ -81,6 +82,21 @@ MAX_HOOK_BYTES = 256 * 1024
 TRUST_SETTINGS = ("settings.json", "settings.local.json")  # under `.claude/`
 INSTRUCTION_FILES = tuple(
     name for record in PROVIDERS for name, how in record.instructions.items() if how == "base"
+)
+_CLAUDE_MD, _AGENTS_MD = "CLAUDE.md", "AGENTS.md"
+_CLAUDE_LOCAL, _MCP_JSON = "CLAUDE.local.md", ".mcp.json"
+_CLAUDE_DIR, _VIKI_DIR = ".claude", ".viki"
+INSPECTION_DIRS = (_CLAUDE_DIR, _VIKI_DIR)
+# Every checkout entry read by inspection and identity probing before Trust, and every provider's
+# instruction files. Clone checks these names before publication, including both directory trees.
+INSPECTION_PATHS = tuple(
+    dict.fromkeys(
+        (
+            *(name for record in PROVIDERS for name in record.instructions),
+            *(_CLAUDE_MD, _AGENTS_MD, _CLAUDE_LOCAL, _MCP_JSON),
+            *INSPECTION_DIRS,
+        )
+    )
 )
 EXCLUDED_FROM_WRITES = ("CLAUDE.md", ".claude/", ".git/")
 CODE_EDITOR_REFUSES = (
@@ -776,7 +792,7 @@ def _has_claude_md(folder: Path) -> bool:
     return any(
         (level / name).is_file()
         for level in (folder, *folder.parents)
-        for name in ("CLAUDE.md", "CLAUDE.local.md")
+        for name in (_CLAUDE_MD, _CLAUDE_LOCAL)
     )
 
 
@@ -844,7 +860,7 @@ def probe_git_identity(root: CanonicalRoot, *, git_available: bool, trusted: boo
         # closing `--` keeps a top-level entry named `HEAD` (or `head` on a case-insensitive
         # volume) from making the revision ambiguous, which would fail the probe and leave
         # a copy of a protected root bound by its instruction files alone.
-        listed = try_git("rev-list", "--missing=allow-promisor", "--max-parents=0", "HEAD", "--")
+        listed = try_git(*ROOT_COMMITS)
         named = try_git("rev-parse", "--git-common-dir")
     oids: tuple[str, ...] = ()
     common_dir: str | None = None
@@ -859,10 +875,14 @@ def probe_git_identity(root: CanonicalRoot, *, git_available: bool, trusted: boo
 
 
 def _instruction_hashes(root: CanonicalRoot) -> dict[str, str]:
-    """The hash half of `probe_identity`: each instruction file's sha256, when it has one."""
+    return instruction_hashes({name: Path(root.display, name) for name in INSTRUCTION_FILES})
+
+
+def instruction_hashes(files: Mapping[str, Path]) -> dict[str, str]:
+    """Keep the instruction's original name even for a verified link to another file."""
     hashes = {}
-    for name in INSTRUCTION_FILES:
-        measured = _measure_file(Path(root.display, name))
+    for name, path in files.items():
+        measured = _measure_file(path)
         if measured is not None and measured[1] is not None:
             hashes[name] = measured[1]
     return hashes
@@ -962,10 +982,10 @@ def _inspection_digest(
         "instructions": [[item.path, item.sha256, item.bytes] for item in instructions],
         "markers": dict(markers),
         "settings": {
-            **{name: _settings_state(display / ".claude" / name) for name in TRUST_SETTINGS},
-            ".mcp.json": _settings_state(display / ".mcp.json"),
+            **{name: _settings_state(display / _CLAUDE_DIR / name) for name in TRUST_SETTINGS},
+            _MCP_JSON: _settings_state(display / _MCP_JSON),
         },
-        "hooks": _hooks_state(display / ".claude" / "hooks"),
+        "hooks": _hooks_state(display / _CLAUDE_DIR / "hooks"),
     }
     text = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -1368,6 +1388,7 @@ class WorkspaceService:
         # concurrency. Bootstrap holds it across its guarded service calls; a backup holds it
         # without keeping a SQLite transaction open. Both acquire it in their worker thread.
         self.registration_lock = threading.RLock()
+        self._clone_keys: tuple[str, ...] = ()
 
     @property
     def home(self) -> Path:
@@ -1379,8 +1400,55 @@ class WorkspaceService:
         workspace_id: str,
         changed: Callable[[WorkspaceRow | None, list[WorkspaceRow]], WorkspaceRow | None],
     ) -> WorkspaceRow | None:
+        def guarded(current: WorkspaceRow | None, rows: list[WorkspaceRow]) -> WorkspaceRow | None:
+            row = changed(current, rows)
+            if row is not None:
+                self._refuse_clone_overlap(row["canonical_key"])
+            return row
+
         with self.registration_lock:
-            return self._store.update_workspace(workspace_id, changed)
+            return self._store.update_workspace(
+                workspace_id, guarded if self._clone_keys else changed
+            )
+
+    def _refuse_clone_overlap(self, key: str) -> None:
+        if any(key == other or _overlaps(key, other) for other in self._clone_keys):
+            raise WorkspaceError("overlaps_registration")
+
+    def reserve_clone(
+        self, temporary: Path, destination: Path, *, work_home: Path, bot_area: Path
+    ) -> None:
+        """Called under registration_lock before mkdir and again before publication."""
+        parent = destination.parent
+        anchor = parent if os.path.lexists(parent) else parent.parent
+        if (
+            rails._has_git_scope_override()
+            or chain_has_reparse(anchor, strict=True)
+            or self.planned_key(parent) != root_key(parent)
+            or _has_git_metadata(parent)
+        ):
+            raise WorkspaceError("denied_location")
+        if os.path.lexists(destination):
+            raise WorkspaceError("destination_not_empty")
+        keys = (root_key(temporary), root_key(destination))
+        if self._clone_keys and keys != self._clone_keys:
+            raise WorkspaceError("overlaps_registration")
+        fenced = [self.resolve_active().workspace.root.key]
+        fenced.extend(row["canonical_key"] for row in self._store.list_workspaces())
+        for path in (work_home, bot_area, self._data_dir):
+            fenced.extend((root_key(path), root_key(os.path.realpath(path))))
+        places = self.protected_places()
+        for path, key in zip((temporary, destination), keys, strict=True):
+            if self.planned_key(path) != key or any(
+                key == other or _overlaps(key, other) for other in fenced
+            ):
+                raise WorkspaceError("denied_location")
+            self.refuse_protected_overlap(key, search=path, places=places)
+        self._clone_keys = keys
+
+    def release_clone(self) -> None:
+        with self.registration_lock:
+            self._clone_keys = ()
 
     def deny(self) -> tuple[CanonicalRoot, ...]:
         # Computed once: it runs on every canonicalise and save, its Windows entries read where
@@ -1569,6 +1637,9 @@ class WorkspaceService:
         Containment the other way round is fine: a parent folder may hold registrations,
         which is what the suggested `%USERPROFILE%\\VIKI\\Vaults` does after the first vault.
         """
+        with self.registration_lock:
+            if any(key == other or _under(key, other) for other in self._clone_keys):
+                raise WorkspaceError("overlaps_registration")
         for row in sorted(
             self._store.list_workspaces(), key=lambda row: row["policy"] != "protected"
         ):
@@ -1650,6 +1721,8 @@ class WorkspaceService:
         not; while it cannot tell, it is `protected_recreated` until the owner confirms.
         """
         root = self.canonicalise(raw_path)
+        with self.registration_lock:
+            self._refuse_clone_overlap(root.key)
         identity = probe_identity(root, git_available=self._git_available())
         return self._bind(
             command_id,
@@ -1662,6 +1735,38 @@ class WorkspaceService:
             bind_protected=bind_protected,
             kind=kind,
             confirm_recreated=confirm_recreated,
+        )
+
+    def register_clone(
+        self, command_id: str, destination: Path, roots: tuple[str, ...], hashes: dict[str, str]
+    ) -> tuple[Workspace, bool]:
+        """Bind the clone checked before publication, under the caller's registration lock.
+
+        A fresh standalone clone has its own .git directory even when it has no commits.
+        Its common directory key must name the published folder, never the temporary one.
+        """
+        root = self.canonicalise(str(destination))
+        common = Path(root.display, ".git")
+        info = common.lstat()
+        if _reparse(info) or not stat.S_ISDIR(info.st_mode):
+            raise WorkspaceError("unavailable")
+        identity = RootIdentity(
+            git_root_oids=tuple(sorted(roots))[:MAX_IDENTITY_OIDS],
+            git_common_dir=root_key(common),
+            instruction_hashes=hashes,
+            established=True,
+            inherits_from=None,
+            probed_at=_now(),
+        )
+        return self._bind(
+            command_id,
+            root,
+            identity=identity,
+            policy="existing_readonly",
+            source="opened",
+            layout="unknown",
+            name=destination.name,
+            kind="code",
         )
 
     def register_created(
@@ -2319,12 +2424,12 @@ class WorkspaceService:
         display = Path(workspace.root.display)
         markers = {
             "claude_md": _has_claude_md(display),
-            "agents_md": (display / "AGENTS.md").is_file(),
-            "claude_dir": (display / ".claude").is_dir(),
+            "agents_md": (display / _AGENTS_MD).is_file(),
+            "claude_dir": (display / _CLAUDE_DIR).is_dir(),
             "hooks": self._has_hooks(display),
             "git": _has_git_metadata(display),
-            "viki_manifest": (display / ".viki" / "vault.json").is_file(),
-            "mcp_json": (display / ".mcp.json").is_file(),
+            "viki_manifest": (display / _VIKI_DIR / "vault.json").is_file(),
+            "mcp_json": (display / _MCP_JSON).is_file(),
         }
         hidden = self._hide_previews()
         instructions = []
@@ -2478,10 +2583,10 @@ class WorkspaceService:
         naming one. A settings file this cannot read, parse or decode, or that is larger than
         `MAX_INSTRUCTION_BYTES`, fails closed (hooks present): it cannot prove the opposite. A
         missing file is skipped, not a failure."""
-        if (display / ".claude" / "hooks").is_dir():
+        if (display / _CLAUDE_DIR / "hooks").is_dir():
             return True
-        for name in ("settings.json", "settings.local.json"):
-            path = display / ".claude" / name
+        for name in TRUST_SETTINGS:
+            path = display / _CLAUDE_DIR / name
             try:
                 raw = osfs.read_regular(path, MAX_INSTRUCTION_BYTES + 1)
             except FileNotFoundError:
