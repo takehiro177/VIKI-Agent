@@ -604,6 +604,10 @@ export function fakeShellApi(overrides: Partial<FakeShellData> = {}): FakeShellA
       record("openVault", commandId, path);
       return { workspace: data.workspace, inspection: data.inspection, created: true };
     },
+    async githubRepositories() {
+      record("githubRepositories");
+      return { repositories: [], full: false };
+    },
     async cloneStatus() {
       record("cloneStatus");
       return { clone: null, default_parent: "/projects" };
@@ -742,6 +746,7 @@ export function deferredShellApi(): DeferredShellApi {
     vaultSuggestion: (name) => defer("vaultSuggestion", name),
     createVault: (commandId, input) => defer("createVault", commandId, input),
     openVault: (commandId, path) => defer("openVault", commandId, path),
+    githubRepositories: () => defer("githubRepositories"),
     cloneStatus: () => defer("cloneStatus"),
     startClone: (id, repository, parent) => defer("startClone", id, repository, parent),
     cancelClone: (id) => defer("cancelClone", id),

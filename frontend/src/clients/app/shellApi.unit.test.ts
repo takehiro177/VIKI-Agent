@@ -25,6 +25,26 @@ const TOKEN = "launch-token-9f2ad41c";
 const COMMAND_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const AT = "2026-09-17T00:00:00.000Z";
 
+it("reads repositories with window auth and rejects malformed rows", async () => {
+  const repo = {
+    full_name: "org/code",
+    private: true,
+    archived: false,
+    fork: false,
+    pushed_at: AT,
+  };
+  const answers = [repo, { ...repo, fork: 1 }, { ...repo, pushed_at: "bad" }];
+  const { api, calls } = recorder(() => answer({ repositories: [answers.shift()], full: true }));
+  expect(await api.githubRepositories()).toEqual({ repositories: [repo], full: true });
+  expect(calls[0]).toMatchObject({
+    method: "GET",
+    path: "/api/v2/code/github/repositories",
+    headers: { authorization: `Bearer ${TOKEN}` },
+  });
+  await expect(api.githubRepositories()).rejects.toMatchObject({ code: "invalid_response" });
+  await expect(api.githubRepositories()).rejects.toMatchObject({ code: "invalid_response" });
+});
+
 it("authenticates clone reads, accepts 202 only on start and cancels by clone id", async () => {
   vi.useFakeTimers();
   const path = "/api/v2/code/clone";

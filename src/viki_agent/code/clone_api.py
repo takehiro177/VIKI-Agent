@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any
 
 from anyio.to_thread import run_sync
@@ -17,8 +18,14 @@ from viki_agent.code.roots_api import _body, _refusal, _uuid
 
 CLONE = "/api/v2/code/clone"
 CANCEL = CLONE + "/{clone_id}/cancel"
-OWNER_GATES = frozenset({("GET", CLONE), ("POST", CLONE), ("POST", CANCEL)})
+REPOSITORIES = "/api/v2/code/github/repositories"
+OWNER_GATES = frozenset({("GET", CLONE), ("POST", CLONE), ("POST", CANCEL), ("GET", REPOSITORIES)})
 _ERRORS = {
+    "gh_missing": (409, "Install the GitHub CLI (gh) to list repositories."),
+    "gh_signed_out": (409, "Run gh auth login in a terminal to list repositories."),
+    "gh_failed": (503, "The GitHub CLI could not list repositories."),
+    "gh_timeout": (503, "GitHub did not answer in time."),
+    "gh_invalid_output": (503, "The GitHub CLI returned an unreadable repository list."),
     "not_github": (400, "Enter a GitHub repository name or address."),
     "denied_location": (403, "Choose another folder for the project."),
     "clone_busy": (409, "A clone is already running or the app is closing."),
@@ -46,6 +53,8 @@ def clone_routes(
         if request.scope.get("query_string"):
             return _refusal("invalid_query")
         try:
+            if request.url.path == REPOSITORIES:
+                return json_response(asdict(await run_sync(service.repositories)))
             if request.method != "POST":
                 return json_response(await run_sync(service.status))
             if "clone_id" in request.path_params:
@@ -66,6 +75,7 @@ def clone_routes(
             return _refusal("unavailable")
 
     return [
+        Route(REPOSITORIES, endpoint, methods=["GET"]),
         Route(CLONE, endpoint, methods=["GET", "POST"]),
         Route(CANCEL, endpoint, methods=["POST"]),
     ]

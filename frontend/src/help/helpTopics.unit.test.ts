@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DATA_FLOWS } from "../productFacts";
 import {
   askText,
   HELP_GROUPS,
@@ -19,6 +20,13 @@ describe("HELP_TOPICS", () => {
     ]) {
       expect.soft(page).toContain("**From GitHub**");
       expect.soft(page).toContain("**Clone into**");
+      expect.soft(page).toContain("100 most recently pushed");
+    }
+    for (const page of [
+      HELP_TOPICS.find((t) => t.id === "data")?.body,
+      DATA_FLOWS.find((row) => row.label === "Projects")?.fact,
+    ]) {
+      expect.soft(page).toContain("list your repositories");
     }
   });
   it("has the 17 topics in order, titled and grouped", () => {

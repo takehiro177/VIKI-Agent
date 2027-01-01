@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import io
+import json
 import os
 import stat
 import sys
@@ -15,6 +16,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from tests.app.test_settings import _service
@@ -24,9 +26,10 @@ from tests.test_server import BASE, BEARER, ORIGIN, _p1_app
 from tests.vaults.test_vault_restore import harness
 from tests.workspace_code.test_projects import link
 from viki_agent import osfs, winproc, workspaces
-from viki_agent.code import clone
+from viki_agent.code import clone, clone_api, issues
 from viki_agent.code.code_files import CodeError
 from viki_agent.code.projects import MIN_FREE_BYTES
+from viki_agent.server import SecurityMiddleware
 from viki_agent.vault_storage import VaultBootstrap
 from viki_agent.vaults.vault_restore import BackupRestoreError, BackupRestoreService
 from viki_agent.workspaces import WorkspaceError
@@ -688,6 +691,119 @@ def test_no_secret_in_response_or_log(
         git.assert_called_once()
     assert "private-token" not in bad.text + caplog.text
     assert "private-stderr" not in started.text + final.text + caplog.text
+
+
+REPOSITORIES = "/api/v2/code/github/repositories"
+
+
+@pytest.fixture
+def listing(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, MagicMock, clone.GhCli]:
+    run = MagicMock()
+    gh = clone.GhCli(store_at(rig.root), MagicMock(), run=run)
+    rig.service._gh = gh
+    monkeypatch.setattr(winproc, "find_on_path", lambda *args: rig.root / "fake-gh")
+    routes = clone_api.clone_routes(
+        rig.service,
+        authorized=lambda request: request.headers.get("authorization") == HEADERS["authorization"],
+        origins=frozenset({ORIGIN}),
+    )
+    app = SecurityMiddleware(Starlette(routes=routes), dev=False)
+    return TestClient(app, base_url=BASE), run, gh
+
+
+def test_repository_read(listing: tuple[TestClient, MagicMock, clone.GhCli]) -> None:
+    client, run, gh = listing
+    assert client.get(REPOSITORIES).status_code == 401
+    foreign = {**BEARER, "origin": "https://other.test"}
+    assert client.get(REPOSITORIES, headers=foreign).status_code == 403
+    assert client.get(REPOSITORIES + "?q=term", headers=HEADERS).status_code == 400
+    with gh.slot(), gh.slot():
+        assert client.get(REPOSITORIES, headers=HEADERS).json()["error"]["code"] == "overloaded"
+    run.assert_not_called()
+    row = dict(
+        full_name="org/sample",
+        private=True,
+        fork=False,
+        archived=True,
+        pushed_at="2026-12-10T10:20:00Z",
+    )
+    empty = {**row, "full_name": "org/empty", "pushed_at": None}
+    newer = {**row, "full_name": "org/newer", "pushed_at": "2026-12-11T01:00:00Z"}
+
+    def read(argv: list[str], *, cwd: Path, timeout: float, env: dict[str, str]) -> MagicMock:
+        assert not list(cwd.iterdir())
+        assert env["GH_HOST"] == "github.com" and env["GH_PROMPT_DISABLED"] == "1"
+        assert timeout == issues.GH_TIMEOUT_S
+        assert argv[1:] == [
+            "api",
+            "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,"
+            "organization_member",
+            "--jq",
+            "map({full_name,private,archived,fork,pushed_at})",
+        ]
+        rows = [
+            empty,
+            None,
+            {**row, "full_name": "org/CON"},
+            {**row, "full_name": HTTPS},
+            {**row, "private": 1},
+            {**row, "fork": "true"},
+            {**row, "archived": None},
+            {**row, "pushed_at": "2026-99-01T00:00:00Z"},
+            {key: value for key, value in row.items() if key != "pushed_at"},
+            {**row, "avatar": "secret"},
+            newer,
+        ]
+        return MagicMock(returncode=0, stdout=json.dumps(rows))
+
+    run.side_effect = read
+    response = client.get(REPOSITORIES, headers=HEADERS)
+    assert response.json() == {"repositories": [newer, row, empty], "full": False}
+    assert response.headers["cache-control"] == "no-store"
+    run.assert_called_once()
+    assert not run.call_args.kwargs["cwd"].exists()
+
+
+def test_repository_page_full_before_validation(
+    listing: tuple[TestClient, MagicMock, clone.GhCli],
+) -> None:
+    client, run, _ = listing
+    rows = [
+        dict(full_name=f"org/item{i}", private=False, archived=False, fork=False, pushed_at=None)
+        for i in range(99)
+    ]
+    run.return_value = MagicMock(
+        returncode=0, stdout=json.dumps([*rows, {**rows[0], "full_name": "org/.github"}])
+    )
+    assert client.get(REPOSITORIES, headers=HEADERS).json() == {"repositories": rows, "full": True}
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "code"),
+    [(None, "gh_missing"), (4, "gh_signed_out"), (1, "gh_failed"), (0, "gh_invalid_output")],
+)
+def test_repository_failure(
+    listing: tuple[TestClient, MagicMock, clone.GhCli],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    exit_code: int | None,
+    code: str,
+) -> None:
+    client, run, _ = listing
+    if exit_code is None:
+        monkeypatch.setattr(winproc, "find_on_path", lambda *args: None)
+    run.return_value = MagicMock(
+        returncode=exit_code, stderr="private-error", stdout="private-data"
+    )
+    response = client.get(REPOSITORIES, headers=HEADERS)
+    assert response.json()["error"]["code"] == code
+    assert "private-error" not in response.text + caplog.text
+    assert "private-data" not in response.text + caplog.text
+
+
+def test_repository_disclosure() -> None:
+    security = Path(__file__).parents[2] / "docs/security.md"
+    assert REPOSITORIES in security.read_text(encoding="utf-8")
 
 
 def test_clone_disclosures() -> None:

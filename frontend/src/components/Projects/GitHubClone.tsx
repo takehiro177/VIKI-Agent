@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import {
   type CloneStatus,
+  type GitHubRepositoryPage,
   type ProjectClone,
   type ShellApi,
   ShellApiError,
@@ -122,12 +123,130 @@ function elapsed(seconds = 0) {
   return [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
+const relative = new Intl.RelativeTimeFormat("en");
+
+function pushAge(iso: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
+  if (minutes >= 1440) return relative.format(-Math.floor(minutes / 1440), "day");
+  if (minutes >= 60) return relative.format(-Math.floor(minutes / 60), "hour");
+  return relative.format(-Math.max(0, minutes), "minute");
+}
+
+function RepositoryList({
+  api,
+  visible,
+  value,
+  filter,
+  choose,
+  disabled,
+}: {
+  api: ShellApi | null;
+  visible: boolean;
+  value: string;
+  filter: string;
+  choose: (name: string) => void;
+  disabled: boolean;
+}) {
+  const [page, setPage] = useState<GitHubRepositoryPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
+  const requested = useRef(false);
+  useEffect(() => {
+    if (!api || !visible || error || requested.current) return;
+    requested.current = true;
+    void api.githubRepositories().then(setPage, (caught: unknown) => {
+      const code = caught instanceof ShellApiError ? caught.code : null;
+      setError(
+        code === "gh_missing" || code === "gh_signed_out" || code === "overloaded"
+          ? t(`projects.repos.${code}`)
+          : t("projects.repos.failed"),
+      );
+    });
+  }, [api, visible, error]);
+
+  if (error)
+    return (
+      <div className="project-clone-line">
+        <span role="status">{error}</span>
+        <button
+          type="button"
+          className="btn alt sm"
+          onClick={() => {
+            requested.current = false;
+            setError(null);
+          }}
+        >
+          {t("projects.repos.retry")}
+        </button>
+      </div>
+    );
+  if (!page) return <span role="status">{t("projects.repos.loading")}</span>;
+  const { repositories: rows, full } = page;
+  const query = filter.trim().toLowerCase();
+  const selected = value.trim().toLowerCase();
+  const matches = rows.filter((row) => row.full_name.toLowerCase().includes(query));
+  const tabStop = matches.find((repo) => repo.full_name === focused) ?? matches[0];
+  return (
+    <>
+      {matches.length ? (
+        <div className="project-repositories">
+          {matches.map((repo) => (
+            <button
+              type="button"
+              key={repo.full_name}
+              disabled={disabled}
+              tabIndex={repo === tabStop ? 0 : -1}
+              onFocus={() => setFocused(repo.full_name)}
+              aria-pressed={repo.full_name.toLowerCase() === selected}
+              onClick={() => choose(repo.full_name)}
+              onKeyDown={(event) => {
+                const row = event.currentTarget;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  row.click();
+                }
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const next =
+                    event.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+                  if (next instanceof HTMLButtonElement) next.focus();
+                }
+              }}
+            >
+              <span>{repo.full_name}</span>
+              <small>
+                {[
+                  repo.private && t("projects.repos.private"),
+                  repo.fork && t("projects.repos.fork"),
+                  repo.archived && t("projects.repos.archived"),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+              {repo.pushed_at && <time dateTime={repo.pushed_at}>{pushAge(repo.pushed_at)}</time>}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <span role="status">
+          {t(rows.length ? "projects.repos.noMatch" : "projects.repos.empty")}
+        </span>
+      )}
+      {full && <span>{t("projects.repos.limit")}</span>}
+    </>
+  );
+}
+
 export function GitHubClone({
+  api,
+  visible,
   controller,
   state,
   projects,
   onTrust,
 }: {
+  api: ShellApi | null;
+  visible: boolean;
   controller: ReturnType<typeof useProjectClone>;
   state: CommandState;
   projects: WorkspaceJson[] | undefined;
@@ -145,6 +264,7 @@ export function GitHubClone({
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState(false);
   const [repository, setRepository] = useState("");
+  const [filter, setFilter] = useState("");
   const [folder, setFolder] = useState<string | null>(null);
   const parent = folder ?? status?.default_parent ?? "";
   const path = preview(parent.trim(), repository.trim());
@@ -241,9 +361,20 @@ export function GitHubClone({
             spellCheck={false}
             autoComplete="off"
             disabled={pending}
-            onChange={(event) => setRepository(event.target.value)}
+            onChange={(event) => {
+              setRepository(event.target.value);
+              setFilter(event.target.value);
+            }}
           />
         </label>
+        <RepositoryList
+          api={api}
+          visible={visible}
+          value={repository}
+          filter={filter}
+          choose={setRepository}
+          disabled={pending}
+        />
         <label htmlFor={parentId}>{t("projects.clone.parent")}</label>
         <div className="project-clone-line">
           <input

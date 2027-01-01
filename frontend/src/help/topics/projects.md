@@ -7,7 +7,7 @@ Select **Projects** in the left sidebar. The view lists each project you have ad
 Select **Add project…** and choose a source.
 
 - **Folder on this computer** opens the system picker when you select **Add project…**.
-- **From GitHub** downloads a repository into a new folder. Enter `owner/name` or a GitHub address. In **Clone into**, type the parent folder or choose **Browse…**. Check the path beside **Folder**, then select **Clone**.
+- **From GitHub** downloads a repository into a new folder. Pick one of your 100 most recently pushed repositories. Type in **Repository** to filter the list. To see the list, sign in to the GitHub CLI with `gh auth login`. You can enter `owner/name` or a GitHub address even without the list. In **Clone into**, type the parent folder or choose **Browse…**. Check the path beside **Folder**, then select **Clone**.
 
 You can close the dialog and reopen **Add project…** to check progress or see the result. **Cancel** stops the download or file writing until **Adding project** begins.
 

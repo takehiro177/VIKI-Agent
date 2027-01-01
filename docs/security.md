@@ -532,6 +532,13 @@ in the app's data folder or to conversation transcripts.
 
 ### Cloning a GitHub project
 
+Opening **From GitHub** asks the window-only `GET /api/v2/code/github/repositories` route
+to list up to 100 repositories by last push. `GhCli` runs `gh api user/repos` once from
+an empty temporary folder with your GitHub CLI sign-in. The list can include private
+repositories you own or access as a collaborator or organization member. VIKI Agent
+keeps the names, private, fork and archived flags and last push times in memory.
+Typing filters the list in the window.
+
 The window can ask VIKI Agent to download one GitHub repository into a new folder
 (`POST /api/v2/code/clone`). A chat's `viki-agent` commands cannot start or cancel a clone.
 

@@ -1373,7 +1373,9 @@ On **Projects**, select **Add project…** and choose a source.
 
 - **Folder on this computer**. Select **Add project…** to pick an existing repository folder.
   Use `Ctrl`, `⌘` or `Shift` for multiple selection where available.
-- **From GitHub**. Enter `owner/name` or the repository's HTTPS or SSH address. In **Clone into**,
+- **From GitHub**. Pick one of your 100 most recently pushed repositories. Type in **Repository**
+  to filter the list. The list uses the GitHub CLI (`gh`). To sign in, run `gh auth login` in a
+  terminal. You can enter `owner/name` or an HTTPS or SSH address even without the list. In **Clone into**,
   type a parent folder or select **Browse…** to pick one. Check the new path beside **Folder**,
   then select **Clone**. VIKI Agent remembers the parent folder after a successful clone.
 

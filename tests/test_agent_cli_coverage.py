@@ -348,8 +348,9 @@ def test_covers_never_reaches_the_apply_routes() -> None:
 
 
 def test_covers_never_reaches_the_owner_gates() -> None:
-    assert len(OWNER_GATES) == 24
+    assert len(OWNER_GATES) == 25
     assert {
+        ("GET", "/api/v2/code/github/repositories"),
         ("GET", "/api/v2/code/clone"),
         ("POST", "/api/v2/code/clone"),
         ("POST", "/api/v2/code/clone/{clone_id}/cancel"),

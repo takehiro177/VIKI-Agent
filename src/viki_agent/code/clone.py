@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,47 @@ def parse_repository(raw: str) -> tuple[str, str]:
         raise CodeError("not_github")
     protocol = "" if not prefix else "https" if prefix.startswith("https") else "ssh"
     return f"{owner}/{name}", protocol
+
+
+@dataclass(frozen=True)
+class Repository:
+    full_name: str
+    private: bool
+    archived: bool
+    fork: bool
+    pushed_at: str | None
+
+
+@dataclass(frozen=True)
+class RepositoryPage:
+    repositories: list[Repository]
+    full: bool
+
+
+def _repository(row: object) -> Repository | None:
+    if not isinstance(row, dict) or "pushed_at" not in row:
+        return None
+    name = row.get("full_name")
+    if not isinstance(name, str) or len(name) > 512:
+        return None
+    try:
+        if parse_repository(name) != (name, ""):
+            return None
+    except CodeError:
+        return None
+    if not all(isinstance(row.get(key), bool) for key in ("private", "archived", "fork")):
+        return None
+    pushed = row["pushed_at"]
+    if pushed is not None:
+        if not isinstance(pushed, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", pushed
+        ):
+            return None
+        try:
+            datetime.fromisoformat(pushed)
+        except ValueError:
+            return None
+    return Repository(name, row["private"], row["archived"], row["fork"], pushed)
 
 
 @dataclass
@@ -104,6 +146,24 @@ class CloneService:
         self._latest: _Clone | None = None
         self._worker: threading.Thread | None = None
         self._closing = False
+
+    def repositories(self) -> RepositoryPage:
+        with self._gh.slot(), tempfile.TemporaryDirectory() as empty:
+            rows = self._gh.read(
+                Path(empty),
+                [
+                    "api",
+                    "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,"
+                    "organization_member",
+                    "--jq",
+                    "map({full_name,private,archived,fork,pushed_at})",
+                ],
+            )
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise CodeError("gh_invalid_output")
+        checked = [repo for row in rows if (repo := _repository(row)) is not None]
+        checked.sort(key=lambda repo: repo.pushed_at or "", reverse=True)
+        return RepositoryPage(checked, full=len(rows) == 100)
 
     def _parent(self) -> str:
         return str(self._settings.read().effective["code.clone_folder"] or self._default)

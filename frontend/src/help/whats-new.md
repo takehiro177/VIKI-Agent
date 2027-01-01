@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- In **Projects**, select **Add project…** and **From GitHub**. Enter a repository, choose its parent folder in **Clone into** and select **Clone**. Review the new project before you trust it.
+- In **Projects**, select **Add project…** and **From GitHub**. Pick one of your 100 most recently pushed repositories or enter its address. Choose its parent folder in **Clone into** and select **Clone**. Review the new project before you trust it.
 
 ## VIKI Agent 0.3.0
 

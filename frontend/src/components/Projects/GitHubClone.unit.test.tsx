@@ -75,6 +75,7 @@ async function setup(
   const view = render(dialog(true));
   await act(async () => {});
   return {
+    api,
     status,
     read,
     start,
@@ -268,6 +269,144 @@ test("a Cancel timeout leaves the outcome to polling while cleanup finishes", as
   expect(screen.getByText(/Cancelled.*partial download was removed/)).toBeTruthy();
   expect(cancel).toHaveBeenCalledOnce();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+const repo = {
+  full_name: "org/sample",
+  private: true,
+  fork: true,
+  archived: true,
+  pushed_at: "2026-12-20T00:00:00Z",
+};
+
+function typeRepository(value: string) {
+  fireEvent.change(screen.getByLabelText("Repository"), { target: { value } });
+}
+
+test("loads on first showing, filters locally and picks a repository by keyboard", async () => {
+  vi.setSystemTime(new Date("2026-12-22T00:00:00Z"));
+  const { api, start } = await setup();
+  const read = vi.fn(async () => ({
+    repositories: [repo, { ...repo, full_name: "org/second", pushed_at: null }],
+    full: false,
+  }));
+  api.githubRepositories = read;
+  expect(api.calls.some((call) => call.method === "githubRepositories")).toBe(false);
+  await click("From GitHub");
+  const first = screen.getByRole("button", { name: /org\/sample/ });
+  expect(first.textContent).toMatch(/Private.*Fork.*Archived.*2 days ago/);
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(document.activeElement?.textContent).toContain("org/second");
+  fireEvent.keyDown(document, { key: "Tab" });
+  expect(document.activeElement).toBe(screen.getByLabelText("Clone into"));
+  typeRepository("SAM");
+  expect(screen.queryByText("org/second")).toBeNull();
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "Enter" });
+  expect((screen.getByLabelText("Repository") as HTMLInputElement).value).toBe("org/sample");
+  expect(first.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("/code/sample")).toBeTruthy();
+  expect(start).not.toHaveBeenCalled();
+  await click("Folder on this computer");
+  await click("From GitHub");
+  typeRepository("outside/repo");
+  expect(screen.getByText(/No matching repositories/)).toBeTruthy();
+  await click("Clone");
+  expect(start).toHaveBeenCalledWith(expect.any(String), "outside/repo", "/code");
+  expect(read).toHaveBeenCalledOnce();
+});
+
+test("choosing a repository keeps the typed filter and its neighbours until typing resumes", async () => {
+  const { api } = await setup();
+  api.githubRepositories = async () => ({
+    repositories: [
+      repo,
+      { ...repo, full_name: "org/second" },
+      { ...repo, full_name: "team/other" },
+    ],
+    full: false,
+  });
+  await click("From GitHub");
+  typeRepository("org/");
+  const first = screen.getByRole("button", { name: /org\/sample/ });
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "Enter" });
+  expect(first.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByText("team/other")).toBeNull();
+  const second = screen.getByRole("button", { name: /org\/second/ });
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(second);
+  fireEvent.click(second);
+  expect(first.getAttribute("aria-pressed")).toBe("false");
+  expect(second.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("/code/second")).toBeTruthy();
+  typeRepository("team");
+  expect(screen.queryByText("org/second")).toBeNull();
+  expect(screen.getByText("team/other")).toBeTruthy();
+});
+
+test("loading and an empty list leave the address usable", async () => {
+  const { api } = await setup();
+  const pending = Promise.withResolvers<{ repositories: []; full: boolean }>();
+  api.githubRepositories = () => pending.promise;
+  await click("From GitHub");
+  expect(screen.getByText(/Loading repositories/)).toBeTruthy();
+  typeRepository(sshAddress);
+  expect(button("Clone").disabled).toBe(false);
+  await act(async () => pending.resolve({ repositories: [], full: false }));
+  expect(screen.getByText(/No repositories/)).toBeTruthy();
+  expect(button("Clone").disabled).toBe(false);
+});
+
+test.each([
+  ["gh_missing", /Install the GitHub CLI/],
+  ["gh_signed_out", /gh auth login/],
+  ["overloaded", /busy/i],
+  ["gh_failed", /Could not load repositories/],
+] as const)("explains %s without blocking an address, and retries", async (code, pattern) => {
+  const { api } = await setup();
+  api.githubRepositories = vi
+    .fn(async () => ({ repositories: [repo], full: false }))
+    .mockRejectedValueOnce(new ShellApiError(409, code));
+  await click("From GitHub");
+  expect(screen.getByText(pattern)).toBeTruthy();
+  typeRepository(sshAddress);
+  expect(button("Clone").disabled).toBe(false);
+  await click("Retry");
+  expect(screen.getByText("/code/repo")).toBeTruthy();
+  typeRepository("");
+  expect(screen.getByText(repo.full_name)).toBeTruthy();
+});
+
+test("a full page still names the limit after an invalid row is dropped", async () => {
+  const { api } = await setup();
+  const repositories = Array.from({ length: 99 }, (_, i) => ({
+    ...repo,
+    full_name: `org/item${i}`,
+  }));
+  api.githubRepositories = async () => ({ repositories, full: true });
+  await click("From GitHub");
+  expect(screen.getByText("org/item98")).toBeTruthy();
+  expect(screen.getByText(/100 most recently pushed/)).toBeTruthy();
+});
+
+test("a full list names the push limit and renders no remote assets", async () => {
+  const { api } = await setup();
+  api.githubRepositories = async () => ({
+    full: true,
+    repositories: Array.from({ length: 100 }, (_, i) => ({
+      ...repo,
+      full_name: `team/item${i}`,
+      avatar_url: "https://example.test/avatar",
+    })),
+  });
+  await click("From GitHub");
+  expect(screen.getByText(/100 most recently pushed/)).toBeTruthy();
+  expect(screen.getByText("team/item99")).toBeTruthy();
+  expect(screen.getByRole("dialog").querySelector("[src]")).toBeNull();
+  fireEvent.click(screen.getByText("team/item99"));
+  expect(screen.getByText("/code/item99")).toBeTruthy();
 });
 
 test("Cancel targets this clone and confirms cleanup", async () => {

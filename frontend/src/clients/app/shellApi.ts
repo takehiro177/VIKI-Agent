@@ -477,7 +477,21 @@ function parseClone(value: unknown, allowEmpty = false): CloneStatus {
   return row as unknown as CloneStatus;
 }
 
+export interface GitHubRepository {
+  full_name: string;
+  private: boolean;
+  fork: boolean;
+  archived: boolean;
+  pushed_at: string | null;
+}
+
+export interface GitHubRepositoryPage {
+  repositories: GitHubRepository[];
+  full: boolean;
+}
+
 export interface ShellApi {
+  githubRepositories(): Promise<GitHubRepositoryPage>;
   cloneStatus(): Promise<CloneStatus>;
   startClone(id: string, repository: string, parent: string): Promise<CloneStatus>;
   cancelClone(id: string): Promise<CloneStatus>;
@@ -1434,6 +1448,28 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
         inspection: parseInspection(row.inspection),
         created: status === 201,
       };
+    },
+    async githubRepositories() {
+      const { body } = await call("/api/v2/code/github/repositories", "GET", 30_000);
+      const { repositories: rows, full } = object(body);
+      if (!Array.isArray(rows) || rows.length > 100 || typeof full !== "boolean") invalidResponse();
+      const repositories = rows.map((value) => {
+        const row = object(value);
+        const { full_name, private: isPrivate, fork, archived, pushed_at } = row;
+        if (
+          !boundedText(full_name, 1, 512) ||
+          typeof isPrivate !== "boolean" ||
+          typeof fork !== "boolean" ||
+          typeof archived !== "boolean" ||
+          !(
+            pushed_at === null ||
+            (typeof pushed_at === "string" && Number.isFinite(Date.parse(pushed_at)))
+          )
+        )
+          invalidResponse();
+        return { full_name, private: isPrivate, fork, archived, pushed_at };
+      });
+      return { repositories, full };
     },
     async cloneStatus() {
       return parseClone((await call(CLONE, "GET", DEFAULT_TIMEOUT_MS)).body, true);

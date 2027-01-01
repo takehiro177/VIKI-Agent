@@ -63,7 +63,7 @@ export function AddProjectDialog({
         <div className="project-sources">
           <button
             type="button"
-            className={`btn sm ${github ? "alt" : "go"}`}
+            className={github ? "btn alt sm" : "btn go sm"}
             aria-pressed={!github}
             onClick={() => setSource("local")}
           >
@@ -71,7 +71,7 @@ export function AddProjectDialog({
           </button>
           <button
             type="button"
-            className={`btn sm ${github ? "go" : "alt"}`}
+            className={github ? "btn go sm" : "btn alt sm"}
             aria-pressed={github}
             onClick={() => setSource("github")}
           >
@@ -88,7 +88,14 @@ export function AddProjectDialog({
           />
         </div>
         <div hidden={!github}>
-          <GitHubClone controller={clone} state={state} projects={projects} onTrust={trust} />
+          <GitHubClone
+            api={api}
+            visible={github}
+            controller={clone}
+            state={state}
+            projects={projects}
+            onTrust={trust}
+          />
         </div>
         <div className="projects-dialog-actions">
           <button type="button" className="btn txt sm" onClick={onClose}>

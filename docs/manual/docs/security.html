@@ -499,6 +499,12 @@ all the attributes being checked can go unnoticed. Reopen the tab to read the fi
 The page reader skips the vault&#x27;s <code>bot-memory/</code> folder and has no access to Bot memory
 in the app&#x27;s data folder or to conversation transcripts.</p>
 <h3 id="cloning-a-github-project">Cloning a GitHub project</h3>
+<p>Opening <strong>From GitHub</strong> asks the window-only <code>GET /api/v2/code/github/repositories</code> route
+to list up to 100 repositories by last push. <code>GhCli</code> runs <code>gh api user/repos</code> once from
+an empty temporary folder with your GitHub CLI sign-in. The list can include private
+repositories you own or access as a collaborator or organization member. VIKI Agent
+keeps the names, private, fork and archived flags and last push times in memory.
+Typing filters the list in the window.</p>
 <p>The window can ask VIKI Agent to download one GitHub repository into a new folder
 (<code>POST /api/v2/code/clone</code>). A chat&#x27;s <code>viki-agent</code> commands cannot start or cancel a clone.</p>
 <ul>
