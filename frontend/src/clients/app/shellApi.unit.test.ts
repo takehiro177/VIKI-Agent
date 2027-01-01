@@ -24,6 +24,40 @@ import {
 const TOKEN = "launch-token-9f2ad41c";
 const COMMAND_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const AT = "2026-09-17T00:00:00.000Z";
+
+it("authenticates clone reads, accepts 202 only on start and cancels by clone id", async () => {
+  vi.useFakeTimers();
+  const path = "/api/v2/code/clone";
+  const repository = "team/repo";
+  const parent = "/projects";
+  const clone = {
+    clone_id: FAKE_WORKSPACE_ID,
+    repository,
+    destination: "/projects/repo",
+    phase: "downloading",
+    notes: [],
+  };
+  const result = { default_parent: parent, clone };
+  const answers = [
+    answer({ ...result, clone: null }),
+    answer(result, 202),
+    answer({ ...result, clone: { ...clone, phase: "cancelled", code: "cancelled", kept: false } }),
+    answer(result, 202),
+    answer({ ...result, clone: { ...clone, phase: "done" } }),
+  ];
+  const { api, calls } = recorder(() => answers.shift() as Response);
+  expect((await api.cloneStatus()).clone).toBeNull();
+  expect(await api.startClone(COMMAND_ID, repository, parent)).toEqual(result);
+  expect((await api.cancelClone(FAKE_WORKSPACE_ID)).clone?.phase).toBe("cancelled");
+  expect(calls.map((c) => [c.path, c.method, c.headers.authorization])).toEqual([
+    [path, "GET", `Bearer ${TOKEN}`],
+    [path, "POST", `Bearer ${TOKEN}`],
+    [`${path}/${FAKE_WORKSPACE_ID}/cancel`, "POST", `Bearer ${TOKEN}`],
+  ]);
+  expect(JSON.parse(calls[1]?.body ?? "")).toEqual({ command_id: COMMAND_ID, repository, parent });
+  await expect(api.cloneStatus()).rejects.toMatchObject({ code: "invalid_response" });
+  await expect(api.cloneStatus()).rejects.toMatchObject({ code: "invalid_response" });
+});
 const DESTINATION = "D:\\Exports\\viki-diagnostics.json";
 
 interface Recorded {

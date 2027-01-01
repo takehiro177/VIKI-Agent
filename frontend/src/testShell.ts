@@ -33,11 +33,11 @@ import type {
   SettingsPatchResult,
   SettingsView,
   ShellApi,
-  ShellApiError,
   VaultSuggestion,
   WorkspaceJson,
   WorkspacesListing,
 } from "./clients/app/shellApi";
+import { ShellApiError } from "./clients/app/shellApi";
 
 const AT = "2026-09-17T00:00:00.000Z";
 
@@ -604,6 +604,18 @@ export function fakeShellApi(overrides: Partial<FakeShellData> = {}): FakeShellA
       record("openVault", commandId, path);
       return { workspace: data.workspace, inspection: data.inspection, created: true };
     },
+    async cloneStatus() {
+      record("cloneStatus");
+      return { clone: null, default_parent: "/projects" };
+    },
+    async startClone(id, repository, parent) {
+      record("startClone", id, repository, parent);
+      throw new ShellApiError(503, "unavailable");
+    },
+    async cancelClone(id) {
+      record("cancelClone", id);
+      throw new ShellApiError(404, "unknown_clone");
+    },
     async openCodeFolder(commandId, path): Promise<OpenVaultResult> {
       record("openCodeFolder", commandId, path);
       return { workspace: data.workspace, inspection: data.inspection, created: true };
@@ -730,6 +742,9 @@ export function deferredShellApi(): DeferredShellApi {
     vaultSuggestion: (name) => defer("vaultSuggestion", name),
     createVault: (commandId, input) => defer("createVault", commandId, input),
     openVault: (commandId, path) => defer("openVault", commandId, path),
+    cloneStatus: () => defer("cloneStatus"),
+    startClone: (id, repository, parent) => defer("startClone", id, repository, parent),
+    cancelClone: (id) => defer("cancelClone", id),
     openCodeFolder: (commandId, path) => defer("openCodeFolder", commandId, path),
     cancelBootstrap: (commandId, workspaceId) => defer("cancelBootstrap", commandId, workspaceId),
     removeWorkspace: (commandId, workspaceId) => defer("removeWorkspace", commandId, workspaceId),

@@ -1180,10 +1180,20 @@ proposal.</p>
 you added; its <strong>Worktrees</strong> are the separate working folders VIKI Agent makes for chats. Select
 <strong>Projects</strong> in the left sidebar to see every project with its worktrees, each with a stage and one
 main button.</p>
-<p><strong>Add project…</strong> on <strong>Projects</strong> opens a dialog over the view. Pick a folder with your system&#x27;s
-folder picker (use <code>Ctrl</code>, <code>⌘</code> or <code>Shift</code> for multiple selection where available).
-For an untrusted folder, select <strong>Trust…</strong> after reviewing it. <strong>Browse…</strong> opens the same picker beside a folder field,
-such as a new vault&#x27;s parent folder or an export, backup or restore destination.</p>
+<p>On <strong>Projects</strong>, select <strong>Add project…</strong> and choose a source.</p>
+<ul>
+<li><strong>Folder on this computer</strong>. Select <strong>Add project…</strong> to pick an existing repository folder.
+Use <code>Ctrl</code>, <code>⌘</code> or <code>Shift</code> for multiple selection where available.</li>
+<li><strong>From GitHub</strong>. Enter <code>owner/name</code> or the repository&#x27;s HTTPS or SSH address. In <strong>Clone into</strong>,
+type a parent folder or select <strong>Browse…</strong> to pick one. Check the new path beside <strong>Folder</strong>,
+then select <strong>Clone</strong>. VIKI Agent remembers the parent folder after a successful clone.</li>
+</ul>
+<p>Closing the dialog leaves the clone running. Reopen <strong>Add project…</strong> to see progress or the last
+result. You can select <strong>Cancel</strong> until <strong>Adding project</strong> begins. If files remain after a failure
+or cancellation, the dialog shows their location. If the project uses submodules or Git LFS,
+the result shows how to download those files.</p>
+<p>Review the project before selecting <strong>Trust…</strong>. <strong>Browse…</strong> opens the same system picker beside
+other folder fields, such as a new vault&#x27;s parent folder or an export, backup or restore destination.</p>
 <p>Each project shows <strong>Trusted</strong>, <strong>Not trusted</strong> or <strong>Protected</strong>. Until you trust one, VIKI Agent
 starts no session there. VIKI Agent uses Git to <a href="security.html#cloning-a-github-project">clone a project</a>
 and check its identity before trust. A project is <strong>Protected</strong>, and can&#x27;t be

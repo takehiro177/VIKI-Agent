@@ -1369,10 +1369,21 @@ you added; its **Worktrees** are the separate working folders VIKI Agent makes f
 **Projects** in the left sidebar to see every project with its worktrees, each with a stage and one
 main button.
 
-**Add project…** on **Projects** opens a dialog over the view. Pick a folder with your system's
-folder picker (use `Ctrl`, `⌘` or `Shift` for multiple selection where available).
-For an untrusted folder, select **Trust…** after reviewing it. **Browse…** opens the same picker beside a folder field,
-such as a new vault's parent folder or an export, backup or restore destination.
+On **Projects**, select **Add project…** and choose a source.
+
+- **Folder on this computer**. Select **Add project…** to pick an existing repository folder.
+  Use `Ctrl`, `⌘` or `Shift` for multiple selection where available.
+- **From GitHub**. Enter `owner/name` or the repository's HTTPS or SSH address. In **Clone into**,
+  type a parent folder or select **Browse…** to pick one. Check the new path beside **Folder**,
+  then select **Clone**. VIKI Agent remembers the parent folder after a successful clone.
+
+Closing the dialog leaves the clone running. Reopen **Add project…** to see progress or the last
+result. You can select **Cancel** until **Adding project** begins. If files remain after a failure
+or cancellation, the dialog shows their location. If the project uses submodules or Git LFS,
+the result shows how to download those files.
+
+Review the project before selecting **Trust…**. **Browse…** opens the same system picker beside
+other folder fields, such as a new vault's parent folder or an export, backup or restore destination.
 
 Each project shows **Trusted**, **Not trusted** or **Protected**. Until you trust one, VIKI Agent
 starts no session there. VIKI Agent uses Git to [clone a project](security.md#cloning-a-github-project)

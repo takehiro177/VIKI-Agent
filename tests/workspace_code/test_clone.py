@@ -481,6 +481,20 @@ def test_reservation_and_cancel(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> No
     rig.spaces.register_existing(OTHER_COMMAND, str(rig.parent))
 
 
+def test_status_reports_elapsed_and_cleanup(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    readings = []
+
+    def fail(*args: Any, **kw: Any) -> str:
+        rig.now += 42
+        readings.append(rig.service.status()["clone"].get("elapsed_seconds"))
+        raise RuntimeError
+
+    monkeypatch.setattr(winproc, "git", fail)
+    rig.start()
+    assert rig.result()["kept"] is False
+    assert readings == [42]
+
+
 @pytest.mark.parametrize("reason", ["time", "disk", "writing"])
 def test_watchdog(rig: Rig, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
     phases = []
@@ -522,6 +536,7 @@ def test_cleanup_only_owned_tree(rig: Rig, monkeypatch: pytest.MonkeyPatch, repl
     rig.start()
     result = rig.result()
     assert result["code"] == "clone_failed" and keep.exists()
+    assert result["kept"] is replace
     if replace:
         (temp,) = rig.parent.iterdir()
         assert (temp / "locked").exists() and result["destination"] == str(temp)

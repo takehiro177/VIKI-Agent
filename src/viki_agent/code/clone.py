@@ -111,10 +111,11 @@ class CloneService:
     def status(self) -> dict[str, Any]:
         parent = self._parent()
         with self._lock:
-            return {
-                "clone": self._latest.wire() if self._latest else None,
-                "default_parent": parent,
-            }
+            job = self._latest
+            snapshot = job.wire() if job else None
+            if job and snapshot and self._worker:
+                snapshot["elapsed_seconds"] = int(self._clock() - (job.deadline - TIMEOUT_S))
+            return {"clone": snapshot, "default_parent": parent}
 
     def busy(self) -> bool:
         with self._lock:
@@ -268,6 +269,8 @@ class CloneService:
                             result["destination"] = str(kept)
                     except OSError:
                         result["destination"] = str(kept)
+                # wire() also names the planned destination after successful cleanup.
+                result["kept"] = "destination" in result
             if reserved:
                 self._spaces.release_clone()
             with self._lock:

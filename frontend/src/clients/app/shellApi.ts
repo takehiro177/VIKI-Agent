@@ -430,7 +430,57 @@ export interface StarterPlan {
   hand_built?: true;
 }
 
+const CLONE = "/api/v2/code/clone";
+export type ProjectClone = {
+  clone_id: string;
+  repository: string;
+  destination: string;
+  notes: string[];
+} & (
+  | { phase: "downloading" | "writing" | "adding"; elapsed_seconds?: number }
+  | { phase: "done"; workspace: WorkspaceJson; created: boolean }
+  | { phase: "failed" | "cancelled"; code: string; kept: boolean }
+);
+export interface CloneStatus {
+  clone: ProjectClone | null;
+  default_parent: string;
+}
+
+function parseClone(value: unknown, allowEmpty = false): CloneStatus {
+  const row = object(value);
+  if (!text(row.default_parent)) invalidResponse();
+  if (allowEmpty && row.clone === null) return { default_parent: row.default_parent, clone: null };
+  const job = object(row.clone);
+  if (
+    !uuid(job.clone_id) ||
+    !text(job.repository) ||
+    !text(job.destination) ||
+    !textArray(job.notes)
+  )
+    invalidResponse();
+  switch (job.phase) {
+    case "done":
+      if (!flag(job.created) || parseWorkspace(job.workspace).kind !== "code") invalidResponse();
+      break;
+    case "failed":
+    case "cancelled":
+      if (!text(job.code) || !flag(job.kept)) invalidResponse();
+      break;
+    case "downloading":
+    case "writing":
+    case "adding":
+      if (job.elapsed_seconds !== undefined && !count(job.elapsed_seconds)) invalidResponse();
+      break;
+    default:
+      invalidResponse();
+  }
+  return row as unknown as CloneStatus;
+}
+
 export interface ShellApi {
+  cloneStatus(): Promise<CloneStatus>;
+  startClone(id: string, repository: string, parent: string): Promise<CloneStatus>;
+  cancelClone(id: string): Promise<CloneStatus>;
   capabilities(): Promise<Capabilities>;
   /** Opaque by design: the document is a redacted tree the Diagnostics page renders as text. */
   diagnostics(): Promise<JsonObject>;
@@ -1194,7 +1244,12 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
         throw new ShellApiError(0, "network_error");
       }
       if (!response.ok) throw await responseError(response);
-      if (response.status !== 200 && response.status !== 201) invalidResponse();
+      if (
+        path === CLONE && method === "POST"
+          ? response.status !== 202
+          : response.status !== 200 && response.status !== 201
+      )
+        invalidResponse();
       try {
         return { status: response.status, body: await boundedJson(response, maxBytes) };
       } catch {
@@ -1379,6 +1434,18 @@ export function createShellApi(token: string, options: ShellApiOptions = {}): Sh
         inspection: parseInspection(row.inspection),
         created: status === 201,
       };
+    },
+    async cloneStatus() {
+      return parseClone((await call(CLONE, "GET", DEFAULT_TIMEOUT_MS)).body, true);
+    },
+    async startClone(id, repository, parent) {
+      if (!boundedText(repository, 1, 512) || !boundedText(parent, 1, 1024)) invalidInput();
+      const payload = JSON.stringify({ command_id: commandId(id), repository, parent });
+      return parseClone((await call(CLONE, "POST", DEFAULT_TIMEOUT_MS, payload)).body);
+    },
+    async cancelClone(id) {
+      if (!uuid(id)) invalidInput();
+      return parseClone((await call(`${CLONE}/${id}/cancel`, "POST", DEFAULT_TIMEOUT_MS)).body);
     },
     async openCodeFolder(id, path) {
       if (!boundedText(path, 1, MAX_PATH_CHARS)) invalidInput();

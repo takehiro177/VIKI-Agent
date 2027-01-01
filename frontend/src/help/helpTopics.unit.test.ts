@@ -10,6 +10,17 @@ import {
 } from "./helpTopics";
 
 describe("HELP_TOPICS", () => {
+  it("explains the GitHub choice in Projects, the manual and What's new", async () => {
+    const manual = await import("../../../docs/using-the-app.md?raw");
+    for (const page of [
+      HELP_TOPICS.find((t) => t.id === "projects")?.body,
+      manual.default,
+      (await loadWhatsNew()).default,
+    ]) {
+      expect.soft(page).toContain("**From GitHub**");
+      expect.soft(page).toContain("**Clone into**");
+    }
+  });
   it("has the 17 topics in order, titled and grouped", () => {
     expect(HELP_TOPICS.map((t) => t.id)).toEqual([
       "welcome",
