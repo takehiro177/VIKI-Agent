@@ -60,19 +60,23 @@ class Calls:
     def __init__(self) -> None:
         self._open: dict[str, Call] = {}
         self._over: dict[str, Call] = {}  # oldest first
+        self._begun = 0  # how many calls there were
 
     def update(self, call_id: str, **known: Any) -> Called | None:
         if not call_id:
             return None
         call, sure = self._open.get(call_id), known.get("sure", False)
+        new = call is None
         if call is None and not sure and (over := self._over.get(call_id)) is not None:
             late = Call(
                 id=call_id, state=known.get("state", "open"), exit_code=known.get("exit_code")
             )
             if over.ran or not late.ran:
                 return None
-            call, known = over, {"state": "done", "exit_code": late.exit_code}
-        call = call or Call(id=call_id)
+            call, known, new = over, {"state": "done", "exit_code": late.exit_code}, False
+        if call is None:
+            self._begun += 1
+            call = Call(id=call_id, number=self._begun)
         if call.sure:
             own = {name: known.pop(name) for name in _OWN if name in known}
             if sure and any(getattr(call, name) != value for name, value in own.items()):
@@ -91,7 +95,7 @@ class Calls:
             )
             if len(self._over) > MAX_OVER:
                 del self._over[next(iter(self._over))]
-        return Called(call)
+        return Called(call, new)
 
     def find(self, call_id: str) -> Call | None:
         """A call that is not over."""

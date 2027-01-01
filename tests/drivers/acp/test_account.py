@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 from collections.abc import AsyncIterator
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -135,16 +136,22 @@ async def test_the_models_come_with_their_levels_and_without_what_the_plan_refus
     assert rig.calls.count("session/new") == 2
 
 
-@pytest.mark.parametrize("there", [False, True], ids=["a new chat", "a chat of before"])
+@pytest.mark.parametrize(
+    "there",
+    ["", SESSION.upper(), SESSION],
+    ids=["a new chat", "a chat of before", "one in other letters"],
+)
 async def test_a_check_leaves_nothing_of_its_own_and_takes_nothing_else(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch, there: bool
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, there: str
 ) -> None:
     home = rig.data / "copilot"
-    notes = home / "session-state" / SESSION
+    notes = home / "session-state" / SESSION.upper()
     other = home / "session-state" / "a-chat"
-    account = rig.account(SIGNED_IN)
+    opened = {"sessionId": notes.name, **settings("auto")}
+    account = rig.account({**SIGNED_IN, "session/new": [{"reply": opened}]})
     await read(account)  # makes the private folder
-    for folder in (other, *([notes] if there else [])):
+    before = [other, *([notes.with_name(there)] if there else [])]
+    for folder in before:
         folder.mkdir(parents=True)
     call = Rpc.call
 
@@ -156,7 +163,8 @@ async def test_a_check_leaves_nothing_of_its_own_and_takes_nothing_else(
 
     monkeypatch.setattr(Rpc, "call", opens)
     await read(account)
-    assert notes.exists() is there and other.is_dir()
+    assert all(folder.is_dir() for folder in before)
+    assert there or not notes.exists()
     assert not (home / "no-project").exists()
 
 
@@ -274,6 +282,39 @@ async def test_one_sign_in_at_a_time_and_leaving_it_is_no_failure(rig: Rig) -> N
         await account.cancel()
         status = await account.status()
     assert not status.login_pending and not status.login_failed
+
+
+async def test_a_sign_in_that_is_left_before_it_begins_leaves_nothing_open(rig: Rig) -> None:
+    account = rig.account(SIGNED_OUT, sign_in="import time; time.sleep(60)")
+    async with asyncio.timeout(HANG_GUARD_S):
+        beginning = asyncio.create_task(account.begin())
+        await asyncio.sleep(0)  # the sign-in is due, and has not run yet
+        assert account._login is not None
+        await account.cancel()
+        assert await beginning == "start_failed"
+        status = await account.status()
+    assert not status.login_pending and not status.login_failed
+
+
+async def test_the_next_sign_in_waits_until_the_last_one_has_cleared_up(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = rig.account(SIGNED_OUT, sign_in="raise SystemExit(0)")
+    clear, clearing, hold = account._clear, threading.Event(), threading.Event()
+
+    def slow() -> None:
+        clearing.set()
+        assert hold.wait(HANG_GUARD_S)
+        clear()
+
+    monkeypatch.setattr(account, "_clear", slow)
+    async with asyncio.timeout(HANG_GUARD_S):
+        assert await account.begin() is None
+        await asyncio.to_thread(clearing.wait, HANG_GUARD_S)
+        assert await account.begin() == "overloaded"
+        hold.set()
+        while account._login is not None:
+            await asyncio.sleep(0.005)
 
 
 async def test_no_sign_in_starts_while_a_check_runs(rig: Rig) -> None:

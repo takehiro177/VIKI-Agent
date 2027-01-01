@@ -446,6 +446,19 @@ def test_instruction_files_hold_the_base_commits_text(tmp_path: Path) -> None:
     assert "hidden/AGENTS.md" in _named(changes, "As in the base commit")
 
 
+def test_a_file_named_like_instructions_elsewhere_is_an_ordinary_one(tmp_path: Path) -> None:
+    name = "copilot-instructions.md"
+    places = (f".github/{name}", f"sub/.github/{name}", f"docs/{name}", name)
+    root = _base_repo(tmp_path, dict.fromkeys(places, "base\n"))
+    _write(root, {**dict.fromkeys(places, "changed\n"), f"new/{name}": "new\n"})
+
+    _, held, changes = _copied(tmp_path, root)
+
+    assert [held[place] for place in places] == [b"base\n", b"base\n", b"changed\n", b"changed\n"]
+    assert held[f"new/{name}"] == b"new\n"
+    assert set(_diffs(changes)) == {*places, f"new/{name}"}
+
+
 def test_what_an_instruction_file_imports_is_held_as_the_base_has_it(tmp_path: Path) -> None:
     base = {
         "CLAUDE.md": "Follow `@docs/rules.md`, @./my\\ notes.txt and @later.md.\n@../outside.md\n",

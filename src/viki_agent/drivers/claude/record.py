@@ -46,6 +46,7 @@ CLAUDE = Provider(
     forks=True,
     own_account=False,
     profiles=True,
+    app_record=False,
     bots=None,
     mode_restarts=False,
 )

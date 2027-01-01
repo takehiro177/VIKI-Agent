@@ -65,6 +65,7 @@ export const SAMPLE_ROW = {
   listsServers: true,
   skillsBeforeStart: true,
   appRecord: false,
+  statusSeconds: 30,
   notes: true,
   replyTimes: false,
 } satisfies AgentRow;

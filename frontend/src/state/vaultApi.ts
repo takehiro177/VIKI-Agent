@@ -35,14 +35,15 @@ const PRIVATE_NAMES = new Set([
   ".env.local",
 ]);
 const GEMINI_INSTRUCTION = "gemini.md";
-const WRITE_ONLY_NAMES = new Set([
+const INSTRUCTIONS = [
   ...CHAT_AGENTS.flatMap((agent) =>
-    CHAT_CAPABILITIES[agent].instructions.map((path) =>
-      path.slice(path.lastIndexOf("/") + 1).toLowerCase(),
-    ),
+    CHAT_CAPABILITIES[agent].instructions.map((path) => path.toLowerCase()),
   ),
   GEMINI_INSTRUCTION,
-]);
+];
+const WRITE_ONLY_NAMES = new Set(INSTRUCTIONS.filter((path) => !path.includes("/")));
+// An agent's instruction file that counts only in a folder of its own, wherever that folder is.
+const WRITE_ONLY_PATHS = INSTRUCTIONS.filter((path) => path.includes("/"));
 const STAGE_PREFIX = ".viki-stage-";
 const BACKUP_PREFIX = ".viki-backup-";
 // NTFS refuses these characters; a part over 255 UTF-16 units cannot round-trip either.
@@ -110,7 +111,10 @@ export const validWriteRef = (value: unknown): value is string => {
   if (parts[0]?.toLowerCase() === "bot-memory") return false;
   const leaf = parts[parts.length - 1] ?? "";
   if (!/\.md$/i.test(leaf) || /^\.+md$/i.test(leaf)) return false;
-  return !parts.some(excludedWritePart);
+  const ref = `/${value.toLowerCase()}`;
+  return (
+    !parts.some(excludedWritePart) && !WRITE_ONLY_PATHS.some((path) => ref.endsWith(`/${path}`))
+  );
 };
 const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value)

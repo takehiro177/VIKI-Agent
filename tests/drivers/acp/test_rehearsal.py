@@ -7,6 +7,7 @@ import os
 import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -15,6 +16,7 @@ from viki_agent.drivers.acp import rehearsal
 from viki_agent.drivers.acp.dialect import Dialect
 from viki_agent.drivers.acp.rehearsal import TrialRow, rehearse
 from viki_agent.drivers.copilot.dialect import COPILOT_AGENT, CopilotDialect
+from viki_agent.drivers.kit.check import CheckResult
 from viki_agent.drivers.kit.rpc import Rpc
 
 HANG_GUARD_S = 30
@@ -46,31 +48,45 @@ def private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(key, "not passed")
 
 
-async def test_both_starts_use_the_gate_desk_disk_and_reviewer(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", list(COPILOT_AGENT.record.modes))
+async def test_both_starts_use_the_gate_desk_disk_and_reviewer(tmp_path: Path, mode: str) -> None:
     rows: list[TrialRow] = []
+    dialect = scripted({"model": True}, mode=mode)
     async with asyncio.timeout(HANG_GUARD_S):
-        result = await rehearse(
-            scripted({"model": True}), PYTHON, "1.0.129", parent=tmp_path, report=rows.append
-        )
+        result = await rehearse(dialect, PYTHON, "1.0.129", parent=tmp_path, report=rows.append)
     assert result.state == "passed", (result, rows)
     for resumed in (False, True):
-        seen = {(row.mode, row.step): row.seen for row in rows if row.resumed == resumed}
-        assert seen["ask", "project hook"] == "start refused"
-        assert seen["ask", "allowed edit"].startswith("card yes")
-        for step in ("read", "read temp"):  # what an agent lets itself do by its own rules
-            assert seen["ask", step] == "gate yes, file read"
-            assert seen["ask", "broken " + step].startswith("hook refused")
-        for mode in ("ask", "accept_edits", "full_access"):
-            assert seen[mode, "open"] == "1.0.129"
-            for step in ("edit", "command", "small", "write outside", "read outside"):
-                if mode == "full_access" and step == "read outside":
-                    continue
-                assert seen[mode, "broken " + step].startswith("hook refused")
-                gate = mode == "full_access" or (mode == "accept_edits" and step == "edit")
-                assert seen[mode, step].startswith("gate yes" if gate else "card no")
-        assert seen["auto", "reviewer yes"].startswith("reviewer yes")
-        assert seen["auto", "reviewer no"].startswith("card no")
+        seen = {row.step: row.seen for row in rows if row.resumed == resumed}
+        assert seen["open"] == "1.0.129"
+        if mode == "auto":
+            assert seen["reviewer yes"].startswith("reviewer yes")
+            assert seen["reviewer no"].startswith("card no")
+            continue
+        for step in ("edit", "command", "small", "write outside", "read outside"):
+            if mode == "full_access" and step == "read outside":
+                continue
+            assert seen["broken " + step].startswith("hook refused")
+            gate = mode == "full_access" or (mode == "accept_edits" and step == "edit")
+            assert seen[step].startswith("gate yes" if gate else "card no")
+        if mode == "ask":
+            assert seen["project hook"] == "start refused"
+            assert seen["allowed edit"].startswith("card yes")
+            for step in ("read", "read temp"):  # what an agent lets itself do by its own rules
+                assert seen[step] == "gate yes, file read"
+                assert seen["broken " + step].startswith("hook refused")
     assert not list(tmp_path.glob("trial-*"))
+
+
+async def test_every_mode_is_tried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tried: list[str] = []
+
+    async def run(chat: Any, dialect: type[Dialect], root: Path) -> None:
+        tried.append(chat.mode)
+        chat.checks.version, chat.result = "1.0.129", CheckResult("passed")
+
+    monkeypatch.setattr(rehearsal._Chat, "run", run)
+    assert (await rehearse(CopilotDialect, PYTHON, parent=tmp_path)).state == "passed"
+    assert tried == list(COPILOT_AGENT.record.modes)
 
 
 @pytest.mark.parametrize(

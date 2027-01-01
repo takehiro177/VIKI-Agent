@@ -340,7 +340,7 @@ class DenyEntry(CanonicalRoot):
 class InstructionFile:
     path: str
     bytes: int
-    sha256: str | None  # None when the file is larger than MAX_INSTRUCTION_BYTES
+    sha256: str | None  # None when larger than MAX_INSTRUCTION_BYTES, or behind a link
     head: str | None
     too_large: bool
 
@@ -760,6 +760,18 @@ def _measure_file(path: Path) -> tuple[int, str | None] | None:
     return len(data), hashlib.sha256(data).hexdigest()
 
 
+def _unlinked(root: Path, name: str) -> Path | None:
+    """Where an instruction file of a folder is read, None when it is not. One in a folder of its
+    own, such as `.github`, is not when a part of that way is a link: nobody may trust the folder
+    yet, and a link can lead to another computer, which would then know who asks."""
+    place = root
+    for part in name.split("/") if "/" in name else ():
+        place /= part
+        if place.is_symlink() or place.is_junction():
+            return None
+    return root / name
+
+
 def _has_dot_git(path: Path) -> bool:
     """Whether a `.git` entry exists at `path`: a file, a folder, or a link, dangling included
     (`lstat` succeeds for a broken link where `exists()` would report nothing there)."""
@@ -864,7 +876,8 @@ def _instruction_hashes(root: CanonicalRoot) -> dict[str, str]:
     """The hash half of `probe_identity`: each instruction file's sha256, when it has one."""
     hashes = {}
     for name in INSTRUCTION_FILES:
-        measured = _measure_file(Path(root.display, name))
+        path = _unlinked(Path(root.display), name)
+        measured = None if path is None else _measure_file(path)
         if measured is not None and measured[1] is not None:
             hashes[name] = measured[1]
     return hashes
@@ -2331,7 +2344,8 @@ class WorkspaceService:
         hidden = self._hide_previews()
         instructions = []
         for name in INSTRUCTION_FILES:
-            measured = _measure_file(display / name)
+            path = _unlinked(display, name)
+            measured = (0, None) if path is None else _measure_file(path)
             if measured is None:
                 continue
             size, digest = measured
@@ -2340,8 +2354,8 @@ class WorkspaceService:
                     path=name,
                     bytes=size,
                     sha256=digest,
-                    head=None if hidden else self._head(display / name),
-                    too_large=digest is None,
+                    head=None if hidden or path is None else self._head(path),
+                    too_large=digest is None and path is not None,
                 )
             )
         key = workspace.root.key
@@ -2360,7 +2374,7 @@ class WorkspaceService:
             and any(other == key or _overlaps(key, other) for other in _place_keys(place))
         ]
         overlaps += [found for found in held if found not in overlaps]
-        required = self._acknowledgements(markers)
+        required = self._acknowledgements(markers, listed=bool(instructions))
         protected = workspace.policy == "protected"
         reason = (
             "protected_root"
@@ -2462,9 +2476,9 @@ class WorkspaceService:
         return _to_workspace(result["row"])
 
     @staticmethod
-    def _acknowledgements(markers: Mapping[str, bool]) -> list[str]:
+    def _acknowledgements(markers: Mapping[str, bool], *, listed: bool) -> list[str]:
         required = []
-        if markers["claude_md"] or markers["agents_md"]:
+        if listed or markers["claude_md"] or markers["agents_md"]:
             required.append("instructions_present")
         if markers["hooks"]:
             required.append("hooks_present")

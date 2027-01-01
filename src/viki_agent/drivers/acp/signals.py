@@ -30,6 +30,7 @@ class Call:
     # `tool`, `input` and `agent` are from the agent's own record of what it runs.
     sure: bool = False
     shared: bool = False  # another call of this moment has its id, so a request could mean either
+    number: int = field(default=0, compare=False)  # tells it from a later call with its id
 
     @property
     def ran(self) -> bool:
@@ -52,6 +53,7 @@ class Thought:
 @dataclass(frozen=True, slots=True)
 class Called:
     call: Call
+    new: bool = False  # a call begins here, maybe under the id of one that is over
 
 
 @dataclass(frozen=True, slots=True)

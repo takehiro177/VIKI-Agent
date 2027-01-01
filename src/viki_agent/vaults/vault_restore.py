@@ -33,12 +33,12 @@ from anyio.to_thread import run_sync
 from viki_agent import osfs
 from viki_agent.app.exports import denied_destination, is_device_or_unc
 from viki_agent.domain import Workspace
+from viki_agent.drivers.roster import instruction_file
 from viki_agent.storage import StateError
 from viki_agent.vault_storage import _make_dir, folder_name
 from viki_agent.vaults.vault import (
     MAX_NOTE_BYTES,
     MAX_VISITED_ITEMS,
-    WRITE_ONLY_NAMES,
     VaultError,
     _is_reparse,
 )
@@ -325,9 +325,7 @@ class BackupRestoreService:
             files=len(manifest.files),
             bytes=sum(entry.size for entry in manifest.files),
             instruction_files=tuple(
-                entry.ref
-                for entry in manifest.files
-                if entry.parts[-1].casefold() in WRITE_ONLY_NAMES
+                entry.ref for entry in manifest.files if instruction_file(entry.ref)
             ),
             problems=problems,
             backup_skipped=manifest.skipped,

@@ -95,5 +95,8 @@ class Provider:
     own_account: bool
     # Whether the agent runs the profile itself, including its model, mode, MCP and memory.
     profiles: bool
+    # Whether this app keeps the chats' record. One that is gone was lost, where an agent's own
+    # history can also just be empty.
+    app_record: bool
     bots: BotLaunch | None  # None for a profile agent or one without Bot support.
     mode_restarts: bool  # Changing mode ends the process and invalidates its start report.

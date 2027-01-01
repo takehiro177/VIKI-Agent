@@ -35,7 +35,7 @@ describe("UseAcknowledgement", () => {
     expect(screen.getByRole("group", { name: "Before chats run in this folder" })).toBeTruthy();
     expect(
       screen.getByLabelText(
-        "It has CLAUDE.md, CLAUDE.local.md or AGENTS.md instructions. Chats here follow them.",
+        "It has instructions for chat agents, such as CLAUDE.md or AGENTS.md. Chats here follow them.",
       ),
     ).toBeTruthy();
     expect(

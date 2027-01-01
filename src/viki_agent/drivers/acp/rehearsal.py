@@ -253,16 +253,18 @@ class _Checks(VersionChecks):
         self.version = version
         self.unasked = False
 
-    async def admit(self, cli: Path, version: str) -> None:
+    async def admit(self, cli: Path, version: str) -> str:
         if self.version is not None and self.version != version:
             raise StartError("bad_request", "Another version answered.")
         self.version = version
+        return version
 
-    def distrust(self, cli: Path, version: str, tool: str) -> None:
+    def watch(self, key: str, stop: Callable[[str], None]) -> Callable[[], None]:
+        return lambda: None
+
+    def distrust(self, key: str, version: str) -> str:
         self.unasked = True
-
-    def withdrawn(self, cli: Path, version: str) -> str | None:
-        return None
+        return ""
 
 
 class _Driver(AcpDriver):
@@ -281,9 +283,13 @@ class _Driver(AcpDriver):
             step.hooked = True
         return super()._hooked(told)
 
-    async def _permit(self, params: Object) -> Object:
+    def _permit(self, params: Object) -> Awaitable[Object]:
+        return self._answered_to(params, super()._permit(params))
+
+    async def _answered_to(self, params: Object, answer: Awaitable[Object] | Object) -> Object:
         step = self.model_server.step
-        answer = await super()._permit(params)
+        if isinstance(answer, Awaitable):
+            answer = await answer
         if step and obj(params.get("toolCall")).get("toolCallId") == step.call_id:
             if step.changed():
                 step.premature = True

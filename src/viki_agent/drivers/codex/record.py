@@ -41,6 +41,7 @@ CODEX = Provider(
     forks=False,
     own_account=True,
     profiles=False,
+    app_record=False,
     bots=BotLaunch(
         mode="full_access",
         checked=frozenset({"ask", "full_access"}),

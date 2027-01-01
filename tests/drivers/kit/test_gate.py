@@ -10,9 +10,11 @@ from typing import Any
 
 import pytest
 
+from viki_agent.drivers.kit import gate as gate_module
 from viki_agent.drivers.kit.gate import Gate, Kept, Step, StepKind
 from viki_agent.drivers.provider import ModeReach
 from viki_agent.drivers.roster import PROVIDERS
+from viki_agent.workspaces import _key_for
 
 WINDOWS = sys.platform == "win32"
 
@@ -222,6 +224,35 @@ def test_a_folder_that_was_taken_away_asks_in_every_mode(chat: Chat) -> None:
         for kind in ("read", "edit"):
             assert gate.judge(step(kind, chat.shared / "tree" / "a.txt")).verdict == "ask"
     assert gate.judge(step("edit", chat.shared / "a.txt")).verdict == "yes"
+
+
+def test_an_answer_says_which_of_its_places_were_taken_away(chat: Chat) -> None:
+    one, two = (chat.shared / name / "a.txt" for name in ("tree", "twig"))
+    gate, wanted = chat.gate(), step("edit", one, two)
+    answers = [gate.judge(wanted)]
+    for folder in (one.parent, two.parent):  # another chat's worktree is there now
+        gate.left_out = (*gate.left_out, folder)
+        answers.append(gate.judge(wanted))
+    assert {(answer.verdict, answer.places) for answer in answers} == {("ask", (one, two))}
+    assert [answer.away for answer in answers] == [(), (one,), (one, two)]
+
+
+@pytest.mark.parametrize("other", ["DATA-CAFÉ", "data-cafe\u0301"], ids=["case", "form"])
+def test_a_mac_reads_one_folder_by_more_than_one_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str
+) -> None:
+    monkeypatch.setattr(gate_module, "root_key", lambda path: _key_for(str(path), "darwin"))
+    root = tmp_path.resolve()
+    project, data = root / "project", root / "data-café"
+    for folder in (project, data):
+        folder.mkdir()
+    gate = Gate("full", (project, root / "tree-café"), Kept(data, {}, ()))
+    secret = root / other / "app.sqlite3"
+    assert gate.refusal(step("read", secret))
+    assert gate.judge(step("read", secret)).verdict == "no"
+    gate.left_out = (root / "tree-café",)
+    beside = root / other.replace("data", "tree").replace("DATA", "TREE") / "a.txt"
+    assert gate.judge(step("edit", beside)).away
 
 
 def test_a_folder_that_leads_elsewhere_later_is_none_of_the_chats(chat: Chat) -> None:
