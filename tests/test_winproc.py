@@ -17,6 +17,7 @@ import tokenize
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -807,6 +808,74 @@ def test_run_keeps_carriage_returns_only_when_asked(tmp_path: Path) -> None:
     assert (kept.returncode, kept.stdout, kept.stderr) == (0, "a\r\nbé\udcff\r", "e\r\n")
     plain = winproc.run(argv, cwd=tmp_path, input="ab")
     assert (plain.stdout, plain.stderr) == ("ab�\n", "e\n")
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+@pytest.mark.parametrize("stuck", [False, True])
+def test_cancellable_run_waits_for_descendants_within_drain_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancelled: bool, stuck: bool
+) -> None:
+    """Git and its pipes can finish before the last Job member exits."""
+    now = 0.0
+    job = MagicMock()
+    process = MagicMock()
+    monkeypatch.setattr(winproc, "Job", lambda: job)
+    monkeypatch.setattr(winproc.subprocess, "Popen", MagicMock(return_value=process))
+    process.__enter__.return_value = process
+
+    def communicate(*, timeout: float, **kw: Any) -> tuple[str, str]:
+        nonlocal now
+        if not job.terminate.called:
+            raise winproc.subprocess.TimeoutExpired("git", timeout)
+        now += 4.0  # Only one second of the five-second drain budget remains.
+        return "", ""
+
+    def active() -> int:
+        assert now >= 4.0 and not job.close.called
+        return int(stuck or now < 4.02)
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+        assert now <= 5.0
+
+    monkeypatch.setattr(winproc, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
+    process.communicate.side_effect = communicate
+    job.active_processes.side_effect = active
+    cancel = MagicMock(side_effect=[False, cancelled])
+    with pytest.raises(InterruptedError if cancelled else TimeoutError):
+        winproc.run(["git"], cwd=tmp_path, timeout=0, cancel=cancel)
+    job.close.assert_called_once()
+    assert job.active_processes.call_count >= 2
+    if stuck:
+        assert now == 5.0
+    else:
+        assert 4.02 <= now < 5.0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Job process handles")
+def test_cancel_waits_for_exit_signal_even_when_job_counts_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert sys.platform == "win32"
+    monkeypatch.setattr(winproc.Job, "active_processes", lambda self: 0)
+    wait = winproc._WaitForSingleObject
+    exits = []
+
+    def observe(handle: int, ms: int) -> int:
+        result = wait(handle, ms)
+        exits.append((ms, result))
+        return result
+
+    monkeypatch.setattr(winproc, "_WaitForSingleObject", observe)
+    with pytest.raises(InterruptedError):
+        winproc.run(
+            [sys.executable, "-c", "import threading; threading.Event().wait()"],
+            cwd=tmp_path,
+            cancel=MagicMock(side_effect=[False, True]),
+        )
+    assert exits
+    assert all(0 < ms <= 5000 and result == winproc._WAIT_OBJECT_0 for ms, result in exits)
 
 
 def test_a_timed_out_run_returns_when_a_pipe_holder_outlives_the_kill(

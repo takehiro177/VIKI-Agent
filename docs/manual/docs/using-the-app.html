@@ -1185,7 +1185,8 @@ folder picker (use <code>Ctrl</code>, <code>⌘</code> or <code>Shift</code> for
 For an untrusted folder, select <strong>Trust…</strong> after reviewing it. <strong>Browse…</strong> opens the same picker beside a folder field,
 such as a new vault&#x27;s parent folder or an export, backup or restore destination.</p>
 <p>Each project shows <strong>Trusted</strong>, <strong>Not trusted</strong> or <strong>Protected</strong>. Until you trust one, VIKI Agent
-starts no session there and runs no Git command on it. A project is <strong>Protected</strong>, and can&#x27;t be
+starts no session there. VIKI Agent uses Git to <a href="security.html#cloning-a-github-project">clone a project</a>
+and check its identity before trust. A project is <strong>Protected</strong>, and can&#x27;t be
 trusted, when its <code>CLAUDE.md</code>, <code>AGENTS.md</code> or Git history matches a protected vault or project on
 your list: VIKI Agent treats it as a copy. If it isn&#x27;t one, use <strong>Remove from list</strong> on its
 <strong>Settings</strong> tab, give it its own <code>CLAUDE.md</code> and <code>AGENTS.md</code>, then add it again. A trusted project

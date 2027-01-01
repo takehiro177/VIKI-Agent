@@ -17,7 +17,7 @@ from tests.test_server import _p1_app
 from viki_agent.app import cli_updates
 from viki_agent.app.agent_api import COVERS
 from viki_agent.automation import routines_api
-from viki_agent.code import card_line_api, code_api, pr_actions_api, storage_api
+from viki_agent.code import card_line_api, clone_api, code_api, pr_actions_api, storage_api
 from viki_agent.conversations import command_api, handovers_api
 from viki_agent.vaults import vault_api
 
@@ -31,6 +31,7 @@ OWNER_GATES = (
     pr_actions_api.OWNER_GATES
     | storage_api.OWNER_GATES
     | card_line_api.OWNER_GATES
+    | clone_api.OWNER_GATES
     | cli_updates.OWNER_GATES
     | code_api.OWNER_GATES
     | handovers_api.OWNER_GATES
@@ -347,7 +348,12 @@ def test_covers_never_reaches_the_apply_routes() -> None:
 
 
 def test_covers_never_reaches_the_owner_gates() -> None:
-    assert len(OWNER_GATES) == 21
+    assert len(OWNER_GATES) == 24
+    assert {
+        ("GET", "/api/v2/code/clone"),
+        ("POST", "/api/v2/code/clone"),
+        ("POST", "/api/v2/code/clone/{clone_id}/cancel"),
+    } <= OWNER_GATES
     for pairs in COVERS.values():
         assert not pairs & OWNER_GATES
         assert not [path for _method, path in pairs if "/pull-request/" in path]
@@ -372,6 +378,7 @@ def test_the_agent_surface_imports_nothing_of_the_owner_gates() -> None:
             "pr_actions",
             "worktree_reclaim",
             "storage_api",
+            "clone",
             "card_line",
             "card_publish",
             "text_pages",

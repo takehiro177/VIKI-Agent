@@ -317,6 +317,7 @@ KEYS: Mapping[str, SettingSpec] = {
     "code.storage_budget_gb": _spec(
         "code.storage_budget_gb", "number", None, None, "now", True, bounds=(1, 10000)
     ),
+    "code.clone_folder": _spec("code.clone_folder", "string", None, "", "now", True, max_len=1024),
     "voice.read_aloud_rate": _spec(
         "voice.read_aloud_rate", "number", (0.75, 1, 1.25, 1.5, 2), 1, "now", False
     ),
@@ -1325,7 +1326,7 @@ def _validate_change(key: str, value: object) -> object | None:
         if key == "decision.never_send":
             return _never_send_list(normalized)
         if (
-            key == "code.work_home"
+            key in ("code.work_home", "code.clone_folder")
             and normalized != ""
             and (not os.path.isabs(normalized) or not is_one_line(normalized))
         ):
