@@ -8,7 +8,9 @@ import {
   type AttachmentLimits,
   type AttachmentSource,
   effectiveLimits,
+  FILE_PATH_HINT,
   type FileRefusal,
+  filePath,
   isDocument,
   MAX_DOCUMENT_BYTES,
   MAX_TEXT_INSERT_BYTES,
@@ -71,18 +73,21 @@ type SortReason =
   | "document_failed"
   | "not_utf8"
   | "text_only"
-  | "text_limit";
+  | "text_limit"
+  | "image_failed";
 
 interface FileRefusalItem {
   id: number;
   name: string | null;
   reason: SortReason;
   documentCode?: string | undefined;
+  attached?: boolean;
 }
 
 interface DocumentOfferItem {
   id: number;
   file: File;
+  path: string;
 }
 
 /** One line of copy per file-sort refusal, so a refused file's name and its reason always travel
@@ -93,7 +98,21 @@ function refusalMessage(
   cap: { maxFileBytes: number; maxAttachments: number; maxTurnBytes: number },
 ): string {
   const name = item.name ?? "";
+  if (item.attached) {
+    if (
+      item.reason === "text_too_large" ||
+      item.reason === "file_too_large" ||
+      item.reason === "turn_too_large" ||
+      item.reason === "attachment_count"
+    )
+      return `"${name}" exceeds the limit. Added its path instead.`;
+    if (item.reason === "document_failed" || item.reason === "not_utf8" || isDocument(name))
+      return `Couldn't read text from "${name}". Added its path instead.`;
+    return `Couldn't attach "${name}" as a picture. Added its path instead.`;
+  }
   switch (item.reason) {
+    case "invalid_name":
+      return "Rename the file to remove line breaks or other control characters.";
     case "capabilities_pending":
       return "Checking the image limits. Wait a moment, then add the image again.";
     case "document_failed":
@@ -106,7 +125,7 @@ function refusalMessage(
     case "not_utf8":
       return `"${name}" isn't UTF-8 text. Save it as UTF-8, then add it again.`;
     case "text_too_large":
-      return `"${name}" is too large (${MAX_TEXT_INSERT_BYTES / 1024} KiB per text file). Paste the part you need, or put the file in the vault or the chat's folder and name it in your message.`;
+      return `"${name}" is too large (${MAX_TEXT_INSERT_BYTES / 1024} KiB per text file). Paste the part you need.`;
     case "text_only":
       return `"${name}" is an image. This conversation accepts text only.`;
     case "text_limit":
@@ -219,6 +238,51 @@ function MediaComposerWithApi({
       ...items.map((item) => ({ ...item, id: nextItemId.current++ })),
     ]);
   }, []);
+  const append = useCallback(
+    (name: string, text: string, separator: string) => {
+      const editor = editorRef.current;
+      const value = editor.value ?? "";
+      const inserted = value + (value && !value.endsWith("\n") ? separator : "") + text;
+      if (
+        new TextEncoder().encode(inserted).byteLength > 1_048_576 ||
+        inserted.length > (editor.maxLength ?? Number.POSITIVE_INFINITY)
+      ) {
+        addRefusals([{ name, reason: "text_limit" }]);
+        return false;
+      }
+      // Two files can arrive before the controlled value rerenders.
+      editorRef.current = { ...editor, value: inserted };
+      editor.onEdit?.(inserted, inserted.length, inserted.length);
+      return true;
+    },
+    [addRefusals],
+  );
+
+  const attach = useCallback(
+    (file: File, path: string) =>
+      append(file.name, `Attached file: "${path.replaceAll('"', '\\"')}"`, "\n"),
+    [append],
+  );
+
+  const fallback = useCallback(
+    (file: File, reason: SortReason, documentCode?: string) => {
+      const path = reason === "invalid_name" ? "" : filePath(file);
+      if (!path) {
+        if (reason === "image_failed") return false;
+        addRefusals([{ name: file.name, reason, documentCode }]);
+        return false;
+      }
+      const explain =
+        reason !== "unsupported_type" ||
+        file.type.startsWith("image/") ||
+        /\.(gif|heic|heif|bmp|tiff?|avif|svg)$/i.test(file.name) ||
+        isDocument(file.name);
+      if (attach(file, path) && explain) addRefusals([{ name: file.name, reason, attached: true }]);
+      return true;
+    },
+    [addRefusals, attach],
+  );
+
   const dismissRefusal = useCallback((id: number) => {
     setRefusals((current) => current.filter((item) => item.id !== id));
   }, []);
@@ -229,11 +293,9 @@ function MediaComposerWithApi({
   const lastPickerBatch = useRef<readonly File[]>([]);
   const onPickerReject = useCallback(
     (reason: string) => {
-      addRefusals(
-        lastPickerBatch.current.map((file) => ({ name: file.name, reason: reason as FileRefusal })),
-      );
+      for (const file of lastPickerBatch.current) fallback(file, reason as FileRefusal);
     },
-    [addRefusals],
+    [fallback],
   );
   const [unavailableAssets, setUnavailableAssets] = useState<ReadonlySet<string>>(new Set());
   const onUnavailable = useCallback((localId: string) => {
@@ -265,6 +327,17 @@ function MediaComposerWithApi({
     existingAttachments: persisted,
     onChange,
     onReject: onPickerReject,
+    onImageFallback(file, result) {
+      if (typeof result === "string") {
+        if (!["too_large", "decode_failed", "empty"].includes(result)) return false;
+      } else if (
+        !capabilities ||
+        Math.max(result.width, result.height) <= capabilities.maxDimension
+      ) {
+        return false;
+      }
+      return fallback(file, "image_failed");
+    },
   });
   // A delivered picker row hides itself from `allItems` for good (below), once its asset is in
   // `delivered`: the strip then shows it only through `persisted`. If `persisted` later drops
@@ -363,7 +436,7 @@ function MediaComposerWithApi({
       const bytes = allItems.reduce((sum, item) => sum + item.byteSize, 0);
       const sorted = sortFiles(files, bytes, allItems.length, effective, Boolean(api.documentText));
       if (sorted.images.length && textOnly) {
-        addRefusals(sorted.images.map((file) => ({ name: file.name, reason: "text_only" })));
+        for (const file of sorted.images) fallback(file, "text_only");
       } else if (sorted.images.length && capabilitiesPending) {
         addRefusals([{ name: null, reason: "capabilities_pending" }]);
         if (capabilityFailed) setCapabilityRead((read) => read + 1);
@@ -374,9 +447,13 @@ function MediaComposerWithApi({
       if (sorted.documents.length)
         setDocumentOffers((current) => [
           ...current,
-          ...sorted.documents.map((file) => ({ id: nextItemId.current++, file })),
+          ...sorted.documents.map((file) => ({
+            id: nextItemId.current++,
+            file,
+            path: filePath(file),
+          })),
         ]);
-      addRefusals(sorted.refused);
+      for (const { file, reason } of sorted.refused) fallback(file, reason);
     },
     [
       capabilitiesPending,
@@ -384,6 +461,7 @@ function MediaComposerWithApi({
       allItems,
       effective,
       picker,
+      fallback,
       addRefusals,
       textOnly,
       api.documentText,
@@ -411,13 +489,7 @@ function MediaComposerWithApi({
       } catch (error) {
         if (owner !== documentGeneration.current || removed.current.has(offer)) return;
         setDocumentOffers((current) => current.filter((item) => item.id !== offer.id));
-        addRefusals([
-          {
-            name: offer.file.name,
-            reason: failure,
-            documentCode: error instanceof AssetsApiError ? error.code : undefined,
-          },
-        ]);
+        fallback(offer.file, failure, error instanceof AssetsApiError ? error.code : undefined);
         return;
       } finally {
         if (owner === documentGeneration.current)
@@ -428,24 +500,13 @@ function MediaComposerWithApi({
           });
       }
       if (owner !== documentGeneration.current || removed.current.has(offer)) return;
-      const editor = editorRef.current;
-      const value = editor.value ?? "";
-      const separator = value.length > 0 && !value.endsWith("\n") ? "\n\n" : "";
-      const inserted = `${value}${separator}${text}`;
-      if (
-        new TextEncoder().encode(inserted).byteLength > 1_048_576 ||
-        inserted.length > (editor.maxLength ?? Number.POSITIVE_INFINITY)
-      ) {
-        addRefusals([{ name: offer.file.name, reason: "text_limit" }]);
+      if (!append(offer.file.name, text, "\n\n")) {
         documentInsertions.current.delete(offer);
         return;
       }
-      // A second file read can finish before the controlled value rerenders.
-      editorRef.current = { ...editor, value: inserted };
-      editor.onEdit?.(inserted, inserted.length, inserted.length);
       setDocumentOffers((current) => current.filter((item) => item.id !== offer.id));
     },
-    [addRefusals, api],
+    [append, fallback, api],
   );
   const onSend = useCallback(
     async (text: string): Promise<boolean> => {
@@ -477,6 +538,7 @@ function MediaComposerWithApi({
       attachmentControl={
         <AttachmentPicker
           onFiles={handleFiles}
+          allFiles={Boolean(window.vikiFilePath)}
           documents={Boolean(api.documentText)}
           textOnly={textOnly}
           disabled={capabilitiesPending && !api.documentText}
@@ -498,7 +560,7 @@ function MediaComposerWithApi({
           {outsideLimits ? (
             <p role="alert">
               These attachments exceed the destination's limits. Remove an image or choose a smaller
-              one.
+              one. {FILE_PATH_HINT}
             </p>
           ) : null}
           {allItems.length ? (
@@ -519,6 +581,17 @@ function MediaComposerWithApi({
                   >
                     {inserting.has(offer.id) ? "Reading…" : "Insert into message"}
                   </button>
+                  {offer.path && (
+                    <button
+                      type="button"
+                      disabled={inserting.has(offer.id)}
+                      onClick={() => {
+                        if (attach(offer.file, offer.path)) removeDocument(offer);
+                      }}
+                    >
+                      Attach file
+                    </button>
+                  )}
                   <button type="button" onClick={() => removeDocument(offer)}>
                     Remove
                   </button>
@@ -531,6 +604,11 @@ function MediaComposerWithApi({
               {refusals.map((item) => (
                 <li key={item.id}>
                   {refusalMessage(item, cap)}{" "}
+                  {!item.attached &&
+                    item.reason !== "invalid_name" &&
+                    item.reason !== "capabilities_pending" &&
+                    item.reason !== "text_limit" &&
+                    FILE_PATH_HINT}{" "}
                   <button type="button" onClick={() => dismissRefusal(item.id)}>
                     Dismiss
                   </button>

@@ -130,9 +130,9 @@ export const catalog = defineCatalog({
       "Paused after 24 Bot turns. Review the log and send a message to continue.",
     "bots.thread.failed":
       "The thread paused because a Bot or send could not be confirmed. Open its chat to review the result and any saved draft before continuing.",
-    "bots.thread.text_only.copilot": "Choose a Bot that uses Claude Code to start with images.",
+    "bots.thread.text_only.copilot": "Choose a Bot that accepts images to go first.",
     "bots.thread.text_only.codex":
-      "Codex can't receive images in this thread. Remove the images or choose a Bot that uses Claude Code to go first.",
+      "This Bot cannot receive images. Remove them or choose another Bot to go first.",
     "bots.thread.contextChanged":
       "Thread paused because the active vault or app availability changed.",
     "bots.thread.membersChanged": "Thread paused because a participant was turned off.",

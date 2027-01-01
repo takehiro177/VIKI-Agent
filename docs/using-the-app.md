@@ -171,8 +171,7 @@ short request to continue. Nothing goes out until you press **Send**.
   of a name to filter the list. Click a skill or press `Enter` to add it to your draft.
   This inserts `/<name>`, including in a local LLM chat.
 - Once Claude Code or Copilot starts, the menu shows the commands it reports.
-- Paste or drop an image to attach it in a Claude Code or Copilot chat.
-- In a Codex chat, send text or attach a reviewed vault excerpt.
+- Paste or drop a picture, [attach a file](#attachments-and-turn-actions) or add a reviewed vault excerpt.
 - Press `↑` in an empty message box to recall your last message in that chat.
 - Select **Stop** or press `Esc` in the message box to interrupt a running reply.
 
@@ -553,16 +552,23 @@ wait** to remove it. Starting the next turn or closing the chat also clears it.
 
 ### Attachments and turn actions
 
-Use the plus button or drop a document on the message box. Select **Insert into message** to
-review its text before sending it to the agent. Markdown and other text files use UTF-8.
-VIKI can also extract up to 256 KiB of text from DOCX, PPTX and simple text PDFs up to 10 MiB.
-Extraction runs locally and can miss text or change the reading order. It omits images, layout
-and scanned pages. A PDF with a font that numbers its glyphs instead of storing characters, as most
-Japanese PDFs have, is refused. Convert DOC and PPT files to a supported format first.
+Use the plus button or drop a file on the message box. In the desktop app, a spreadsheet,
+source file or archive adds its path to your draft. You can edit that line before sending.
+VIKI makes no copy and sets no size limit for a path. Edits apply to the original file.
+The chat keeps its permissions. In Ask mode the agent may ask before reading outside its folders.
 
-Claude Code and Copilot chats also accept images. Copilot allows 5 MiB per image, 10 MiB
-per message and up to 8,000 pixels on the longest side. VIKI saves in-progress messages locally. It shows a
-warning if your changes cannot be saved.
+For a document, select **Attach file** to add its path or **Insert into message** to review
+its text. VIKI reads UTF-8 text files up to 100 KiB and extracts up to 256 KiB of text from
+DOCX, PPTX and text PDFs up to 10 MiB. Extraction runs locally and can change the reading
+order. It skips images, layout and scanned pages. VIKI cannot read some fonts in Japanese PDFs.
+To insert text from DOC or PPT, convert the file to DOCX or PPTX first.
+
+Paste or drop up to 10 PNG, JPEG or WebP pictures. Each can be up to 5 MiB and 8,000 pixels
+on the longest side. Codex and Copilot accept 10 MiB per message and Claude Code accepts 20 MiB.
+If a picture exceeds a limit or VIKI cannot read a document, the desktop app adds the path
+when available. In a browser, put the file in the chat's folder and name it in your message.
+
+VIKI saves drafts locally and warns you if it cannot save your changes.
 
 > [!WARNING]
 > If saving fails, keep the window open and copy important text elsewhere before closing it.

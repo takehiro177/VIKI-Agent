@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 
 import {
   APP_ID,
@@ -269,6 +270,7 @@ test("windowOptions matches the hardened contract exactly", () => {
     title: "",
     autoHideMenuBar: true,
     webPreferences: {
+      preload: join(DESKTOP_ROOT, "preload.cjs"),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -282,6 +284,36 @@ test("windowOptions matches the hardened contract exactly", () => {
       devTools: false,
     },
   });
+});
+
+test("only the app page gets a function for the path of a supplied File", () => {
+  const source = readFileSync(
+    windowOptions({ devTools: false, spellcheck: false }).webPreferences.preload,
+    "utf8",
+  );
+  const file = {};
+  for (const origin of [APP_ORIGIN, OTHER_PORT, "null"]) {
+    const exposed = {};
+    runInNewContext(source, {
+      location: { origin },
+      require(name) {
+        assert.equal(name, "electron");
+        return {
+          contextBridge: {
+            exposeInMainWorld: (key, value) => {
+              exposed[key] = value;
+            },
+          },
+          webUtils: { getPathForFile: (given) => (given === file ? "/picked" : "") },
+        };
+      },
+    });
+    if (origin === APP_ORIGIN) {
+      assert.deepEqual(Object.keys(exposed), ["vikiFilePath"]);
+      assert.equal(exposed.vikiFilePath(file), "/picked");
+      assert.equal(exposed.vikiFilePath({}), "");
+    } else assert.deepEqual(exposed, {});
+  }
 });
 
 test("windowOptions includes icon only when given", () => {

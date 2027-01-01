@@ -5,8 +5,6 @@ Each live session and history read gets its own mapper instance.
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import os
 import re
@@ -30,6 +28,7 @@ from viki_agent.conversations.artifacts import (
 from viki_agent.conversations.handovers import handover_done, handover_start, returned, split
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
 from viki_agent.drivers.claude.transport import FRAME_ERROR
+from viki_agent.drivers.images import HistoryMedia, history_images
 from viki_agent.drivers.tool_rows import ROW_LIMIT, command_detail, shell_row
 from viki_agent.events import (
     Compacted,
@@ -52,11 +51,9 @@ from viki_agent.events import (
     ToolStarted,
     TurnDone,
     TurnStatus,
-    UnavailableAttachment,
     Usage,
     UserMessage,
 )
-from viki_agent.turn_input import IMAGE_MEDIA_TYPES, Attachment
 
 FRAME_ERROR_MESSAGE = "Some of the received data could not be read."
 
@@ -106,14 +103,6 @@ _ANSWER = ("<local-command-stdout>", "</local-command-stdout>")
 _SHELL_INPUT = ("<bash-input>", "</bash-input>")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _EXIT_CODE_RE = re.compile(r"^Exit code (\d+)")
-
-_HISTORY_IMAGE_LIMIT = 10
-_HISTORY_IMAGE_BYTES = 50 << 20
-_HISTORY_IMAGE_MAX_BYTES = 5 << 20
-_HISTORY_MEDIA_TYPES = frozenset(IMAGE_MEDIA_TYPES)
-_HISTORY_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
-
-HistoryMedia = Callable[[str, str, int, str], Attachment | None]
 
 
 def _cut(text: str, limit: int) -> str:
@@ -974,7 +963,14 @@ class Mapper:
             # A prompt sent as blocks (VS Code does this): its typed text, minus IDE context.
             texts = [str(b.get("text", "")) for b in blocks if b.get("type") == "text"]
             content = "\n".join(t for t in texts if not t.startswith(_INJECTED))
-            attachments, unavailable = self._history_media_blocks(blocks)
+            attachments, unavailable = (
+                history_images(
+                    (block.get("source") for block in blocks if block.get("type") == "image"),
+                    self._history_media,
+                )
+                if self._history_media
+                else ((), ())
+            )
             if (
                 not content
                 and any(b.get("type") == "image" for b in blocks)
@@ -1077,111 +1073,6 @@ class Mapper:
         ):
             return self._history_task_notification(attachment["prompt"])
         return []
-
-    def _history_media_blocks(
-        self, blocks: list[dict[str, Any]]
-    ) -> tuple[tuple[Attachment, ...], tuple[UnavailableAttachment, ...]]:
-        if self._history_media is None:
-            return (), ()
-        attachments: list[Attachment] = []
-        unavailable: list[UnavailableAttachment] = []
-        decoded_total = 0
-        image_count = 0
-        for block in blocks:
-            if block.get("type") != "image":
-                continue
-            if image_count == _HISTORY_IMAGE_LIMIT:
-                if len(unavailable) < _HISTORY_IMAGE_LIMIT:
-                    unavailable.append(self._unavailable_image(block, "limit"))
-                break
-            image_count += 1
-            found, missing, decoded = self._history_image(block, decoded_total)
-            decoded_total += decoded
-            if found is not None:
-                if not any(existing.asset_id == found.asset_id for existing in attachments):
-                    attachments.append(found)
-            elif missing is not None:
-                unavailable.append(missing)
-        return tuple(attachments), tuple(unavailable)
-
-    def _history_image(
-        self, block: dict[str, Any], decoded_total: int
-    ) -> tuple[Attachment | None, UnavailableAttachment | None, int]:
-        source = block.get("source")
-        if not isinstance(source, dict) or source.get("type") != "base64":
-            return None, self._unavailable_image(block, "invalid_native_media"), 0
-        media_type = source.get("media_type")
-        data = source.get("data")
-        if (
-            media_type not in _HISTORY_MEDIA_TYPES
-            or not isinstance(data, str)
-            or not data.isascii()
-        ):
-            return None, self._unavailable_image(block, "invalid_native_media"), 0
-        declared = source.get("byte_size", source.get("size"))
-        if declared is not None and (type(declared) is not int or declared < 0):
-            return None, self._unavailable_image(block, "invalid_native_media"), 0
-        if declared is not None and declared > _HISTORY_IMAGE_MAX_BYTES:
-            return None, self._unavailable_image(block, "too_large", declared), 0
-        encoded_limit = 4 * ((_HISTORY_IMAGE_MAX_BYTES + 2) // 3)
-        if len(data) > encoded_limit:
-            return None, self._unavailable_image(block, "too_large"), 0
-        try:
-            decoded = base64.b64decode(data, validate=True)
-        except ValueError:
-            return None, self._unavailable_image(block, "invalid_native_media"), 0
-        if base64.b64encode(decoded).decode("ascii") != data:
-            return None, self._unavailable_image(block, "invalid_native_media"), 0
-        size = len(decoded)
-        if not size:
-            return None, self._unavailable_image(block, "invalid_native_media"), 0
-        if declared is not None and declared != size:
-            return None, self._unavailable_image(block, "invalid_native_media"), 0
-        if size > _HISTORY_IMAGE_MAX_BYTES:
-            return None, self._unavailable_image(block, "too_large", size), 0
-        if decoded_total + size > _HISTORY_IMAGE_BYTES:
-            return None, self._unavailable_image(block, "limit", size), 0
-        name = f"history-image.{_HISTORY_EXTENSIONS[media_type]}"
-        digest = hashlib.sha256(decoded).hexdigest()
-        resolver = self._history_media
-        try:
-            attachment = resolver(digest, media_type, size, name) if resolver is not None else None
-        except Exception:
-            attachment = None
-        if attachment is None:
-            return (
-                None,
-                UnavailableAttachment(
-                    name=name,
-                    media_type=media_type,
-                    byte_size=size,
-                    reason="not_in_local_assets",
-                ),
-                size,
-            )
-        return attachment, None, size
-
-    @staticmethod
-    def _unavailable_image(
-        block: dict[str, Any],
-        reason: Literal["invalid_native_media", "too_large", "limit"],
-        byte_size: int = 0,
-    ) -> UnavailableAttachment:
-        source = block.get("source")
-        media_type = source.get("media_type") if isinstance(source, dict) else ""
-        if media_type not in _HISTORY_MEDIA_TYPES:
-            return UnavailableAttachment(
-                name="history-image",
-                media_type="application/octet-stream",
-                byte_size=byte_size,
-                reason=reason,
-            )
-        return UnavailableAttachment(
-            name=f"history-image.{_HISTORY_EXTENSIONS[media_type]}",
-            media_type=media_type,
-            byte_size=byte_size,
-            reason=reason,
-        )
 
     def _history_assistant(self, entry: dict[str, Any]) -> list[Event]:
         message = entry.get("message", {})

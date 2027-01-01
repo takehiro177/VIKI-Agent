@@ -400,8 +400,8 @@ fresh chat.
    threads**. **Open conversation** alone reopens the existing chat with its original agent.
 
 Each new chat in a shared Bot thread also uses that participant's current choice. Existing
-chats keep their agent, model settings and profile revision. If the first recipient of a shared message
-uses Codex, remove images before sending. VIKI keeps the draft so you can retry.
+chats keep their agent, model settings and profile revision. The first Bot receives any pictures
+you attach.
 
 Routines and automatic card runs, including checks and fixes, use Claude Code. A card
 notification or follow-up sent to a Bot chat uses that chat's agent. Linking a task or
@@ -738,8 +738,7 @@ after its current step.
   Verifier to read this", until the Bot reads it. The Bot's reply continues under your message.
 - **Steer** works in Codex and in Claude Code 2.1.281, 2.1.332 or 2.1.358. On other Claude Code versions
   the message goes back in the box with a note.
-- **Text only:** Steer takes text only. While files are in the box it is off, and the files go
-  with your next message after the run.
+- **Steer** takes text only. Send pictures with your next message after the run.
 - **Between Bots:** Steer is off until the next Bot starts; nothing is queued.
 
 **Stop** in the message box, or Esc, interrupts the current Bot; a

@@ -1150,7 +1150,9 @@ def test_window_selects_codex_and_reopens_the_same_thread(
         reader: bool,
         bot_prompt: str | None,
         app_tools: object,
+        read_image: object,
     ) -> FakeCodex:
+        assert callable(read_image)
         assert not worker and not reader and bot_prompt is None and app_tools is not None
         assert exe == tmp_path / "codex.exe"
         assert cwd == rig.vault and home == rig.data / "codex"

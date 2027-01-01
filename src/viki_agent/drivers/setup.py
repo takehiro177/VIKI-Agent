@@ -66,7 +66,9 @@ def provider_chats(agent: AgentProvider, services: OwnServices) -> ChatProvider 
             # Its chats need the running app.
             return None
         case "codex":
-            return CodexChats(CodexConversations(services.data_dir), services)
+            return CodexChats(
+                CodexConversations(services.data_dir, services.history_media), services
+            )
         case "copilot":
             return AcpChats(CopilotDialect, find_copilot, services)
         case _:
