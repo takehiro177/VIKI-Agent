@@ -65,7 +65,7 @@ describe("UseAcknowledgement", () => {
     const use = screen.getByRole("button", { name: "Use this folder" });
     expect(use.getAttribute("aria-disabled")).toBe("true");
 
-    fireEvent.click(screen.getByLabelText(/CLAUDE\.local\.md or AGENTS\.md/));
+    fireEvent.click(screen.getByLabelText(/CLAUDE\.md or AGENTS\.md/));
     expect(use.getAttribute("aria-disabled")).toBe("true");
 
     fireEvent.click(screen.getByLabelText(/Git repository/));
