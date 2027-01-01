@@ -297,8 +297,14 @@ async def test_a_failure_that_cannot_be_saved_revives_no_pass(
     assert len(trial.calls) == tried
 
 
-async def test_a_store_that_cannot_be_read_any_more_loses_no_failure(trial: Trial) -> None:
+@pytest.mark.parametrize("found", ["in this launch", "before"])
+async def test_a_store_that_cannot_be_read_any_more_loses_no_failure(
+    trial: Trial, found: str
+) -> None:
     checks, passed = await both_sides(trial)
+    if found == "before":
+        checks = trial.checks()
+        await checks.admit(trial.cli, "2")
     trial.path.write_bytes(b"{")
     assert checks.distrust(passed, "2") == ""
     for version in "12":
