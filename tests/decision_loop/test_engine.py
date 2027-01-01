@@ -1416,7 +1416,7 @@ def plan_reading(
     the reading's own top-level keys."""
     return {
         "status": status,
-        "windows": {"five_hour": {"utilization": use, "resets_at": reset}, "seven_day": None},
+        "windows": [{"id": "five_hour", "utilization": use, "resets_at": reset}],
         **top,
     }
 
@@ -1479,7 +1479,7 @@ async def test_a_rejected_reading_holds_even_with_the_brake_off(
     rig.reading = plan_reading(
         status="rejected",
         resets_at=at_wall(-60),
-        windows={"five_hour": None, "seven_day": {"utilization": 0.6, "resets_at": at_wall(86400)}},
+        windows=[{"id": "seven_day", "utilization": 0.6, "resets_at": at_wall(86400)}],
     )
     await rig.engine.recheck()
     assert starts == [key_of("Task a"), key_of("Task b")]

@@ -25,7 +25,7 @@ from tests.drivers import test_claude_app_tools as claude_tools
 from tests.drivers import test_codex_app_tools as codex_tools
 from viki_agent import protection, winproc
 from viki_agent.app.settings import McpOff
-from viki_agent.drivers.account import AccountWindows, AskedAccount
+from viki_agent.drivers.account import AccountWindow, AskedAccount
 from viki_agent.drivers.app_tools import AppTools
 from viki_agent.drivers.base import (
     AgentDriver,
@@ -204,7 +204,7 @@ class Account:
     service: AskedAccount
     version: str
     models: list[CodexModelOption]
-    windows: AccountWindows | None
+    windows: list[AccountWindow] | None
     opened: list[str]
     login_started: Callable[[], bool]
     complete: Callable[[], None]
@@ -478,10 +478,18 @@ class CodexAgent(Agent):
             service=service,
             version=account_frames.FakeRPC.version,
             models=[model],
-            windows={
-                "five_hour": {"utilization": 0.75, "resets_at": account_frames.RESET_S},
-                "seven_day": {"utilization": 0.0, "resets_at": account_frames.RESET_S},
-            },
+            windows=[
+                {
+                    "id": "five_hour",
+                    "utilization": 0.75,
+                    "resets_at": account_frames.RESET_S,
+                },
+                {
+                    "id": "seven_day",
+                    "utilization": 0.0,
+                    "resets_at": account_frames.RESET_S,
+                },
+            ],
             opened=script.opened,
             login_started=lambda: any(
                 method == "account/login/start"

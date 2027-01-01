@@ -17,6 +17,7 @@ class AgentOffer:
 
     id: str  # what the agent passes as `agent`
     name: str
+    roles: Sequence[str] = ("work", "review")
     models: Sequence[str] = ()
     efforts: Sequence[str] = ()
 
@@ -239,6 +240,8 @@ def refusal(
 
 def _offer(agent: AgentOffer) -> str:
     parts = [f"models {', '.join(agent.models)}"] if agent.models else []
+    if len(agent.roles) == 1:
+        parts.insert(0, f'role "{agent.roles[0]}" only')
     if agent.efforts:
         parts.append(f"effort {', '.join(agent.efforts)}")
     line = f'- "{agent.id}" ({agent.name})'
@@ -300,7 +303,11 @@ def tools(agents: Sequence[AgentOffer]) -> tuple[AppTool, ...]:
                     "title": _text("3 to 8 words. The user sees them on the card."),
                     "role": {
                         **_text('"review" for a check that only reads; else leave it out.'),
-                        "enum": ["work", "review"],
+                        "enum": [
+                            role
+                            for role in ("work", "review")
+                            if any(role in a.roles for a in agents)
+                        ],
                     },
                     "folder": _text(
                         "Absolute path of the project or worktree the work is in. "

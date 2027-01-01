@@ -79,7 +79,7 @@ function weekly(utilization: number): PlanLimitReading {
     limiting: "seven_day",
     utilization,
     resets_at: null,
-    windows: { five_hour: null, seven_day: null },
+    windows: [],
   };
 }
 

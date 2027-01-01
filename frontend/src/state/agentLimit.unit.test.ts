@@ -22,7 +22,10 @@ const codex = (
       limiting: null,
       utilization: null,
       resets_at: null,
-      windows: { five_hour: five, seven_day: week },
+      windows: [
+        ...(five ? [{ id: "five_hour", ...five }] : []),
+        ...(week ? [{ id: "seven_day", ...week }] : []),
+      ],
     },
     NOW,
   );
@@ -38,7 +41,7 @@ const claude = (
       limiting,
       utilization: null,
       resets_at,
-      windows: { five_hour: null, seven_day: null },
+      windows: [],
     },
     NOW,
   );

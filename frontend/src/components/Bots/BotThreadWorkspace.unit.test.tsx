@@ -1459,3 +1459,17 @@ test("the thread shows the line about files its message box closed on", async ()
   await renderThread(baseThread({ leftNote: "“a.png” was not attached." }));
   expect(screen.getByText("“a.png” was not attached.")).toBeTruthy();
 });
+
+test("the addressed Bot sets the image limits", async () => {
+  const thread = baseThread({
+    members: [member("chief", "Chief"), member("verifier", "Verifier")],
+    draft: "@Verifier review this",
+  });
+  const { props, rerender } = await renderThread(thread, {
+    store: { agentOf: (who) => (who.key === "verifier" ? "codex" : "claude") },
+  });
+  const capabilities = vi.fn(async () => ({ maxDimension: 8000 }));
+  const assets = { upload: vi.fn(), read: vi.fn(), capabilities };
+  await act(async () => rerender(<BotThreadPane {...props} assets={assets} />));
+  expect(capabilities).toHaveBeenCalledWith("codex", expect.any(AbortSignal));
+});

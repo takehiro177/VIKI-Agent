@@ -44,7 +44,14 @@ def reading(
         "limiting": limiting,
         "utilization": use,
         "resets_at": reset,
-        "windows": {"five_hour": five_hour, "seven_day": seven_day},
+        "windows": [
+            {"id": name, **bar}
+            for name, bar in (
+                ("five_hour", five_hour),
+                ("seven_day", seven_day),
+            )
+            if bar is not None
+        ],
     }
 
 
@@ -84,7 +91,7 @@ def test_a_window_at_or_above_the_brake_holds_until_its_reset(which: str) -> Non
         reading(five_hour=None, seven_day=None),
         {"status": "allowed"},
         {"status": "allowed", "windows": "x"},
-        {"status": "allowed", "windows": {"five_hour": "x", "seven_day": [0.99]}},
+        {"status": "allowed", "windows": ["x", [0.99]]},
     ],
 )
 def test_below_the_brake_or_after_its_reset_nothing_holds(found: dict[str, object]) -> None:

@@ -24,7 +24,6 @@ from viki_agent.session import (
 )
 from viki_agent.state import AppState, Prefs
 from viki_agent.turn_input import (
-    CLAUDE_MAX_ATTACHMENT_BYTES,
     Attachment,
     AttachmentUnavailable,
     TurnInput,
@@ -152,7 +151,7 @@ async def test_oversized_attachment_is_refused_before_any_driver_starts(tmp_path
     image = Attachment(
         "00000000-0000-4000-8000-000000000016",
         "image/png",
-        CLAUDE_MAX_ATTACHMENT_BYTES + 1,
+        (5 << 20) + 1,
         1,
         1,
         "synthetic.png",

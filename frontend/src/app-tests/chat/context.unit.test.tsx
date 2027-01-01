@@ -308,10 +308,7 @@ test("a limits reading shows weekly usage in the plan meter", async () => {
     limiting: "seven_day",
     utilization: 0.42,
     resets_at: resetsAt,
-    windows: {
-      five_hour: null,
-      seven_day: { utilization: 0.42, resets_at: resetsAt },
-    },
+    windows: [{ id: "seven_day", utilization: 0.42, resets_at: resetsAt }],
   };
   const limitsApi: AccountApi = { limits: vi.fn().mockResolvedValue(reading), startLogin: vi.fn() };
   const rest = fakeRest();

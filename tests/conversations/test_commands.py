@@ -32,8 +32,6 @@ from viki_agent.session import CommandDispatchResult, DispatchReason
 from viki_agent.state import AppState, Prefs
 from viki_agent.storage import StateError
 from viki_agent.turn_input import (
-    CLAUDE_MAX_ATTACHMENT_BYTES,
-    CLAUDE_MAX_DIMENSION,
     Attachment,
     TurnInput,
 )
@@ -188,9 +186,7 @@ def test_submission_refuses_an_attachment_that_is_not_stored_locally(
     assert drafts(tmp_path).get(SID) == saved
 
 
-@pytest.mark.parametrize(
-    "byte_size,width", [(CLAUDE_MAX_ATTACHMENT_BYTES + 1, 1), (4, CLAUDE_MAX_DIMENSION + 1)]
-)
+@pytest.mark.parametrize("byte_size,width", [((5 << 20) + 1, 1), (4, 8000 + 1)])
 def test_submission_refuses_an_attachment_over_the_claude_envelope(
     service: CommandService, tmp_path: Path, byte_size: int, width: int
 ) -> None:
@@ -676,6 +672,8 @@ def test_every_dispatch_reason_the_session_can_return_is_a_recordable_command_re
 
 
 class _RefusingActor:
+    provider = "claude"
+
     def __init__(self, reason: DispatchReason) -> None:
         self.reason: DispatchReason = reason
 
@@ -968,3 +966,19 @@ def test_a_busy_reclaim_keeps_the_capacity_answer_and_logs_once(
     assert [
         record.getMessage() for record in caplog.records if record.name == commands.__name__
     ] == ["send history reclaim refused: busy"]
+
+
+def test_the_destination_sets_the_image_limits(
+    service: CommandService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from viki_agent.drivers import roster
+    from viki_agent.drivers.provider import ImageLimits
+
+    limits = ImageLimits(max_file_bytes=3, max_turn_bytes=6, max_dimension=1)
+    monkeypatch.setattr(roster, "CODEX", dataclasses.replace(roster.CODEX, image_limits=limits))
+    saved = drafts(tmp_path).save(SID, 1, TurnInput("", (_put_image(service),)))
+    value = dataclasses.replace(INPUT, draft_revision=saved.revision)
+    with pytest.raises(CommandError) as failure:
+        service.accept(value, agent="codex")
+    assert failure.value.code == "unsupported_attachment"
+    assert service.accept(value, agent="claude")[1]

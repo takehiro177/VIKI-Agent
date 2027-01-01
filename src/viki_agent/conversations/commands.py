@@ -27,9 +27,10 @@ from viki_agent.conversations.drafts import (
     require_private_store,
 )
 from viki_agent.conversations.turn_parts import ExcerptPart
+from viki_agent.drivers.provider import AgentProvider
 from viki_agent.state import AppState
 from viki_agent.storage import CommandRow, DraftRecord, StateError
-from viki_agent.turn_input import Attachment, TurnInput, TurnInputError, claude_accepts
+from viki_agent.turn_input import Attachment, TurnInput, TurnInputError, accepts_images
 
 MAX_COMMANDS = 4096
 MAX_SCOPE_BYTES = 64 << 20
@@ -368,7 +369,9 @@ class CommandService:
                 (item for item in self._decode(row).attachments if item.asset_id == asset_id), None
             )
 
-    def accept(self, value: CommandInput, *, context: str = "") -> tuple[CommandRecord, bool]:
+    def accept(
+        self, value: CommandInput, *, agent: AgentProvider = "claude", context: str = ""
+    ) -> tuple[CommandRecord, bool]:
         value = _input(value)
         snapshot_refs: tuple[tuple[str, str], ...] = ()
         # Set when the quota refused this send: the text bytes it needs room for.
@@ -401,7 +404,7 @@ class CommandService:
                 raise CommandError("invalid_command")
             if not submitted_turn.sendable:
                 raise CommandError("empty_draft")
-            if not claude_accepts(submitted_turn):
+            if not accepts_images(submitted_turn, agent):
                 raise CommandError("unsupported_attachment")
             snapshot_refs = tuple(
                 (attachment.asset_id, f"attachment.{index}")

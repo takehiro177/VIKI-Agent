@@ -3278,7 +3278,7 @@ async def test_a_run_waits_for_its_agent_and_ends_with_the_turn_it_wakes(stack: 
 async def test_a_crash_while_a_run_waits_for_its_agent_is_a_failure(stack: Stack) -> None:
     runner, routine_id, attempt = await _waiting_run(stack)
     driver = stack.rig.drivers[0]
-    driver.emit(BackgroundChanged(agents=0))  # the process ended, and its agents with it
+    driver.emit(BackgroundChanged(agents=0, process_exit="failed"))
     driver.emit(Error(code="crashed", message="", recoverable=True))
     row = await _ended(runner, attempt)
     assert (row["outcome"], row["reason"]) == ("failed", "crashed")
@@ -4807,3 +4807,15 @@ def test_occupancy_counts_unmatched_active_origins_and_prioritizes_own_run(
     assert tasks.finish(unmatched.attempt_id, "succeeded", "", T0)
     with tasks.store._connection() as connection:
         assert all(tasks.occupancy(connection, rid) is None for rid in (own, other, empty))
+
+
+@pytest.mark.usefixtures("patient_store")
+async def test_a_session_clearing_background_work_reports_the_crash(stack: Stack) -> None:
+    runner, _, attempt = await _waiting_run(stack)
+    driver = stack.rig.drivers[0]
+    driver.alive = False
+    driver.emit(Error(code="crashed", message="", recoverable=True))
+    [seen] = runner._runs.values()
+    assert seen.ended.is_set()
+    row = await _ended(runner, attempt)
+    assert (row["outcome"], row["reason"]) == ("failed", "crashed")

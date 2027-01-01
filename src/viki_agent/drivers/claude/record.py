@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from viki_agent.drivers.provider import ChatDefaults, Cli, Provider
+from viki_agent.drivers.provider import ChatDefaults, Cli, ImageLimits, Provider
 
 CLAUDE = Provider(
     id="claude",
     name="Claude Code",
     home=".claude",
+    project_paths={".mcp.json": "file"},
+    instructions={"CLAUDE.md": "base", "CLAUDE.local.md": "omit"},
+    shell_skills=False,
+    image_limits=ImageLimits(max_file_bytes=5 << 20, max_turn_bytes=20 << 20, max_dimension=8000),
     cli=Cli(
         program="claude",
         npm="@anthropic-ai/claude-code",

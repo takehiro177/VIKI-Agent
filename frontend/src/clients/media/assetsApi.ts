@@ -1,5 +1,6 @@
 /** Authenticated binary asset upload/read API. Tokens are headers only, never URL parameters. */
 
+import type { AgentProvider } from "../../protocol";
 import {
   ACCEPTED_MEDIA_TYPES,
   type AttachmentLimits,
@@ -113,7 +114,10 @@ export interface AssetsApi {
   upload(file: File, options?: UploadOptions): Promise<UploadedAttachment>;
   read(assetId: string, signal?: AbortSignal): Promise<Blob>;
   documentText?(file: File): Promise<string>;
-  capabilities?(signal?: AbortSignal): Promise<AttachmentLimits & { maxDimension: number }>;
+  capabilities?(
+    agent: AgentProvider,
+    signal?: AbortSignal,
+  ): Promise<AttachmentLimits & { maxDimension: number }>;
   relink?(assetId: string, file: File, signal?: AbortSignal): Promise<void>;
 }
 
@@ -121,6 +125,7 @@ const ASSET_TIMEOUT_MS = 30_000;
 
 export function createAssetsApi(token: string, fetchImpl: typeof fetch = fetch): AssetsApi {
   async function capabilities(
+    agent: AgentProvider,
     signal?: AbortSignal,
   ): Promise<AttachmentLimits & { maxDimension: number }> {
     if (signal?.aborted) throw new AssetsApiError(0, "cancelled");
@@ -130,7 +135,7 @@ export function createAssetsApi(token: string, fetchImpl: typeof fetch = fetch):
     signal?.addEventListener("abort", relay, { once: true });
     try {
       const response = await fetchImpl("/api/v2/attachment-capabilities", {
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: `Bearer ${token}`, "x-viki-provider": agent },
         signal: controller.signal,
       });
       const value = await boundedJson(response, 16_384);
@@ -140,7 +145,7 @@ export function createAssetsApi(token: string, fetchImpl: typeof fetch = fetch):
       const within = (item: unknown, maximum: number): item is number =>
         typeof item === "number" && Number.isSafeInteger(item) && item >= 1 && item <= maximum;
       if (
-        row.provider !== "claude" ||
+        row.provider !== agent ||
         !Array.isArray(row.media_types) ||
         row.media_types.length !== ACCEPTED_MEDIA_TYPES.length ||
         !ACCEPTED_MEDIA_TYPES.every((type) => (row.media_types as unknown[]).includes(type)) ||

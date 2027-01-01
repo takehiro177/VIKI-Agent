@@ -8,8 +8,8 @@ const ahead = (resets_at: number | null, nowMs: number) =>
 export function limitedUntil(reading: PlanLimitReading | null, nowMs: number): number | null {
   if (reading?.status === null) {
     let until: number | null = null;
-    for (const window of [reading.windows.five_hour, reading.windows.seven_day]) {
-      if (window && (window.utilization ?? 0) >= 1 && ahead(window.resets_at, nowMs)) {
+    for (const window of reading.windows) {
+      if ((window.utilization ?? 0) >= 1 && ahead(window.resets_at, nowMs)) {
         if (window.resets_at === null) return 0;
         until = Math.max(until ?? 0, window.resets_at);
       }

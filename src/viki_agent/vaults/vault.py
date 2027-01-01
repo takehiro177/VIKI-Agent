@@ -33,7 +33,7 @@ from viki_agent.conversations.turn_parts import (
     render_excerpt_block,
 )
 from viki_agent.domain import CanonicalRoot
-from viki_agent.drivers.roster import PROVIDER_HOMES
+from viki_agent.drivers.roster import PROVIDER_HOMES, instruction_names
 from viki_agent.text_pages import SNIFF_BYTES, TextPage, page, sniff
 from viki_agent.vaults.note_metadata import (
     DisplayMetadata,
@@ -75,9 +75,7 @@ PRIVATE_NAMES = frozenset(
 NOTE_SUFFIXES = frozenset({".md", ".markdown"})
 # Names the reader shows but no save may create: agent instruction files the providers load, and
 # the writer's own stage and backup entries.
-WRITE_ONLY_NAMES = frozenset(
-    {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md"}
-)
+WRITE_ONLY_NAMES = instruction_names()
 STAGE_PREFIX = ".viki-stage-"
 BACKUP_PREFIX = ".viki-backup-"
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)

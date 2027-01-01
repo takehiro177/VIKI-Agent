@@ -25,8 +25,9 @@ from viki_agent.drivers.app_tools import MSG_NOT_OFFERED
 from viki_agent.drivers.claude.record import CLAUDE
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
-from viki_agent.messaging.bot_fence import WriteFence
+from viki_agent.messaging.bot_fence import INSTRUCTION_NAMES, WriteFence
 from viki_agent.messaging.bots import unchecked_bots
+from viki_agent.messaging.push_guard import AGENT_FOLDERS, MSG_VAULT, SHELL_SKILL_FOLDERS
 from viki_agent.state import Prefs
 
 OWN: list[AgentProvider] = [a for a in CHAT_AGENTS if provider(a).own_account]
@@ -403,3 +404,19 @@ def test_its_waiting_card_reaches_the_look(
         )
         assert answered[-1]["data"]["status"] == "applied"
         assert ws.portal.call(waiting) == ()
+
+
+@pytest.mark.parametrize("agent", CHAT_AGENTS)
+def test_review_omits_project_settings_at_any_depth(agent: AgentProvider) -> None:
+    record = provider(agent)
+    for path in (record.home, *record.project_paths):
+        assert review_copy._left_out(path)
+        assert review_copy._left_out(f"sub/{path.upper()}/file")
+        assert not review_copy._left_out(f"sub/{path}-other/file")
+        if "/" not in path and (path == record.home or record.project_paths[path] == "folder"):
+            assert path in AGENT_FOLDERS and path in MSG_VAULT
+            assert (path in SHELL_SKILL_FOLDERS) == record.shell_skills
+    for name, how in record.instructions.items():
+        assert name.casefold() in INSTRUCTION_NAMES
+        assert review_copy._left_out(name) == (how == "omit")
+        assert (name.lower() in review_copy._ORDERS) == (how == "base")

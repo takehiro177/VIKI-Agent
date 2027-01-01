@@ -32,7 +32,7 @@ READING: AccountUsage = {
     "limiting": None,
     "utilization": None,
     "resets_at": None,
-    "windows": {"five_hour": {"utilization": 0.4, "resets_at": None}, "seven_day": None},
+    "windows": [{"id": "monthly", "utilization": 0.4, "resets_at": None}],
 }
 
 
@@ -42,7 +42,6 @@ class Sample:
         "limits_unread": (503, "Sample usage unavailable."),
     }
     known: AccountStatus | None = None
-    known_limits: AccountUsage | None = None
 
     def __init__(self) -> None:
         self.calls: list[tuple[str | None, ...]] = []

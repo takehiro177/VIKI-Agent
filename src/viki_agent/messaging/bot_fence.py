@@ -98,10 +98,9 @@ from claude_agent_sdk import HookContext, HookInput, HookJSONOutput, HookMatcher
 from claude_agent_sdk.types import HookEvent
 
 from viki_agent.app.settings import McpOff
-from viki_agent.drivers.codex.record import CODEX
-from viki_agent.drivers.roster import PROVIDER_HOMES
+from viki_agent.drivers.roster import instruction_names
 from viki_agent.messaging.bot_taint import reads_mcp_resource, taint_source
-from viki_agent.messaging.push_guard import MSG_GUARD_FAILED, command_of, push_reason
+from viki_agent.messaging.push_guard import AGENT_FOLDERS, MSG_GUARD_FAILED, command_of, push_reason
 from viki_agent.messaging.shell_paths import SESSION_TMP, folder_reason, vault_reason
 
 log = logging.getLogger(__name__)
@@ -122,13 +121,7 @@ MCP_READS = 3
 # Seconds the push guard's check may take in its thread before the call is refused: well under
 # the SDK's 60-second hook timeout.
 GUARD_DEADLINE_S = 20.0
-INSTRUCTION_NAMES = frozenset(
-    {"claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md"}
-)
-# The folders Codex loads settings, rules and skills from, and every provider's beside them. Codex
-# reads its skills through the shell, so the shell rule keeps its folders only in a tainted session.
-CODEX_FOLDERS = frozenset({".agents", CODEX.home})
-AGENT_FOLDERS = CODEX_FOLDERS | PROVIDER_HOMES
+INSTRUCTION_NAMES = instruction_names()
 
 MSG_BOT_MEMORY = (
     "VIKI Agent keeps Bot memory itself, so Bots don't write memory files. Say in your reply "

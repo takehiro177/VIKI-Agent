@@ -28,6 +28,7 @@ export type LimitingWindow =
   "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "overage";
 
 export interface PlanWindow {
+  id: string;
   utilization: number | null;
   resets_at: number | null;
 }
@@ -38,10 +39,7 @@ export interface PlanLimitReading {
   limiting: LimitingWindow | null;
   utilization: number | null;
   resets_at: number | null;
-  windows: {
-    five_hour: PlanWindow | null;
-    seven_day: PlanWindow | null;
-  };
+  windows: PlanWindow[];
 }
 
 /** The server's typed code, or "unavailable" when the answer carries none. */
@@ -128,9 +126,9 @@ function nullableUtilization(value: unknown): value is number | null {
 function nullableResetsAt(value: unknown): value is number | null {
   return value === null || safeInt(value);
 }
-function planWindow(value: unknown): value is PlanWindow | null {
-  if (value === null) return true;
-  if (!exact(value, ["utilization", "resets_at"])) return false;
+function planWindow(value: unknown): value is PlanWindow {
+  if (!exact(value, ["id", "utilization", "resets_at"])) return false;
+  if (typeof value.id !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.id)) return false;
   const u = value.utilization;
   const r = value.resets_at;
   return (u === null || finite(u)) && (r === null || safeInt(r)) && !(u === null && r === null);
@@ -149,8 +147,8 @@ function parseLimits(value: unknown): PlanLimitReading | null {
   if (obs.status !== null && !status(obs.status)) return null;
 
   const windows = obs.windows;
-  if (!object(windows) || Object.keys(windows).length !== 2) return null;
-  if (!planWindow(windows.five_hour) || !planWindow(windows.seven_day)) return null;
+  if (!Array.isArray(windows) || !windows.every(planWindow)) return null;
+  if (new Set(windows.map((bar) => bar.id)).size !== windows.length) return null;
 
   if (!nullableWindow(obs.limiting)) return null;
   if (!nullableUtilization(obs.utilization)) return null;
@@ -162,10 +160,7 @@ function parseLimits(value: unknown): PlanLimitReading | null {
     limiting: obs.limiting,
     utilization: obs.utilization,
     resets_at: obs.resets_at,
-    windows: {
-      five_hour: windows.five_hour,
-      seven_day: windows.seven_day,
-    },
+    windows,
   };
 }
 

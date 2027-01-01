@@ -2224,7 +2224,7 @@ def create_app(
         """The window's list: the rows in the catalog's order, one for a chat whose agent changed
         (`chat_parts`), with the listing's own observation. The second value is False when a
         store read failed, so that the rows may not say what they are."""
-        parts = [await chats.rows() for chats in available_chats()]
+        parts = await asyncio.gather(*(chats.rows() for chats in available_chats()))
         listing = functools.reduce(_joined, parts)
         # The first provider reads its own transcripts; the others read the app's store.
         whole = not any(part.reason == "read_failed" for part in parts[1:])

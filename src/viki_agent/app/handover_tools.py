@@ -15,6 +15,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -70,17 +71,12 @@ async def account_facts(account: AskedAccount, session_id: str, fresh: bool) -> 
     if fresh:
         status, limits = await asyncio.gather(account.status(), account.limits(session_id))
     else:
-        status, limits = account.known or await account.status(), account.known_limits
-    windows = (
-        (limits["windows"]["five_hour"], limits["windows"]["seven_day"])
-        if isinstance(limits, dict)
-        else ()
-    )
+        status, limits = account.known or await account.status(), None
+    windows = limits["windows"] if isinstance(limits, dict) else ()
     ends = [
         window["resets_at"]
         for window in windows
-        if window is not None
-        and window["utilization"] is not None
+        if window["utilization"] is not None
         and window["utilization"] >= 1
         and (window["resets_at"] is None or window["resets_at"] > time.time())
     ]
@@ -144,7 +140,10 @@ class HandoverTools:
         self.handovers = handovers
         self.agents = agents
         self._setting = setting
-        self._tools: tuple[AppTool, ...] = ()
+        # The driver factory runs in the task that refreshed, after other launch checks await.
+        self._tools: ContextVar[tuple[str, tuple[AppTool, ...]]] = ContextVar(
+            "handover_tools", default=("", ())
+        )
 
     async def refresh(self, session_id: str) -> None:
         tools: tuple[AppTool, ...] = ()
@@ -159,11 +158,13 @@ class HandoverTools:
                 await self.handovers.load(session_id)
         except Exception as exc:
             log.warning("handover tools not read: %s", type(exc).__name__)
-        self._tools = tools  # once, since another chat may be starting too
+        self._tools.set((session_id, tools))
 
     def for_chat(self, session_id: str, agent: AgentProvider) -> ChatTools | None:
         """With nothing to hand work to, a chat still reads and stops what it handed over."""
-        tools = self._tools
+        refreshed, tools = self._tools.get()
+        if refreshed != session_id:
+            tools = ()
         if not tools and self.handovers.has(session_id):
             tools = words.FOR_EARLIER_WORK
         if not tools or not provider(agent).app_tools:
@@ -171,16 +172,26 @@ class HandoverTools:
         return ChatTools(self, session_id, agent, tools)
 
     async def _offer(self, session_id: str, agent: AgentProvider) -> words.AgentOffer | None:
+        record = provider(agent)
+        roles = []
+        if record.worker_modes is not None:
+            roles.append("work")
+        if record.reader_mode is not None:
+            roles.append("review")
+        if not roles:
+            return None
         try:
             async with asyncio.timeout(REFRESH_S):
                 facts = await self.agents[agent](session_id, False)
-        except TimeoutError:
+        except Exception as exc:
+            log.warning("handover check failed for %s: %s", agent, type(exc).__name__)
             return None
         if not facts.ready:
             return None
         return words.AgentOffer(
             id=agent,
-            name=provider(agent).name,
+            name=record.name,
+            roles=roles,
             models=[model for model in facts.models if model != USUAL][:MAX_LISTED],
             efforts=facts.efforts,
         )

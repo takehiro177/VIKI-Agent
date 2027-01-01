@@ -271,13 +271,12 @@ def handover_mode(
     if reach is None or choice is None or record.worker_modes is None:
         return None
     limit = min(_reach(reach), _reach(choice))
-    usual = record.worker_modes.values()
     fits = [
-        (_reach(own), name in usual, name)
-        for name, own in record.modes.items()
-        if _reach(own) <= limit
+        (level, name)
+        for name in record.worker_modes.values()
+        if (level := _reach(record.modes[name])) <= limit
     ]
-    return max(fits)[2] if fits else None
+    return max(fits)[1] if fits else None
 
 
 def _turn(text: object) -> str:
@@ -404,7 +403,10 @@ class WorkerChats:
         ):
             raise WorkerError("not_allowed")
         agent, choice = await self._start_settings()
-        own, modes = self._agent(agent)
+        own = self._agent(agent)
+        modes = provider(agent).worker_modes
+        if modes is None:
+            raise WorkerError("workers_off")
         if await self._read(self._holds_start, caller, agent, worktree_id):
             raise WorkerError("workers_held")
         tree = await self._read(self._worktrees.view, worktree_id)
@@ -556,12 +558,14 @@ class WorkerChats:
         if await self._read(self._not_allowed, caller):
             raise WorkerError("not_allowed")
         _, choice = await self._start_settings(agent)
-        own, _ = self._agent(agent)
+        own = self._agent(agent)
         if role == "review":
             mode = provider(agent).reader_mode
             if mode is None or self._copies is None:
                 raise WorkerError("workers_off")
         else:
+            if provider(agent).worker_modes is None:
+                raise WorkerError("workers_off")
             mode = await self._read(self._mode_beside, caller, agent, choice)
             if mode is None:
                 raise WorkerError("plan_mode")
@@ -1259,17 +1263,14 @@ class WorkerChats:
         await asyncio.gather(*(self._close(x, idle_only=True) for x in done[: max(over, 0)]))
         return False
 
-    def _agent(self, agent: AgentProvider) -> tuple[AgentWorkers | None, Mapping[str, str]]:
-        """The agent's factory (None for the session manager) and mode for each setting."""
+    def _agent(self, agent: AgentProvider) -> AgentWorkers | None:
+        """The agent's factory (None for the session manager)."""
         if agent not in self._agents:
             record = lookup(agent)
             if record is not None and record.own_account:
                 raise WorkerError("agent_unavailable", agent=agent)
             raise WorkerError("worker_unsupported")
-        modes = provider(agent).worker_modes
-        if modes is None:
-            raise WorkerError("workers_off")
-        return self._agents[agent], modes
+        return self._agents[agent]
 
     def _vault_id(self) -> str:
         try:

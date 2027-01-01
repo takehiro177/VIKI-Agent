@@ -190,9 +190,8 @@ class CommandRunner:
                 actor.need_app_tools()
 
             def commit() -> tuple[CommandRecord, bool]:
-                if context:
-                    return self.service.accept(value, context=context)
-                return self.service.accept(value)
+                assert actor is not None
+                return self.service.accept(value, agent=actor.provider, context=context)
 
             record, created = await storage_call(commit, accepted_receipt)
             await check_target()

@@ -118,6 +118,7 @@ from viki_agent.events import (
     Event,
     ModelOption,
     PermissionRequested,
+    ProcessExit,
     Question,
     QuestionAsked,
     QuestionOption,
@@ -1699,16 +1700,16 @@ class ClaudeDriver:
         self._shell_inputs.clear()
         self._shells_ended.clear()
         self._clear_hold()
-        self._count()
+        self._count("stopped" if self._closing or self._killed else "failed")
 
-    def _count(self) -> None:
+    def _count(self, process_exit: ProcessExit | None = None) -> None:
         """Emit the count and the shells when either changed: running background tasks, plus one
         while held; the newest SHELLS_SENT running shells."""
         count = sum(self._live.values()) + (self._hold is not None)
         shells = tuple(self._shells.values())[-SHELLS_SENT:]
         if count != self._background or shells != self._shells_sent:
             self._background, self._shells_sent = count, shells
-            self._emit(BackgroundChanged(agents=count, shells=shells))
+            self._emit(BackgroundChanged(agents=count, shells=shells, process_exit=process_exit))
 
     async def _stop_when_ready(self) -> None:
         """Wait for system/init or a working status before sending an early interrupt, then kill the

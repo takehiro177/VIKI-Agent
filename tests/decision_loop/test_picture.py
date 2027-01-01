@@ -695,7 +695,9 @@ RESET = int(WALL.timestamp()) + 3600
 
 
 def plan_of(**use: float) -> dict[str, object]:
-    windows = {name: {"utilization": value, "resets_at": RESET} for name, value in use.items()}
+    windows = [
+        {"id": name, "utilization": value, "resets_at": RESET} for name, value in use.items()
+    ]
     return {"windows": windows}
 
 
@@ -771,11 +773,15 @@ def test_weekly_limit_line_caps_its_percent() -> None:
 
 
 def test_a_limit_whose_reset_is_not_ahead_or_past_the_calendar() -> None:
-    stale = {"windows": {"seven_day": {"utilization": 0.9, "resets_at": int(WALL.timestamp())}}}
+    stale = {
+        "windows": [{"id": "seven_day", "utilization": 0.9, "resets_at": int(WALL.timestamp())}]
+    }
     assert pic(plan=stale).lines == ()
-    ahead = {"windows": {"seven_day": {"utilization": 0.9, "resets_at": int(WALL.timestamp()) + 1}}}
+    ahead = {
+        "windows": [{"id": "seven_day", "utilization": 0.9, "resets_at": int(WALL.timestamp()) + 1}]
+    }
     assert flags(pic(plan=ahead)) == [("seven_day", "nearly_full")]
-    far = {"windows": {"seven_day": {"utilization": 0.9, "resets_at": 10**18}}}
+    far = {"windows": [{"id": "seven_day", "utilization": 0.9, "resets_at": 10**18}]}
     (line,) = pic(plan=far).lines
     assert line.until is None
 
@@ -785,8 +791,8 @@ def test_a_limit_whose_reset_is_not_ahead_or_past_the_calendar() -> None:
     [
         pytest.param(None, id="no-reading"),
         pytest.param({}, id="no-windows"),
-        pytest.param({"windows": "full"}, id="windows-not-a-mapping"),
-        pytest.param({"windows": {"seven_day": "full"}}, id="parts-not-maps"),
+        pytest.param({"windows": "full"}, id="windows-not-a-list"),
+        pytest.param({"windows": ["full"]}, id="parts-not-maps"),
         pytest.param({"utilization": 0.99, "resets_at": RESET}, id="only-top-level"),
     ],
 )

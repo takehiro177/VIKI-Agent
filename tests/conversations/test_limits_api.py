@@ -105,7 +105,7 @@ def test_sanitize_reading_nulls_one_off_field_without_rejecting_the_reading() ->
         "limiting": None,
         "utilization": None,
         "resets_at": None,
-        "windows": {"five_hour": None, "seven_day": None},
+        "windows": [],
     }
 
 
@@ -129,9 +129,9 @@ def test_a_kept_reading_is_a_copy() -> None:
     got = limits.latest()
     assert got is not None
     got["status"] = "rejected"
-    windows = got["windows"]
-    assert isinstance(windows, dict)
-    windows["five_hour"] = None
+    assert [bar["id"] for bar in got["windows"]] == ["five_hour", "seven_day"]
+    assert all(set(bar) == {"id", "utilization", "resets_at"} for bar in got["windows"])
+    got["windows"].clear()
     assert limits.latest() == expected
 
 

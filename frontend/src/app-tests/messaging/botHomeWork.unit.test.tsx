@@ -292,10 +292,14 @@ function limitsApi() {
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: {
-      five_hour: { utilization: 0.2, resets_at: Date.now() / 1000 + 3 * 3600 },
-      seven_day: { utilization: 0.38, resets_at: Date.now() / 1000 + 3 * 24 * 3600 },
-    },
+    windows: [
+      { id: "five_hour", utilization: 0.2, resets_at: Date.now() / 1000 + 3 * 3600 },
+      {
+        id: "seven_day",
+        utilization: 0.38,
+        resets_at: Date.now() / 1000 + 3 * 24 * 3600,
+      },
+    ],
   };
   return { limits: vi.fn(async () => reading), startLogin: vi.fn() } satisfies AccountApi;
 }

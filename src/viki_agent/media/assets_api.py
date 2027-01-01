@@ -18,13 +18,12 @@ from starlette.types import Receive, Scope, Send
 
 from viki_agent.api_json import failure as _failure
 from viki_agent.api_json import json_response as _json
+from viki_agent.drivers.claude.record import CLAUDE
+from viki_agent.drivers.roster import lookup
 from viki_agent.media.assets import AssetDownload, AssetError, AssetService
 from viki_agent.media.avatars import AVATAR_SOURCE_BYTES
 from viki_agent.media.document_text import MAX_DOCUMENT, extract_text
 from viki_agent.turn_input import (
-    CLAUDE_MAX_ATTACHMENT_BYTES,
-    CLAUDE_MAX_DIMENSION,
-    CLAUDE_MAX_TURN_ATTACHMENT_BYTES,
     IMAGE_MEDIA_TYPES,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENTS,
@@ -381,23 +380,27 @@ def asset_routes(
         refusal = allowed(request, mutate=False)
         if refusal is not None:
             return refusal
-        # The one caller reads readiness.version, with no SQLite or ACL I/O; keep it off the loop.
-        native = (
-            await run_sync(image_input)
-            if image_input is not None
-            else {"status": "unverified", "reason": "evidence_unavailable"}
-        )
-        return _json(
-            {
-                "provider": "claude",
-                "media_types": sorted(IMAGE_MEDIA_TYPES),
-                "max_files": MAX_ATTACHMENTS,
-                "max_file_bytes": CLAUDE_MAX_ATTACHMENT_BYTES,
-                "max_turn_bytes": CLAUDE_MAX_TURN_ATTACHMENT_BYTES,
-                "max_dimension": CLAUDE_MAX_DIMENSION,
-                "image_input": native,
-            }
-        )
+        record = lookup(request.headers.get("x-viki-provider", CLAUDE.id))
+        if record is None or record.image_limits is None:
+            return _failure("invalid_request", "Choose an agent that accepts images.", 400)
+        limits = record.image_limits
+        result: dict[str, Any] = {
+            "provider": record.id,
+            "media_types": sorted(IMAGE_MEDIA_TYPES),
+            "max_files": MAX_ATTACHMENTS,
+            "max_file_bytes": limits.max_file_bytes,
+            "max_turn_bytes": limits.max_turn_bytes,
+            "max_dimension": limits.max_dimension,
+        }
+        if record.id == CLAUDE.id:
+            result["image_input"] = (
+                await run_sync(image_input)
+                if image_input is not None
+                else {"status": "unverified", "reason": "evidence_unavailable"}
+            )
+        response = _json(result)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     return [
         Route("/api/v2/assets", upload, methods=["POST"]),

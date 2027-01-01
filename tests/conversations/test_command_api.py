@@ -473,10 +473,10 @@ async def test_cancelled_http_acceptance_keeps_worker_capacity_and_finishes(
     loop = asyncio.get_running_loop()
     original = CommandService.accept
 
-    def blocked(self, submitted):
+    def blocked(self, submitted, **kwargs):
         loop.call_soon_threadsafe(entered.set)
         release.wait()
-        return original(self, submitted)
+        return original(self, submitted, **kwargs)
 
     monkeypatch.setattr(CommandService, "accept", blocked)
     monkeypatch.setattr(command_runtime, "MAX_COMMAND_RUNS", 1)
@@ -511,8 +511,8 @@ async def test_shutdown_observes_inflight_commit_before_finalizing(
     loop = asyncio.get_running_loop()
     original = getattr(CommandService, stage)
 
-    def blocked(self, argument):
-        result = original(self, argument)
+    def blocked(self, argument, **kwargs):
+        result = original(self, argument, **kwargs)
         loop.call_soon_threadsafe(entered.set)
         release.wait()
         return result
@@ -558,8 +558,8 @@ async def test_replacement_during_acceptance_never_dispatches_old_actor(rig, mon
     loop = asyncio.get_running_loop()
     original = CommandService.accept
 
-    def blocked(self, argument):
-        result = original(self, argument)
+    def blocked(self, argument, **kwargs):
+        result = original(self, argument, **kwargs)
         loop.call_soon_threadsafe(entered.set)
         release.wait()
         return result
@@ -768,10 +768,10 @@ async def test_stop_before_acceptance_has_no_early_finished_callback(rig, monkey
     original = CommandService.accept
     finished: list[str] = []
 
-    def blocked(self, argument):
+    def blocked(self, argument, **kwargs):
         loop.call_soon_threadsafe(entered.set)
         release.wait()
-        return original(self, argument)
+        return original(self, argument, **kwargs)
 
     monkeypatch.setattr(CommandService, "accept", blocked)
     caller = asyncio.create_task(runner.submit(submitted, finished=finished.append))
@@ -1004,8 +1004,8 @@ async def test_stop_joins_held_command_worker_and_settles_receipt(
     method = "finish" if stage == "finish_error" else stage
     original = getattr(CommandService, method)
 
-    def held(self, *args):
-        result = original(self, *args) if stage != "finish_error" else None
+    def held(self, *args, **kwargs):
+        result = original(self, *args, **kwargs) if stage != "finish_error" else None
         loop.call_soon_threadsafe(entered.set)
         release.wait()
         if stage == "finish_error":

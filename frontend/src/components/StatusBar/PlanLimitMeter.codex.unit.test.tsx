@@ -21,7 +21,7 @@ const reading = {
   limiting: null,
   utilization: null,
   resets_at: null,
-  windows: { five_hour: null, seven_day: { utilization: 40 / 100, resets_at: null } },
+  windows: [{ id: "seven_day", utilization: 40 / 100, resets_at: null }],
 };
 
 test("the weekly reading stays until a poll answers, including after a failed poll", async () => {
@@ -30,7 +30,7 @@ test("the weekly reading stays until a poll answers, including after a failed po
     .fn<AccountApi["limits"]>()
     .mockResolvedValueOnce(reading)
     .mockReturnValueOnce(poll.promise)
-    .mockResolvedValueOnce({ ...reading, windows: { five_hour: null, seven_day: null } });
+    .mockResolvedValueOnce({ ...reading, windows: [] });
   const { container } = render(<PlanLimitMeter agent="codex" api={fake(limits)} />);
   await act(async () => {});
   expect(container.textContent).toMatch(/40/);

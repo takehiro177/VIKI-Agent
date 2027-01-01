@@ -538,10 +538,10 @@ test("the status bar follows the chosen engine and shows only weekly usage for C
       limiting: null,
       utilization: null,
       resets_at: null,
-      windows: {
-        five_hour: { utilization: 37 / 100, resets_at: reset },
-        seven_day: { utilization: 0 / 100, resets_at: reset + 86400 },
-      },
+      windows: [
+        { id: "five_hour", utilization: 37 / 100, resets_at: reset },
+        { id: "seven_day", utilization: 0 / 100, resets_at: reset + 86400 },
+      ],
     })
     .mockResolvedValue({
       observed_at: null,
@@ -549,7 +549,7 @@ test("the status bar follows the chosen engine and shows only weekly usage for C
       limiting: null,
       utilization: null,
       resets_at: null,
-      windows: { five_hour: { utilization: 37 / 100, resets_at: reset }, seven_day: null },
+      windows: [{ id: "five_hour", utilization: 37 / 100, resets_at: reset }],
     });
   const { container } = mount(
     {
@@ -568,7 +568,7 @@ test("the status bar follows the chosen engine and shows only weekly usage for C
         limiting: "seven_day",
         utilization: 0.29,
         resets_at: reset,
-        windows: { five_hour: null, seven_day: null },
+        windows: [],
       }),
     },
   );
@@ -697,7 +697,7 @@ test("Continue with Codex replaces the Claude Code usage meter before sending", 
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: { five_hour: null, seven_day: { utilization, resets_at: null } },
+    windows: [{ id: "seven_day", utilization, resets_at: null }],
   });
   const { socket } = mount(
     { ...readyProvider(), limits: async () => weekly(0.63) },
@@ -785,6 +785,7 @@ test.each([
       reasons: {},
     }));
     const skills = vi.fn(async () => skillList("codex-review"));
+    const capabilities = vi.fn(async () => ({ maxDimension: 8000 }));
     const { socket, durable, viki } = mount(
       {
         status: async () => ({ state: "ready", models: MODELS, login_pending: false }),
@@ -796,7 +797,7 @@ test.each([
       true,
       undefined,
       {
-        assets: { upload: vi.fn(), read: vi.fn() },
+        assets: { upload: vi.fn(), read: vi.fn(), capabilities },
         inventoryApi: { get, skills },
         mcpServersApi: { setEnabled: vi.fn(), reconnect: vi.fn() },
         profileLaunchApi: {
@@ -847,6 +848,7 @@ test.each([
     const servers = () => screen.queryByRole("button", { name: "MCP servers" });
     await screen.findByLabelText(context, {}, wait);
     const sourceChip = await screen.findByRole("button", { name: `Agent: ${source}` }, wait);
+    expect(capabilities).toHaveBeenLastCalledWith(provider, expect.any(AbortSignal));
     expect(servers()).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
     const dialog = within(await screen.findByRole("dialog", { name: "MCP servers" }, wait));
@@ -876,6 +878,10 @@ test.each([
     fireEvent.click(sourceChip);
     fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`Continue with ${target}`) }));
     const targetChip = await screen.findByRole("button", { name: `Agent: ${target}` }, wait);
+    expect(capabilities).toHaveBeenLastCalledWith(
+      claude ? "codex" : "claude",
+      expect.any(AbortSignal),
+    );
     expect(screen.getByRole("region", { name: target })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
     const setup = within(await screen.findByRole("dialog", { name: "MCP servers" }, wait));

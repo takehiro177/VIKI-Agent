@@ -23,6 +23,7 @@ export interface AgentRow {
   ownAccount: boolean;
   defaults: { mode: string; model: string; effort: string };
   images: boolean;
+  instructions: readonly string[];
   transcriptSearch: boolean;
   connectedModels: boolean;
   fork: boolean;
@@ -43,6 +44,7 @@ export interface AgentRow {
 /** Every ordinary chat agent must declare its setup facts and supported composer features. */
 export const CHAT_CAPABILITIES = {
   claude: {
+    instructions: ["CLAUDE.md", "CLAUDE.local.md"],
     setupUrl: "https://code.claude.com/docs/en/setup",
     ownAccount: false,
     defaults: {
@@ -93,6 +95,7 @@ export const CHAT_CAPABILITIES = {
     replyTimes: false,
   },
   codex: {
+    instructions: ["AGENTS.md", "AGENTS.override.md"],
     setupUrl: "https://developers.openai.com/codex/cli",
     ownAccount: true,
     defaults: {

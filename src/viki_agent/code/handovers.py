@@ -534,9 +534,17 @@ class Handovers:
                     return  # `session.closed` says who closed it
             case "background.changed":
                 agents = data.get("agents")
+                if child.background and not agents:
+                    if data.get("process_exit") == "failed":
+                        ask.status = "error"
+                        ask.limited = False
+                    elif data.get("process_exit") == "stopped":
+                        ask.status = "cancelled"
+                        if closing:
+                            return  # session.closed distinguishes Stop from a lost window
                 child.background = agents if type(agents) is int and agents > 0 else 0
             case "session.closed":
-                if child.running:
+                if child.running or child.background:
                     ask.status = "cancelled"  # closed in the middle of a turn
                 if ask.status == "cancelled" and data.get("reason") == "browser_gone":
                     ask.status = "interrupted"

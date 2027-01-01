@@ -131,7 +131,7 @@ export function limitsApi(): AccountApi {
         limiting: "seven_day",
         utilization: 0.37,
         resets_at,
-        windows: { five_hour: null, seven_day: { utilization: 0.37, resets_at } },
+        windows: [{ id: "seven_day", utilization: 0.37, resets_at }],
       };
     },
   };

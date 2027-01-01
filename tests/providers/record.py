@@ -2,7 +2,14 @@
 
 from typing import cast
 
-from viki_agent.drivers.provider import AgentProvider, BotLaunch, ChatDefaults, Cli, Provider
+from viki_agent.drivers.provider import (
+    AgentProvider,
+    BotLaunch,
+    ChatDefaults,
+    Cli,
+    ImageLimits,
+    Provider,
+)
 
 
 def _record(agent: str, name: str, home: str, *, plain: bool) -> Provider:
@@ -10,6 +17,12 @@ def _record(agent: str, name: str, home: str, *, plain: bool) -> Provider:
         id=cast(AgentProvider, agent),
         name=name,
         home=home,
+        project_paths={".github/hooks": "folder"},
+        instructions={"SAMPLE.md": "base", "SAMPLE.local.md": "omit"},
+        shell_skills=False,
+        image_limits=ImageLimits(
+            max_file_bytes=5 << 20, max_turn_bytes=20 << 20, max_dimension=8000
+        ),
         cli=Cli(
             program=agent,
             npm=None,

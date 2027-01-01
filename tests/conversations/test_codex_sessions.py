@@ -1566,7 +1566,12 @@ def test_codex_effort_follows_the_model_and_reopens_with_the_saved_choice(
         started = _mutate(ws, reopened, "turn.send", text="Continue")
         assert started[0]["data"]["resumed"] is True
         assert started[0]["data"]["effort"] == "medium"
-    resumed = second.children[0].process.replayer.seen[-1]["params"]
+    [resumed] = [
+        frame["params"]
+        for child in second.children
+        for frame in child.process.replayer.seen
+        if frame.get("method") == "turn/start"
+    ]
     assert (resumed["threadId"], resumed["model"], resumed["effort"]) == (
         NATIVE_ID,
         "gpt-y",
@@ -1875,3 +1880,37 @@ def test_a_new_chat_is_refused_with_an_answer_when_the_store_is_busy(
         answer = recv(ws, HANG_GUARD_S)
     assert (answer["type"], answer["request_id"]) == ("session.open.refused", request)
     assert answer["data"]["reason"] == "storage_unavailable"
+
+
+def test_listings_overlap_and_keep_the_first_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from viki_agent.drivers.claude.chats import ClaudeChats
+    from viki_agent.events import SessionsResult
+
+    order: list[str] = []
+
+    async def first(_self: object) -> SessionsResult:
+        order.append("first")
+        resume = asyncio.Event()
+        asyncio.get_running_loop().call_soon(resume.set)
+        async with asyncio.timeout(HANG_GUARD_S):
+            await resume.wait()
+        order.append("done")
+        return SessionsResult(sessions=[], state="partial", reason="scan_budget", omitted=3)
+
+    async def second(_self: object) -> SessionsResult:
+        order.append("second")
+        return SessionsResult(sessions=[], state="error", reason="read_failed")
+
+    monkeypatch.setattr(ClaudeChats, "rows", first)
+    monkeypatch.setattr(chats.CodexChats, "rows", second)
+    with _client(Rig(tmp_path)) as client:
+        listing = client.get("/api/sessions", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert order == ["first", "second", "done"]
+    assert listing.json() == {
+        "sessions": [],
+        "state": "partial",
+        "reason": "scan_budget",
+        "omitted": 3,
+    }

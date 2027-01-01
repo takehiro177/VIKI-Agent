@@ -79,7 +79,9 @@ MAX_HOOK_NAMES = 4096
 MAX_HOOK_FILES_READ = 64
 MAX_HOOK_BYTES = 256 * 1024
 TRUST_SETTINGS = ("settings.json", "settings.local.json")  # under `.claude/`
-INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
+INSTRUCTION_FILES = tuple(
+    name for record in PROVIDERS for name, how in record.instructions.items() if how == "base"
+)
 EXCLUDED_FROM_WRITES = ("CLAUDE.md", ".claude/", ".git/")
 CODE_EDITOR_REFUSES = (
     *(f"{name}/" for name in sorted({*PROVIDER_HOMES, ".git", ".viki"})),

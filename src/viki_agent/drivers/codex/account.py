@@ -57,14 +57,15 @@ def _limits(result: dict[str, Any]) -> AccountUsage | None:
         "limiting": None,
         "utilization": None,
         "resets_at": None,
-        "windows": {
-            "five_hour": _window(bucket, _FIVE_HOURS),
-            "seven_day": _window(bucket, _WEEK_MINUTES),
-        },
+        "windows": [
+            bar
+            for kind, minutes in (("five_hour", _FIVE_HOURS), ("seven_day", _WEEK_MINUTES))
+            if (bar := _window(bucket, kind, minutes)) is not None
+        ],
     }
 
 
-def _window(bucket: dict[str, Any], minutes: int) -> AccountWindow | None:
+def _window(bucket: dict[str, Any], kind: str, minutes: int) -> AccountWindow | None:
     for name in ("primary", "secondary"):
         window = bucket.get(name)
         if not isinstance(window, dict):
@@ -77,6 +78,7 @@ def _window(bucket: dict[str, Any], minutes: int) -> AccountWindow | None:
             continue
         reset = window.get("resetsAt")
         return {
+            "id": kind,
             "utilization": used / 100,
             "resets_at": reset if type(reset) is int and 0 < reset <= _MAX_RESET_S else None,
         }
@@ -171,9 +173,25 @@ class CodexAccount:
         self._attempt: _SignIn | None = None
         self._login_failed = False
         self._closed = False
-        # The last answers, for a caller that cannot wait for a check; None once they may be wrong.
         self.known: AccountStatus | None = None
-        self.known_limits: AccountUsage | None = None
+        self._last_read: tuple[Path, str, bool] | None = None
+
+    def _notification(self, method: str, params: dict[str, Any]) -> None:
+        if method == "account/updated" and params.get("reason") != "workspaceRoutingReady":
+            self._account_revision += 1
+            self.known = None
+
+    async def _read_account(self, exe: Path, rpc: CodexRPC) -> tuple[bool, str]:
+        if self._last_read and self._last_read[0] != exe:
+            self._last_read = self.known = None
+        await rpc.open()
+        if self._last_read and self._last_read[1] != rpc.version:
+            self._last_read = self.known = None
+        ready, mode = await read_account(rpc)
+        if self._last_read != (exe, rpc.version, ready):
+            self.known = None
+            self._last_read = (exe, rpc.version, ready)
+        return ready, mode
 
     async def status(self) -> AccountStatus:
         if self._closed:
@@ -181,14 +199,23 @@ class CodexAccount:
         if self._attempt is not None:
             # The callback can change the account any time while it is listening.
             return AccountStatus("unavailable", login_pending=True)
+        revision = self._account_revision
+
+        async def check() -> AccountStatus:
+            # A chat can stop waiting before the shared check finishes.
+            status = await self._check()
+            if self._closed or revision != self._account_revision:
+                return AccountStatus("unavailable")
+            self.known = status if status.state in ("ready", "signed_out") else None
+            return status
+
         if self._probe is None or self._probe.done():
-            self._probe = asyncio.create_task(self._check())
+            self._probe = asyncio.create_task(check())
         # A failed sign-in can leave the previous account ready.
         failed = self._login_failed
-        revision = self._account_revision
         status = await asyncio.shield(self._probe)
-        if revision == self._account_revision:
-            self.known = status if status.state in ("ready", "signed_out") else None
+        if self._closed or revision != self._account_revision:
+            return AccountStatus("unavailable")
         return replace(status, login_failed=failed)
 
     async def _check(self) -> AccountStatus:
@@ -199,12 +226,12 @@ class CodexAccount:
                 if exe is None:
                     return AccountStatus("missing")
                 await asyncio.to_thread(protection.require_private_directory, self._cwd)
-                rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
-                await rpc.open()
-                ready, _mode = await read_account(rpc)
-                if not ready:
-                    return AccountStatus("signed_out", version=rpc.version)
-                return AccountStatus("ready", await list_models(rpc), version=rpc.version)
+                rpc = CodexRPC(
+                    exe, self._cwd, home=self._cwd / "codex", on_notification=self._notification
+                )
+                ready, _mode = await self._read_account(exe, rpc)
+                version = rpc.version
+                models = await list_models(rpc) if ready else []
         except CodexRPCError as exc:
             if exc.reason == "incompatible":
                 return AccountStatus("outdated")
@@ -217,6 +244,10 @@ class CodexAccount:
         finally:
             if rpc is not None:
                 await rpc.close()
+        # A concurrent usage read can see a sign-out while Codex lists the models.
+        if self._last_read != (exe, version, ready):
+            return AccountStatus("unavailable")
+        return AccountStatus("ready" if ready else "signed_out", models, version=version)
 
     async def limits(
         self, session_id: str | None = None, bot_id: str | None = None
@@ -239,42 +270,34 @@ class CodexAccount:
         # Another VIKI window can start sign-in while the old account's read is in flight.
         if self._closed or revision != self._account_revision:
             return None
-        if isinstance(limit, dict):
-            self.known_limits = limit
         return limit
 
     async def _check_limits(self) -> AccountUsage | Literal["unread"] | None:
         rpc: CodexRPC | None = None
-        changed = False
-
-        def account_changed(method: str, params: dict[str, Any]) -> None:
-            nonlocal changed
-            if method == "account/updated" and params.get("reason") != "workspaceRoutingReady":
-                changed = True
-
         try:
             async with asyncio.timeout(_LIMITS_TIMEOUT_S):
                 exe = await asyncio.to_thread(find_cli)
                 if exe is None:
+                    self._last_read = self.known = None
                     return None
                 await asyncio.to_thread(protection.require_private_directory, self._cwd)
                 rpc = CodexRPC(
-                    exe, self._cwd, home=self._cwd / "codex", on_notification=account_changed
+                    exe, self._cwd, home=self._cwd / "codex", on_notification=self._notification
                 )
-                await rpc.open()
-                changed = False
-                ready, mode = await read_account(rpc)
-                if changed or not ready or mode != "chatgpt":
+                ready, mode = await self._read_account(exe, rpc)
+                if not ready or mode != "chatgpt":
                     return None
                 usage = await rpc.call(
                     "account/rateLimits/read", {"excludeResetCreditDetails": True}
                 )
-                return None if changed else _limits(usage)
+                return _limits(usage)
         except CodexRPCError as exc:
             lost = exc.reason in ("closed", "timeout", "protocol")
-            return "unread" if lost and not changed else None
+            if exc.reason in ("missing", "incompatible"):
+                self._last_read = self.known = None
+            return "unread" if lost else None
         except TimeoutError:
-            return None if changed else "unread"
+            return "unread"
         except OSError, protection.ProtectionError:
             return None
         finally:
@@ -289,7 +312,7 @@ class CodexAccount:
         if self._attempt is not None or (self._probe is not None and not self._probe.done()):
             return "overloaded"
         self._account_revision += 1
-        self.known = self.known_limits = None
+        self.known = None
         self._login_failed = False
         attempt = _SignIn(asyncio.get_running_loop().create_future())
         self._attempt = attempt
@@ -372,6 +395,7 @@ class CodexAccount:
 
     async def close(self) -> None:
         self._closed = True
+        self.known = None
         await self.cancel()
         if self._probe is not None and not self._probe.done():
             await asyncio.shield(self._probe)

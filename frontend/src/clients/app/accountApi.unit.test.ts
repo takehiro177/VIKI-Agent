@@ -92,29 +92,29 @@ test("Codex window readings preserve zero and represent unavailable data explici
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: {
-      five_hour: { utilization: 0.28, resets_at: 1797752400 },
-      seven_day: { utilization: 0, resets_at: null },
-    },
+    windows: [
+      { id: "five_hour", utilization: 0.28, resets_at: 1797752400 },
+      { id: "seven_day", utilization: 0, resets_at: null },
+    ],
   };
   fetchImpl.mockResolvedValueOnce(Response.json({ observation: reading }));
   fetchImpl.mockResolvedValueOnce(
     Response.json({
-      observation: { ...reading, windows: { ...reading.windows, five_hour: null } },
+      observation: { ...reading, windows: reading.windows.slice(1) },
     }),
   );
   fetchImpl.mockResolvedValueOnce(
     Response.json({
       observation: {
         ...reading,
-        windows: { ...reading.windows, seven_day: { utilization: false, resets_at: 1797752400 } },
+        windows: [{ ...reading.windows[1], utilization: false }],
       },
     }),
   );
   expect(await api.limits()).toEqual(reading);
   expect(await api.limits()).toEqual({
     ...reading,
-    windows: { five_hour: null, seven_day: reading.windows.seven_day },
+    windows: reading.windows.slice(1),
   });
   await expect(api.limits()).rejects.toThrow("codex_invalid_response");
   expect(fetchImpl.mock.calls[0]).toEqual([

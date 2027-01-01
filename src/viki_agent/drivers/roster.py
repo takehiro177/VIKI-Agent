@@ -32,3 +32,13 @@ def lookup(agent: object) -> Provider | None:
 
 PROVIDERS: tuple[Provider, ...] = tuple(provider(agent) for agent in CHAT_AGENTS)
 PROVIDER_HOMES = frozenset(record.home for record in PROVIDERS)
+
+
+# Kept off limits until its provider can declare it.
+_GEMINI_INSTRUCTION = "gemini.md"
+
+
+def instruction_names() -> frozenset[str]:
+    return frozenset(name.casefold() for record in PROVIDERS for name in record.instructions) | {
+        _GEMINI_INSTRUCTION
+    }

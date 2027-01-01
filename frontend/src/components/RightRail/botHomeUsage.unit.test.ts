@@ -16,7 +16,7 @@ function reading(over: Partial<PlanLimitReading> = {}): PlanLimitReading {
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: { five_hour: null, seven_day: { utilization: 0.38, resets_at: at(14) / 1000 } },
+    windows: [{ id: "seven_day", utilization: 0.38, resets_at: at(14) / 1000 }],
     ...over,
   };
 }
@@ -44,7 +44,7 @@ describe("usageLine plan part", () => {
       limiting: "seven_day",
       utilization: 0.5,
       resets_at: at(13) / 1000,
-      windows: { five_hour: null, seven_day: null },
+      windows: [],
     });
     expect(usageLine({ ...base, reading: r })?.bar).toBe(50);
   });
@@ -53,7 +53,7 @@ describe("usageLine plan part", () => {
     const r = reading({
       status: "rejected",
       limiting: "seven_day",
-      windows: { five_hour: null, seven_day: { utilization: 1, resets_at: at(14) / 1000 } },
+      windows: [{ id: "seven_day", utilization: 1, resets_at: at(14) / 1000 }],
     });
     const line = usageLine({ ...base, reading: r });
     expect(line?.bar).toBeNull();
@@ -68,7 +68,7 @@ describe("usageLine plan part", () => {
       limiting: "seven_day",
       utilization: 1,
       resets_at: day(11, 9),
-      windows: { five_hour: { utilization: 0.2, resets_at: at(14) / 1000 }, seven_day: null },
+      windows: [{ id: "five_hour", utilization: 0.2, resets_at: at(14) / 1000 }],
     });
     const line = usageLine({ ...base, reading: r });
     expect(line?.bar).toBeNull();
@@ -81,7 +81,7 @@ describe("usageLine plan part", () => {
       limiting: "seven_day",
       utilization: 1,
       resets_at: day(11, 9),
-      windows: { five_hour: null, seven_day: null },
+      windows: [],
     });
     const line = usageLine({ ...base, reading: r });
     expect(line?.bar).toBeNull();
@@ -95,7 +95,7 @@ describe("usageLine plan part", () => {
       limiting: "seven_day",
       utilization: 1,
       resets_at: day(8, 8),
-      windows: { five_hour: null, seven_day: null },
+      windows: [],
     });
     expect(usageLine({ ...base, reading: r })?.text).toBe(
       tf("bots.home.usage.paused", { time: "Tue 08:00" }),
@@ -108,7 +108,7 @@ describe("usageLine plan part", () => {
       limiting: "seven_day",
       utilization: 1,
       resets_at: at(8) / 1000,
-      windows: { five_hour: null, seven_day: null },
+      windows: [],
     });
     expect(usageLine({ ...base, reading: r })).toBeNull();
   });
@@ -117,14 +117,14 @@ describe("usageLine plan part", () => {
     const r = reading({
       status: "rejected",
       limiting: "seven_day",
-      windows: { five_hour: null, seven_day: { utilization: 1, resets_at: at(8) / 1000 } },
+      windows: [{ id: "seven_day", utilization: 1, resets_at: at(8) / 1000 }],
     });
     expect(usageLine({ ...base, reading: r })).toBeNull();
   });
 
   it("leaves out the plan part when only five-hour usage is available", () => {
     const r = reading({
-      windows: { five_hour: { utilization: 0.38, resets_at: at(14) / 1000 }, seven_day: null },
+      windows: [{ id: "five_hour", utilization: 0.38, resets_at: at(14) / 1000 }],
     });
     expect(usageLine({ ...base, reading: r })).toBeNull();
   });

@@ -57,7 +57,7 @@ from viki_agent.code.worktree_archive import (
     _run,
 )
 from viki_agent.code.worktrees import parse_worktree_list
-from viki_agent.drivers.roster import PROVIDER_HOMES
+from viki_agent.drivers.roster import PROVIDER_HOMES, PROVIDERS
 from viki_agent.session import now_iso
 from viki_agent.session_temp import _plain_folder
 from viki_agent.workspaces import _reparse, root_key
@@ -77,12 +77,21 @@ _pause: Callable[[float], None] = time.sleep  # tests replace it: no test waits 
 # settings, skills, servers or orders.
 _LEFT_OUT = PROVIDER_HOMES | {
     ".git",
-    ".agents",
-    ".mcp.json",
-    "claude.local.md",
-    "agents.override.md",
+    *(path for record in PROVIDERS for path in record.project_paths),
+    *(
+        name.casefold()
+        for record in PROVIDERS
+        for name, how in record.instructions.items()
+        if how == "omit"
+    ),
 }
-_ORDERS = frozenset({"agents.md", "claude.md"})
+_NESTED = tuple(f"/{path}/" for path in _LEFT_OUT if "/" in path)
+_ORDERS = frozenset(
+    name.casefold()
+    for record in PROVIDERS
+    for name, how in record.instructions.items()
+    if how == "base"
+)
 # Claude Code loads the file that `@docs/rules.md` names in its orders; `\ ` is a space in a path.
 # Of a longer one these first characters are read, and every path they begin counts.
 _IMPORT_CHARS = 300
@@ -525,8 +534,13 @@ def _name(path: str) -> str:
 def _left_out(path: str) -> bool:
     """Whether the copy never holds a file at `path`. A `HEAD` is what makes Git open a folder
     without `.git` as a repository, whose settings name programs."""
-    parts = _name(path).split("/")
-    return parts[-1] == "head" or not _LEFT_OUT.isdisjoint(parts)
+    name = _name(path)
+    parts = name.split("/")
+    return (
+        parts[-1] == "head"
+        or not _LEFT_OUT.isdisjoint(parts)
+        or any(rule in f"/{name}/" for rule in _NESTED)
+    )
 
 
 def _orders(look: _Look, base: str, changed: Collection[str]) -> dict[str, bytes | None]:
