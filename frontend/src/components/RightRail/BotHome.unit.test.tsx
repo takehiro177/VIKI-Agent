@@ -1149,10 +1149,13 @@ function limitsOf() {
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: {
-      five_hour: null,
-      seven_day: { utilization: 0.38, resets_at: Date.now() / 1000 + 3 * 3600 },
-    },
+    windows: [
+      {
+        id: "seven_day",
+        utilization: 0.38,
+        resets_at: Date.now() / 1000 + 3 * 3600,
+      },
+    ],
   };
   const get = vi.fn(async () => reading);
   return { get, accountApi: { limits: get, startLogin: async () => {} } satisfies AccountApi };

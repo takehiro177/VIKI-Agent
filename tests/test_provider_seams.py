@@ -48,7 +48,6 @@ COMPARISON = re.compile(
 # stay for good, because the thing they name exists for one provider only (Claude Code's own
 # catalog, its model connections, unattended routines).
 HELD = {
-    "frontend/src/clients/media/assetsApi.ts": 1,
     "frontend/src/clients/profiles/nativeAssetsApi.ts": 3,
     "frontend/src/components/RightRail/SkillsSummary.tsx": 2,
     "frontend/src/components/Settings/ModelConnectionsPanel.tsx": 3,
@@ -175,6 +174,7 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
     row = re.search(rf"^  {record.id}: \{{(.*?)^  \}},", table, re.M | re.S)
     assert row
     for key, expected in {
+        "instructions": list(record.instructions),
         "ownAccount": record.own_account,
         "profiles": record.profiles,
         "botMode": record.bots.mode if record.bots else None,
@@ -198,6 +198,14 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
         "model": record.defaults.model,
         "effort": record.defaults.effort,
     }
+
+
+def test_the_window_guards_the_same_instruction_files() -> None:
+    window = (REPO / "frontend/src/state/vaultApi.ts").read_text(encoding="utf-8")
+    extra = re.search(r'const GEMINI_INSTRUCTION = "([^"]+)"', window)
+    assert extra
+    names = {name.lower() for record in roster.PROVIDERS for name in record.instructions}
+    assert names | {extra[1]} == vault.WRITE_ONLY_NAMES
 
 
 def test_only_a_provider_s_folder_spells_its_home() -> None:

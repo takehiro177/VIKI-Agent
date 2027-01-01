@@ -12,8 +12,7 @@ rule, over the newest plan reading of the Claude account the start would run on 
   reading replaces it.
 - Unless the brake is "off", a window whose reset is still ahead and whose use is at or above
   the brake's share holds until that reset. The windows are the reading's own top-level pair
-  (the limiting window, which can be one `windows` lacks), `windows.five_hour` and
-  `windows.seven_day`.
+  (the limiting window, which can be one `windows` lacks), and each entry in `windows`.
 - The hold ends at the latest of those resets. A reading with none holding holds nothing.
 
 Pure: no I/O, no clock read (the caller passes `now`, an aware datetime), no log.
@@ -85,8 +84,8 @@ def plan_hold(reading: Mapping[str, object] | None, brake: str, now: datetime) -
         share = int(brake) / 100
         windows = reading.get("windows")
         parts = [reading]
-        if isinstance(windows, Mapping):
-            parts += [windows.get("five_hour"), windows.get("seven_day")]
+        if isinstance(windows, list):
+            parts.extend(windows)
         for part in parts:
             end = _holding_reset(part, share, at)
             if end is not None:

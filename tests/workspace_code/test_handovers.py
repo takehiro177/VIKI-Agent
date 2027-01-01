@@ -1301,3 +1301,42 @@ async def test_a_worker_in_a_worktree_is_no_handover(chats: Chats) -> None:
     await chats.ask()
     assert (await chats.start(1)).worktree_id == tree_id(1)
     assert [view.number for view in chats.handovers.views(CALLER)] == [1]
+
+
+def test_an_agent_with_its_own_account_works_in_its_worker_modes_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    edits = replace(
+        provider("codex"),
+        modes={"ask": "ask", "accept_edits": "edits", "auto_review": "auto"},
+    )
+    monkeypatch.setattr(roster, "CODEX", edits)
+    for mode in provider("claude").modes:
+        given = handover_mode("claude", mode, "codex", "auto")
+        assert given in (None, "ask", "auto_review"), mode
+    assert handover_mode("claude", "acceptEdits", "codex", "auto") == "ask"
+
+
+@pytest.mark.parametrize(
+    ("exit_kind", "reason", "state"),
+    [
+        ("failed", "", "failed"),
+        ("stopped", "requested", "stopped"),
+        ("stopped", "browser_gone", "interrupted"),
+        (None, "", "finished"),
+    ],
+)
+async def test_a_background_workers_end(
+    chats: Chats, exit_kind: str | None, reason: str, state: str
+) -> None:
+    child = (await chats.ask()).child
+    chats.emit(child, "background.changed", agents=1)
+    chats.turn(child)
+    chats.emit(child, "background.changed", agents=0, process_exit=exit_kind, closing=bool(reason))
+    if reason:
+        await chats.settle()
+        chats.emit(child, "session.closed", closing=True, reason=reason)
+    elif exit_kind:
+        chats.emit(child, "error", code="crashed", message="Worker exited.")
+    assert await chats.wait() == [(1, state, "")]
+    assert chats.view().reason == ("Worker exited." if state == "failed" else "")

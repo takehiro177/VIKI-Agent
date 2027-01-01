@@ -46,6 +46,13 @@ class BotLaunch:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ImageLimits:
+    max_file_bytes: int
+    max_turn_bytes: int
+    max_dimension: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class Provider:
     id: AgentProvider
     name: str
@@ -53,6 +60,10 @@ class Provider:
     # what notes, the code editor and artifacts may show, and where exports, restores, worktrees
     # and the data folder may not go. Reading chats or skills from it is separate code.
     home: str
+    project_paths: Mapping[str, Literal["file", "folder"]]
+    instructions: Mapping[str, Literal["base", "omit"]]
+    shell_skills: bool
+    image_limits: ImageLimits | None
     cli: Cli
     defaults: ChatDefaults
     # The provider's own permission mode for each choice of **Worker chats**, "ask" and "auto";

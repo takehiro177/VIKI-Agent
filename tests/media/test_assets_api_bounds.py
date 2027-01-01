@@ -21,9 +21,6 @@ from viki_agent.media.assets import AssetDownload, AssetService, DecodedImage, D
 from viki_agent.media.assets_api import asset_routes
 from viki_agent.storage import SessionStore
 from viki_agent.turn_input import (
-    CLAUDE_MAX_ATTACHMENT_BYTES,
-    CLAUDE_MAX_DIMENSION,
-    CLAUDE_MAX_TURN_ATTACHMENT_BYTES,
     IMAGE_MEDIA_TYPES,
     MAX_ATTACHMENTS,
 )
@@ -141,9 +138,9 @@ def test_attachment_capabilities_are_static_and_authenticated() -> None:
         "provider": "claude",
         "media_types": sorted(IMAGE_MEDIA_TYPES),
         "max_files": MAX_ATTACHMENTS,
-        "max_file_bytes": CLAUDE_MAX_ATTACHMENT_BYTES,
-        "max_turn_bytes": CLAUDE_MAX_TURN_ATTACHMENT_BYTES,
-        "max_dimension": CLAUDE_MAX_DIMENSION,
+        "max_file_bytes": (5 << 20),
+        "max_turn_bytes": 20 << 20,
+        "max_dimension": 8000,
         "image_input": {"status": "unverified", "reason": "evidence_unavailable"},
     }
 
@@ -547,3 +544,16 @@ def test_bad_x_file_name_values_are_refused_as_invalid_name(
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_name"
     assert store.rows == {}
+
+
+def test_image_evidence_is_only_for_claude() -> None:
+    app, _ = app_at(FakeAssets(), image_input=lambda: pytest.fail("unexpected evidence read"))
+    client = TestClient(app, base_url=BASE)
+    path = "/api/v2/attachment-capabilities"
+    answer = client.get(path, headers={**AUTH, "x-viki-provider": "codex"})
+    assert answer.status_code == 200
+    assert answer.headers["cache-control"] == "no-store"
+    assert answer.json()["provider"] == "codex"
+    assert answer.json()["max_dimension"] == 8000
+    assert "image_input" not in answer.json()
+    assert client.get(path, headers={**AUTH, "x-viki-provider": "unlisted"}).status_code == 400

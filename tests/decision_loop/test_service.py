@@ -1165,7 +1165,7 @@ def holding(use: float, *, status: str = "allowed", reset: int = 2 * 3600) -> di
         "limiting": "five_hour",
         "utilization": use,
         "resets_at": ends,
-        "windows": {"five_hour": window, "seven_day": None},
+        "windows": [{"id": "five_hour", **window}],
     }
 
 

@@ -13,7 +13,7 @@ cut from each segment, as Windows stores the name.
   `~`) refuses with `MSG_VAULT` when it lies in `<vault>/bot-memory`, `<vault>/memory`,
   `<vault>/system/memory` or the app's Bot memory area, or under the vault in an agent folder or
   an instruction file (`bot_fence.INSTRUCTION_NAMES`). The agent folders are `.claude` and, only
-  for a session tainted by web or MCP content, `.agents` and `.codex` (`bot_fence.CODEX_FOLDERS`):
+  after web or MCP content, the folders in `push_guard.SHELL_SKILL_FOLDERS`:
   Codex reads the vault's skills through the shell. So a command of an untainted session can also
   change files there, which the write fence refuses to a card run's file tools.
 - It refuses with `MSG_DATA` when it is or lies in the app's data folder (`<data>`, the parent of
@@ -93,12 +93,14 @@ from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING
 
 from viki_agent.messaging.push_guard import (
+    AGENT_FOLDERS,
     MAX_COMMAND,
     MSG_CLAUDE_HOME,
     MSG_DATA,
     MSG_GUARD_FAILED,
     MSG_TOO_LONG,
     MSG_VAULT,
+    SHELL_SKILL_FOLDERS,
     _Piece,
     _pieces,
     _soft,
@@ -757,7 +759,7 @@ def _word_judge(
     """How one word is judged against the kept places, and the names in their roots that hold a
     space. None when a root is no absolute path it can read."""
     # Read at call time, so bot_fence can import this module.
-    from viki_agent.messaging.bot_fence import AGENT_FOLDERS, CODEX_FOLDERS, INSTRUCTION_NAMES
+    from viki_agent.messaging.bot_fence import INSTRUCTION_NAMES
 
     vault, app_memory = _place(roots.vault), _place(roots.app_memory)
     base = (_place(cwd) if cwd else None) or _place(roots.cwd)
@@ -775,7 +777,7 @@ def _word_judge(
         kept.append((claude_home, None, MSG_CLAUDE_HOME))
     home = os.path.expanduser("~")
     folders = [app_memory, *(vault + folder for folder in _FOLDERS)]
-    inside = INSTRUCTION_NAMES | (AGENT_FOLDERS if tainted else AGENT_FOLDERS - CODEX_FOLDERS)
+    inside = INSTRUCTION_NAMES | (AGENT_FOLDERS if tainted else AGENT_FOLDERS - SHELL_SKILL_FOLDERS)
     marks = inside | {"memory", "bot-memory"}
 
     def protected(place: _Place) -> bool:

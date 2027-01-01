@@ -371,21 +371,25 @@ test("provider attachment capabilities authenticate and reject unsafe or malform
     max_dimension: 8000,
   };
   const request = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-    expect(init?.headers).toEqual({ authorization: "Bearer secret" });
+    expect(init?.headers).toEqual({ authorization: "Bearer secret", "x-viki-provider": "claude" });
     return Response.json(valid);
   });
-  expect(await createAssetsApi("secret", request).capabilities?.()).toEqual({
+  expect(await createAssetsApi("secret", request).capabilities?.("claude")).toEqual({
     maxAttachments: 10,
     maxFileBytes: 5 << 20,
     maxTurnBytes: 20 << 20,
     maxDimension: 8000,
   });
   expect(request.mock.calls[0]?.[0]).toBe("/api/v2/attachment-capabilities");
+  const mismatch = createAssetsApi("secret", async () => Response.json(valid));
+  await expect(mismatch.capabilities?.("codex")).rejects.toMatchObject({
+    code: "invalid_response",
+  });
   const unsafe = createAssetsApi(
     "secret",
     vi.fn(async () => Response.json({ ...valid, max_files: 10000 })),
   );
-  await expect(unsafe.capabilities?.()).rejects.toMatchObject({ code: "invalid_response" });
+  await expect(unsafe.capabilities?.("claude")).rejects.toMatchObject({ code: "invalid_response" });
 });
 
 test.each([

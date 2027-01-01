@@ -19,6 +19,8 @@ from viki_agent.conversations.turn_parts import (
     parse_excerpt_part,
     part_data,
 )
+from viki_agent.drivers.provider import AgentProvider
+from viki_agent.drivers.roster import provider
 
 MAX_TEXT_BYTES = 1 << 20
 MAX_ATTACHMENTS = 10
@@ -27,12 +29,6 @@ MAX_TURN_ATTACHMENT_BYTES = 50 << 20
 MAX_PIXELS = 40_000_000
 IMAGE_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 _SOURCES = frozenset({"picker", "paste", "drop", "history"})
-
-# Conservative adapter limits, deliberately below the app's local intake caps.  These are
-# provider capability facts, not a claim that the CLI accepts every image the app can retain.
-CLAUDE_MAX_ATTACHMENT_BYTES = 5 << 20
-CLAUDE_MAX_TURN_ATTACHMENT_BYTES = 20 << 20
-CLAUDE_MAX_DIMENSION = 8000
 
 
 class AttachmentUnavailable(Exception):
@@ -221,15 +217,17 @@ def coerce(value: str | TurnInput) -> TurnInput:
     raise TurnInputError("invalid turn")
 
 
-def claude_accepts(value: TurnInput) -> bool:
-    """The typed Claude adapter's published image envelope; text has no extra local limit."""
+def accepts_images(value: TurnInput, agent: AgentProvider) -> bool:
+    if not value.attachments:
+        return True
+    limits = provider(agent).image_limits
     return (
-        len(value.attachments) <= MAX_ATTACHMENTS
-        and sum(item.byte_size for item in value.attachments) <= CLAUDE_MAX_TURN_ATTACHMENT_BYTES
+        limits is not None
+        and len(value.attachments) <= MAX_ATTACHMENTS
+        and sum(item.byte_size for item in value.attachments) <= limits.max_turn_bytes
         and all(
-            item.byte_size <= CLAUDE_MAX_ATTACHMENT_BYTES
-            and item.width <= CLAUDE_MAX_DIMENSION
-            and item.height <= CLAUDE_MAX_DIMENSION
+            item.byte_size <= limits.max_file_bytes
+            and max(item.width, item.height) <= limits.max_dimension
             for item in value.attachments
         )
     )

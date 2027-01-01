@@ -77,8 +77,6 @@ class Observation:
     finished: str | None = None
     needs_decision: bool = False  # the runner denied a card to stop at a draft
     agents: int = 0  # the last background.changed count
-    waited: bool = False  # the run ended as that count fell to 0, not with a turn
-    live: Callable[[], bool] = lambda: True  # false once the chat has let go of its process
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     progress: asyncio.Event = field(default_factory=asyncio.Event)  # wakes the runner's wait
 
@@ -109,11 +107,12 @@ class Observation:
         elif etype == "background.changed":
             self.agents = data["agents"]
             if self.waiting and not self.agents:
-                if self.live():
-                    self.waited = True
-                    self.ended.set()
-                else:
-                    self.turn = None  # closed with its agents: session.closed ends the run
+                if data.get("process_exit") == "stopped":
+                    self.turn = None  # session.closed ends the run
+                    return
+                if data.get("process_exit") == "failed":
+                    self.turn = "error"
+                self.ended.set()
         elif etype == "turn.done":
             if self.turn is None:
                 self.turn = data.get("status")
@@ -130,8 +129,6 @@ class Observation:
             code = data.get("code")
             if self.error is None and code in FAILED_CODES | BLOCKED_CODES:
                 self.error = code
-            if self.waited:
-                self.turn = "error"  # a crash ends the count first, then tells its error
         elif etype == "session.closed":
             if self.closed is None:
                 self.closed = data.get("reason")
@@ -1264,7 +1261,6 @@ class TaskRunner:
             if actor is None:
                 return "failed", "internal"
             progress = seen.progress
-            seen.live = lambda: actor.live
             command_settled = asyncio.Event()
             stop_at_draft = document.get("on_confirmation") == "stop"
 

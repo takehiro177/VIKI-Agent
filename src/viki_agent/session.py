@@ -94,6 +94,7 @@ from viki_agent.events import (
     ModelOption,
     OtherSession,
     PermissionRequested,
+    ProcessExit,
     QuestionAsked,
     RequestAnswered,
     RequestCancelled,
@@ -124,7 +125,7 @@ from viki_agent.turn_input import (
     AttachmentUnavailable,
     TurnInput,
     TurnInputError,
-    claude_accepts,
+    accepts_images,
     coerce,
 )
 from viki_agent.vaults.vault import VaultError, VaultService
@@ -1756,7 +1757,7 @@ class SessionActor:
                 return CommandDispatchResult("not_dispatched", "internal")
             if not turn.sendable:
                 return CommandDispatchResult("not_dispatched", "internal")
-            if not claude_accepts(turn):
+            if not accepts_images(turn, self.provider):
                 return CommandDispatchResult("not_dispatched", "unsupported_attachment")
             kept = turn  # what goes out when it has to wait
             if not unchanged(driver, token):
@@ -2501,7 +2502,9 @@ class SessionActor:
         except Exception:
             log.warning("a Bot code copy's driver did not close")
 
-    def _drop_driver(self, *, relaunch: bool = False) -> None:
+    def _drop_driver(
+        self, *, relaunch: bool = False, process_exit: ProcessExit = "stopped"
+    ) -> None:
         """Forget the process; the next one resumes the transcript once anything was sent. Each
         steer still waiting ends dropped here, as does each held message without `relaunch`, a
         background count above 0 drops to 0 and a compaction ends, since the gone driver's
@@ -2522,7 +2525,7 @@ class SessionActor:
         if not relaunch:
             self._drop_held()
         if self._stream.state["background"] or self._stream.state.get("shells"):
-            self._emit(BackgroundChanged(agents=0))
+            self._emit(BackgroundChanged(agents=0, process_exit=process_exit))
         if self._stream.state["compacting"]:
             self._emit(Status())
         if self._sent:
@@ -2555,7 +2558,7 @@ class SessionActor:
         self._emit(event)
 
     def _process_ended(self, driver: AgentDriver) -> None:
-        self._drop_driver()  # the process is gone; the next send starts a new one
+        self._drop_driver(process_exit="failed")
         if driver in self._copy_uses:
             # Its tree may still run in the copy until the driver's own close ends it.
             close = asyncio.ensure_future(self._close_exited(driver))

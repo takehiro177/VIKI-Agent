@@ -73,6 +73,8 @@ from fnmatch import fnmatchcase
 from functools import cache, cached_property
 from typing import Any, cast
 
+from viki_agent.drivers.roster import PROVIDER_HOMES, PROVIDERS
+
 MAX_COMMAND = 100_000
 # How many times expansions are removed from the command, so a nesting of that many levels is
 # read and a deeper one is not.
@@ -92,9 +94,24 @@ MSG_GITHUB = (
     "Bots don't change anything on GitHub. Reading is fine (gh pr view, gh api GET); say in "
     "your reply what should change." + _IF_NEITHER
 )
+AGENT_FOLDERS = PROVIDER_HOMES | {
+    path
+    for record in PROVIDERS
+    for path, kind in record.project_paths.items()
+    if kind == "folder" and "/" not in path
+}
+SHELL_SKILL_FOLDERS = frozenset(
+    path
+    for record in PROVIDERS
+    if record.shell_skills
+    for path in (record.home, *record.project_paths)
+    if path in AGENT_FOLDERS
+)
 MSG_VAULT = (
-    "Shell commands can't name the vault's memory, Bot memory, .claude or instruction files, or "
-    "its .agents and .codex folders once this chat read web or MCP content. Say in your reply "
+    "Shell commands can't name the vault's memory, Bot memory, "
+    f"{', '.join(sorted(AGENT_FOLDERS - SHELL_SKILL_FOLDERS))} or instruction files, or "
+    f"its {' and '.join(sorted(SHELL_SKILL_FOLDERS))} folders once this chat read web or MCP "
+    "content. Say in your reply "
     "what should change. A relative name is read against this chat's working folder; name a "
     "worktree's files by their full path."
 )

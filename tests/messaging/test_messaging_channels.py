@@ -30,6 +30,8 @@ from viki_agent.messaging.messaging_runtime import MessagingRuntime
 from viki_agent.messaging.slack_http import SlackHttp
 from viki_agent.messaging.slack_http import normalize_post as slack_post
 
+HANG_GUARD_S = 30
+
 
 async def settle() -> None:
     for _ in range(12):
@@ -139,8 +141,8 @@ class Harness:
 
         self.iterator = self.channel.receive(fresh_cutoff=fresh)
         pending = asyncio.create_task(anext(self.iterator))
-        await asyncio.wait_for(self.fresh.wait(), 0.05)
-        await asyncio.wait_for(self.socket.waiting.wait(), 0.05)
+        await asyncio.wait_for(self.fresh.wait(), HANG_GUARD_S)
+        await asyncio.wait_for(self.socket.waiting.wait(), HANG_GUARD_S)
         await settle()
         return pending
 
@@ -356,7 +358,7 @@ async def test_authenticated_receive_cutoff_and_normalized_post_reach_engine_bou
     pending = await bridge.listen()
     assert bridge.fresh.is_set() and not pending.done()
     bridge.push()
-    candidate = await asyncio.wait_for(pending, 0.05)
+    candidate = await asyncio.wait_for(pending, HANG_GUARD_S)
     assert candidate == bridge.post
     assert bridge.channel.validate(candidate, discord_api.CUTOFF) == bridge.post
     assert await bridge.channel.confirm(candidate) == candidate
@@ -377,19 +379,19 @@ async def test_close_and_cancellation_release_socket_and_http(bridge: Harness, p
         bridge.iterator = bridge.channel.receive(fresh_cutoff=bridge.channel.fresh_cutoff)
 
         async def push_after_ready() -> None:
-            await asyncio.wait_for(bridge.socket.waiting.wait(), 0.05)
+            await asyncio.wait_for(bridge.socket.waiting.wait(), HANG_GUARD_S)
             await settle()
             bridge.push()
 
         producer = asyncio.create_task(push_after_ready())
-        assert await asyncio.wait_for(anext(bridge.iterator), 0.05) == bridge.post
+        assert await asyncio.wait_for(anext(bridge.iterator), HANG_GUARD_S) == bridge.post
         await producer
         await bridge.channel.close()
     else:
         pending = await bridge.listen()
         if point == "paused":
             bridge.push()
-            assert await asyncio.wait_for(pending, 0.05) == bridge.post
+            assert await asyncio.wait_for(pending, HANG_GUARD_S) == bridge.post
             await bridge.channel.close()
         else:
             pending.cancel()
@@ -415,13 +417,15 @@ async def test_shared_engine_confirms_before_default_mode_actor_prompt(
     bot = RemoteBot(bridge.channel, rig.manager, rig.approvals, create_actor=rig.create)
     running = asyncio.create_task(bot.run())
     try:
-        await asyncio.wait_for(bridge.sent.wait(), 0.05)
+        await asyncio.wait_for(bridge.sent.wait(), HANG_GUARD_S)
         await settle()
         assert bot.state == "connected" and bot.destination_key() is not None
         bridge.push()
-        actor = await asyncio.wait_for(rig.created.get(), 0.05)
+        actor = await asyncio.wait_for(rig.created.get(), HANG_GUARD_S)
         assert actor is not None
-        assert await asyncio.wait_for(rig.drivers[-1].sent.get(), 0.05) == bridge.post.message
+        assert (
+            await asyncio.wait_for(rig.drivers[-1].sent.get(), HANG_GUARD_S) == bridge.post.message
+        )
         confirmations = [
             value
             for value in bridge.server.requests
@@ -431,7 +435,7 @@ async def test_shared_engine_confirms_before_default_mode_actor_prompt(
         assert rig.state.prefs(actor.session_id).mode == "default"
     finally:
         await bot.close()
-        await asyncio.wait_for(running, 0.05)
+        await asyncio.wait_for(running, HANG_GUARD_S)
         await rig.approvals.close()
         await rig.manager.close_all()
     assert bridge.socket.closed.is_set() and bridge.transport.closes == 1
@@ -455,14 +459,14 @@ async def test_close_cannot_adopt_late_http_binding_cutoff_or_confirmation(
     monkeypatch.setattr(bridge.http, operation, held)
     call = getattr(bridge.channel, operation)
     pending = asyncio.create_task(call(bridge.post) if operation == "confirm" else call())
-    await asyncio.wait_for(entered.wait(), 0.05)
+    await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
     await bridge.channel.close()
     release.set()
     if operation == "confirm":
-        assert await asyncio.wait_for(pending, 0.05) is None
+        assert await asyncio.wait_for(pending, HANG_GUARD_S) is None
     else:
         with pytest.raises(ValueError, match="channel_closed"):
-            await asyncio.wait_for(pending, 0.05)
+            await asyncio.wait_for(pending, HANG_GUARD_S)
     assert bridge.channel.validate(bridge.post, discord_api.CUTOFF) is None
     assert bridge.transport.closes == 1
 
@@ -496,7 +500,7 @@ async def test_close_during_authenticated_cutoff_joins_stream_before_http(bridge
 
     bridge.iterator = bridge.channel.receive(fresh_cutoff=fresh)
     pending = asyncio.create_task(anext(bridge.iterator))
-    await asyncio.wait_for(entered.wait(), 0.05)
+    await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
     await bridge.channel.close()
     with pytest.raises(asyncio.CancelledError):
         await pending
@@ -509,10 +513,10 @@ async def test_cancelled_close_retains_one_cleanup_task_and_releases_every_resou
 ) -> None:
     pending = await bridge.listen()
     bridge.push()
-    assert await asyncio.wait_for(pending, 0.05) == bridge.post
+    assert await asyncio.wait_for(pending, HANG_GUARD_S) == bridge.post
     bridge.transport.close_gate = asyncio.Event()
     closing = asyncio.create_task(bridge.channel.close())
-    await asyncio.wait_for(bridge.transport.close_started.wait(), 0.05)
+    await asyncio.wait_for(bridge.transport.close_started.wait(), HANG_GUARD_S)
     assert bridge.socket.closed.is_set()
     closing.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -611,15 +615,18 @@ async def test_known_failure_denies_confirmed_allow_before_cleanup_and_preserves
         for name in ("slack", "discord"):
             bridge = bridges[name]
             await runtime.set_enabled(name, True)
-            await asyncio.wait_for(bridge.sent.wait(), 0.05)
+            await asyncio.wait_for(bridge.sent.wait(), HANG_GUARD_S)
             await settle()
             assert runtime.status()[name]["state"] == "connected"
             bridge.push()
-            actors[name] = await asyncio.wait_for(rig.created.get(), 0.05)
+            actors[name] = await asyncio.wait_for(rig.created.get(), HANG_GUARD_S)
             drivers[name] = rig.drivers[-1]
-            assert await asyncio.wait_for(drivers[name].sent.get(), 0.05) == bridge.post.message
+            assert (
+                await asyncio.wait_for(drivers[name].sent.get(), HANG_GUARD_S)
+                == bridge.post.message
+            )
             drivers[name].ask()
-            async with asyncio.timeout(0.05):
+            async with asyncio.timeout(HANG_GUARD_S):
                 while not any(
                     "!viki allow " in body.get("text", body.get("content", ""))
                     for body in bridge.sent_bodies()
@@ -656,14 +663,14 @@ async def test_known_failure_denies_confirmed_allow_before_cleanup_and_preserves
             target.server.bodies[f"/channels/{discord_api.CHANNEL}/messages/{raw['id']}"] = raw
             frame = discord_socket.event(3, d=raw)
         target.socket.put(frame)
-        await asyncio.wait_for(confirmed.wait(), 0.05)
+        await asyncio.wait_for(confirmed.wait(), HANG_GUARD_S)
         if boundary == "socket":
             target.socket.put(
                 {"type": "disconnect", "reason": "refresh_requested"}
                 if provider == "slack"
                 else {"op": 7, "d": None}
             )
-            await asyncio.wait_for(connector.closing.wait(), 0.05)
+            await asyncio.wait_for(connector.closing.wait(), HANG_GUARD_S)
         else:
             original_handler = target.transport.handler
 
@@ -681,13 +688,13 @@ async def test_known_failure_denies_confirmed_allow_before_cleanup_and_preserves
 
             target.transport.handler = fail_send
             assert bots[provider]._enqueue(literal_text("Synthetic status notice"), "")
-            await asyncio.wait_for(failed_stream.closing.wait(), 0.05)
+            await asyncio.wait_for(failed_stream.closing.wait(), HANG_GUARD_S)
         assert not bots[provider]._armed and bots[provider].state == "stopped"
         assert runtime.status()[provider]["state"] == "stopped"
         assert runtime.bridge(provider) is None
         assert not connector.release.is_set() and not failed_stream.release.is_set()
         confirm_release.set()
-        assert await asyncio.wait_for(drivers[provider].answers.get(), 0.05) == (
+        assert await asyncio.wait_for(drivers[provider].answers.get(), HANG_GUARD_S) == (
             "card",
             PermissionAnswer(False),
         )

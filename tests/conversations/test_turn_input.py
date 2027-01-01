@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from viki_agent.conversations.turn_parts import EXCERPTS_PER_TURN, ExcerptPart, part_data
-from viki_agent.turn_input import Attachment, TurnInput, TurnInputError, claude_accepts, coerce
+from viki_agent.turn_input import Attachment, TurnInput, TurnInputError, accepts_images, coerce
 
 VAULT_ID = "0f1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b"
 SHA = hashlib.sha256(b"note text").hexdigest()
@@ -146,4 +146,24 @@ def test_the_text_rules_are_unchanged() -> None:
     assert TurnInput("hello", parts=(part(),)).sendable is True
     assert TurnInput("", parts=(part(),)).sendable is False
     assert coerce("hello") == TurnInput("hello")
-    assert claude_accepts(TurnInput("hello", parts=(part(),))) is True
+    assert accepts_images(TurnInput("hello", parts=(part(),)), "claude") is True
+
+
+def test_image_limits_follow_the_receiving_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from viki_agent.drivers import roster
+    from viki_agent.drivers.provider import ImageLimits
+
+    limits = ImageLimits(max_file_bytes=4, max_turn_bytes=7, max_dimension=1)
+    monkeypatch.setattr(roster, "CODEX", replace(roster.CODEX, image_limits=limits))
+    image = attachment()
+    assert accepts_images(TurnInput("", attachments=(image,)), "codex")
+    for images in (
+        (image, attachment()),
+        (replace(image, byte_size=5),),
+        (replace(image, height=2),),
+    ):
+        turn = TurnInput("", attachments=images)
+        assert accepts_images(turn, "claude")
+        assert not accepts_images(turn, "codex")

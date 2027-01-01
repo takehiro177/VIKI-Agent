@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from viki_agent.catalog import HistoryPage
 from viki_agent.drivers import own_chats
-from viki_agent.drivers.account import AccountStatus, AccountUsage
+from viki_agent.drivers.account import AccountStatus
 from viki_agent.drivers.app_tools import MSG_NOT_OFFERED, AppToolCall, AppToolCard, AppTools
 from viki_agent.drivers.base import Answer, PermissionAnswer, SendError, StartError
 from viki_agent.drivers.own_chats import OpenOptions, OwnChats, OwnStart
@@ -74,7 +74,6 @@ class SampleCli:
 class SampleAccount:
     refusals: Mapping[str, tuple[int, str]] = {}
     known: AccountStatus | None = None
-    known_limits: AccountUsage | None = None
 
     async def status(self) -> AccountStatus:
         self.known = AccountStatus("ready", models=MODELS, version="1.0.0")

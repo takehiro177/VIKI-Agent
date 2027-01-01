@@ -612,6 +612,11 @@ function ThreadComposer({
         >
           <MediaComposer
             api={assets}
+            destinationAgent={
+              (to && store.agentOf?.(to)) ||
+              (to?.sessionId && sessions[to.sessionId]?.provider) ||
+              "claude"
+            }
             attachments={thread.attachments ?? []}
             onAttachments={(attachments) => store.attach(thread.id, attachments)}
             onLeftBehind={(note) => store.leftBehind(thread.id, note)}

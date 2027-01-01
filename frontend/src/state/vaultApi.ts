@@ -1,5 +1,6 @@
 import { boundedJson } from "../clients/boundedResponse";
 import { parseTextPage, type TextPage } from "../clients/textPage";
+import { CHAT_AGENTS, CHAT_CAPABILITIES } from "./chatAgents";
 import { type DisplayMetadata, parseDisplayMetadata } from "./noteMetadata";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -33,12 +34,12 @@ const PRIVATE_NAMES = new Set([
   ".env",
   ".env.local",
 ]);
+const GEMINI_INSTRUCTION = "gemini.md";
 const WRITE_ONLY_NAMES = new Set([
-  "agents.md",
-  "agents.override.md",
-  "claude.md",
-  "claude.local.md",
-  "gemini.md",
+  ...CHAT_AGENTS.flatMap((agent) =>
+    CHAT_CAPABILITIES[agent].instructions.map((name) => name.toLowerCase()),
+  ),
+  GEMINI_INSTRUCTION,
 ]);
 const STAGE_PREFIX = ".viki-stage-";
 const BACKUP_PREFIX = ".viki-backup-";

@@ -127,10 +127,7 @@ async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: {
-      five_hour: setup.codexSpent ? { utilization: 100 / 100, resets_at: null } : null,
-      seven_day: null,
-    },
+    windows: setup.codexSpent ? [{ id: "five_hour", utilization: 100 / 100, resets_at: null }] : [],
   }));
   const codexProviderApi: AskedAccountApi = {
     status,
@@ -146,7 +143,7 @@ async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
           limiting: "five_hour",
           utilization: 1,
           resets_at: null,
-          windows: { five_hour: null, seven_day: null },
+          windows: [],
         }
       : null,
   );

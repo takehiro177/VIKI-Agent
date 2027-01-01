@@ -43,6 +43,7 @@ async def test_a_dropped_drivers_held_count_reads_0(tmp_path: Path, drop: str) -
         else:
             await actor.close()
             assert seen.types[-2:] == ["background.changed", "session.closed"]
+        assert seen[-2]["data"].get("process_exit") == ("failed" if drop == "crash" else "stopped")
         assert counts(seen) == [1, 0] and not actor.background
         assert actor.recovery(None, 0)[0]["data"]["state"]["background"] == 0
     finally:

@@ -15618,6 +15618,7 @@ export function App({
             )
           }
           api={assets}
+          destinationAgent={agent}
           textOnly={!capabilities.images || Boolean(switchingTo)}
           {...(switchingTo
             ? { placeholder: tf("chat.agent.message", { assistant: identity.assistantName }) }

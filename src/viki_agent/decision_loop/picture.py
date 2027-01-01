@@ -480,9 +480,11 @@ def _terminal_lines(
 def _limit_lines(plan: Mapping[str, object] | None, wall: datetime) -> list[PictureLine]:
     """A weekly limit line at or over `LIMIT_FULL_PERCENT` with its reset still ahead."""
     windows = plan.get("windows") if plan is not None else None
-    if not isinstance(windows, Mapping):
+    if not isinstance(windows, list):
         return []
-    part = windows.get("seven_day")
+    part = next(
+        (bar for bar in windows if isinstance(bar, Mapping) and bar.get("id") == "seven_day"), None
+    )
     reset = _holding_reset(part, LIMIT_FULL_PERCENT / 100, wall.timestamp())
     if reset is None or not isinstance(part, Mapping):
         return []

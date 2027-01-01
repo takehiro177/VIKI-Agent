@@ -17,13 +17,9 @@ class AccountStatus:
 
 
 class AccountWindow(TypedDict):
+    id: str
     utilization: float | None
     resets_at: int | None
-
-
-class AccountWindows(TypedDict):
-    five_hour: AccountWindow | None
-    seven_day: AccountWindow | None
 
 
 class AccountUsage(TypedDict):
@@ -32,7 +28,7 @@ class AccountUsage(TypedDict):
     limiting: str | None
     utilization: float | None
     resets_at: int | None
-    windows: AccountWindows
+    windows: list[AccountWindow]
 
 
 class ProviderAccount(Protocol):
@@ -47,9 +43,12 @@ class ProviderAccount(Protocol):
 
 class AskedAccount(ProviderAccount, Protocol):
     known: AccountStatus | None
-    known_limits: AccountUsage | None
 
-    async def status(self) -> AccountStatus: ...
+    async def status(self) -> AccountStatus:
+        """Check afresh, sharing a running check. Keep ready or signed_out for offers until
+        the program, version or account may have changed."""
+        ...
+
     async def cancel(self) -> None: ...
 
 

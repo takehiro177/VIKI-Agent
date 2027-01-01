@@ -35,9 +35,13 @@ export function formatT(ms: number, nowMs: number): string {
 /** Use the top-level reading as weekly usage only when it describes the weekly window. */
 export function weeklyPlanWindow(reading: PlanLimitReading): PlanWindow | null {
   return (
-    reading.windows.seven_day ??
+    reading.windows.find((bar) => bar.id === "seven_day") ??
     (reading.limiting === "seven_day"
-      ? { utilization: reading.utilization, resets_at: reading.resets_at }
+      ? {
+          id: "seven_day",
+          utilization: reading.utilization,
+          resets_at: reading.resets_at,
+        }
       : null)
   );
 }
@@ -55,7 +59,7 @@ function UsageWindow({
   nowMs,
 }: {
   label: string;
-  window: PlanWindow | null;
+  window: Pick<PlanWindow, "utilization" | "resets_at">;
   nowMs: number;
 }) {
   const reset = resetTime(reading?.resets_at);
@@ -90,17 +94,18 @@ function UsageWindow({
 }
 
 /** Each provider reports these windows independently. Never infer one from the other. */
-export function UsageWindows({
+function UsageWindows({
   agent,
-  week,
   reading,
   nowMs = Date.now(),
 }: {
   agent: ChatAgent;
-  week: PlanWindow | null;
-  reading?: PlanLimitReading;
+  reading: PlanLimitReading;
   nowMs?: number;
 }) {
+  const week = weeklyPlanWindow(reading);
+  const bars = reading.windows.filter((bar) => bar.id !== "five_hour");
+  if (week && !bars.includes(week)) bars.push(week);
   // Expire the previous percentage even when the window is idle and no new reply arrives.
   const [, refresh] = useState(0);
   const planStatus = reading?.limiting === "five_hour" ? undefined : reading;
@@ -108,7 +113,7 @@ export function UsageWindows({
     planStatus?.resets_at ?? (planStatus?.limiting === "seven_day" ? week?.resets_at : null),
   );
   const nextReset = Math.min(
-    ...[resetTime(week?.resets_at), statusReset].filter(
+    ...[...bars.map((bar) => resetTime(bar.resets_at)), statusReset].filter(
       (reset): reset is number => reset !== null && reset > nowMs,
     ),
   );
@@ -130,7 +135,7 @@ export function UsageWindows({
       : status === "allowed_warning"
         ? ". Close to the limit."
         : "";
-  if (!week && statusReset === null) return null;
+  if (!bars.length && statusReset === null) return null;
   return (
     <span
       className="statusbar-limit"
@@ -140,14 +145,25 @@ export function UsageWindows({
       <span role="img" aria-label={provider}>
         <AgentIcon agent={agent} size={14} />
       </span>
-      {!week && planStatus?.resets_at ? (
+      {!bars.length && planStatus?.resets_at ? (
         <UsageWindow
           label="Plan limit"
           window={{ utilization: null, resets_at: planStatus.resets_at }}
           nowMs={nowMs}
         />
       ) : (
-        <UsageWindow label="Weekly" window={week} nowMs={nowMs} />
+        bars.map((bar) => (
+          <UsageWindow
+            key={bar.id}
+            label={
+              bar.id === "seven_day"
+                ? "Weekly"
+                : bar.id.charAt(0).toUpperCase() + bar.id.slice(1).replaceAll(/[_-]/g, " ")
+            }
+            window={bar}
+            nowMs={nowMs}
+          />
+        ))
       )}
     </span>
   );
@@ -210,11 +226,6 @@ export function PlanLimitMeter({
   const reading = result?.api === api ? result.reading : null;
   if (!reading) return null;
   return (
-    <UsageWindows
-      agent={agent}
-      week={weeklyPlanWindow(reading)}
-      reading={reading}
-      {...(nowMs === undefined ? {} : { nowMs })}
-    />
+    <UsageWindows agent={agent} reading={reading} {...(nowMs === undefined ? {} : { nowMs })} />
   );
 }

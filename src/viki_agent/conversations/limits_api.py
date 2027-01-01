@@ -49,8 +49,8 @@ def _resets_at(value: object) -> int | None:
     return value if 1 <= value <= _MAX_SAFE_INTEGER else None
 
 
-def _window(value: object) -> AccountWindow | None:
-    """One `windows` entry re-read as `{utilization, resets_at}`; None when `value` is not an
+def _window(name: str, value: object) -> AccountWindow | None:
+    """One Claude Code window; None when `value` is not an
     object or both fields are off-shape."""
     if not isinstance(value, Mapping):
         return None
@@ -58,7 +58,7 @@ def _window(value: object) -> AccountWindow | None:
     resets_at = _resets_at(value.get("resets_at"))
     if utilization is None and resets_at is None:
         return None
-    return {"utilization": utilization, "resets_at": resets_at}
+    return {"id": name, "utilization": utilization, "resets_at": resets_at}
 
 
 def sanitize_reading(reading: object) -> AccountUsage | None:
@@ -77,10 +77,11 @@ def sanitize_reading(reading: object) -> AccountUsage | None:
         "limiting": _enum(reading.get("limiting"), _TYPES),
         "utilization": _utilization(reading.get("utilization")),
         "resets_at": _resets_at(reading.get("resets_at")),
-        "windows": {
-            "five_hour": _window(windows.get("five_hour")),
-            "seven_day": _window(windows.get("seven_day")),
-        },
+        "windows": [
+            bar
+            for name in ("five_hour", "seven_day")
+            if (bar := _window(name, windows.get(name))) is not None
+        ],
     }
 
 

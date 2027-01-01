@@ -1860,6 +1860,10 @@ export function createBotThreadStore({
     }
   }
   return {
+    agentOf(member: ThreadMember) {
+      const id = boundBot(member);
+      return id ? agentOf?.(id) : null;
+    },
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);

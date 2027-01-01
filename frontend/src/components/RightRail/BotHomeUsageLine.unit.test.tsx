@@ -18,7 +18,7 @@ function reading(over: Partial<PlanLimitReading> = {}): PlanLimitReading {
     limiting: null,
     utilization: null,
     resets_at: null,
-    windows: { five_hour: null, seven_day: { utilization: 0.38, resets_at: at(14) / 1000 } },
+    windows: [{ id: "seven_day", utilization: 0.38, resets_at: at(14) / 1000 }],
     ...over,
   };
 }

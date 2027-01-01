@@ -507,6 +507,7 @@ export interface BackgroundShell {
  * process ends or the session drops it. `shells` is left out while there are none. */
 export interface BackgroundChangedData {
   agents: number;
+  process_exit?: "failed" | "stopped";
   shells?: BackgroundShell[];
 }
 export interface VaultSessionsData {

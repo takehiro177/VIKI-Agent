@@ -761,6 +761,9 @@ class BackgroundShell:
     started_at: str  # ISO 8601 UTC, when the driver saw the task start
 
 
+ProcessExit = Literal["failed", "stopped"]
+
+
 @dataclass(frozen=True, kw_only=True)
 class BackgroundChanged(Event):
     """The chat's agents running in the background, plus one while the driver waits for the turn
@@ -772,9 +775,12 @@ class BackgroundChanged(Event):
     TYPE: ClassVar[str] = "background.changed"
     agents: int
     shells: tuple[BackgroundShell, ...] = ()
+    process_exit: ProcessExit | None = None
 
     def data(self) -> dict[str, Any]:
         data = asdict(self)
+        if self.process_exit is None:
+            data.pop("process_exit")
         if self.shells:
             data["shells"] = list(data["shells"])
         else:

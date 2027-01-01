@@ -18,6 +18,7 @@ import pytest
 from tests.conversations.test_codex_sessions import _mutate, _open
 from tests.conversations.test_session import watch
 from tests.drivers.test_claude_app_tools import BEGIN, END
+from tests.test_driver_background import agent
 from tests.test_handovers_server import (
     ASKING,
     READING,
@@ -38,6 +39,7 @@ from viki_agent import server
 from viki_agent.app.agent_grants import ENV_KEY
 from viki_agent.code import handover_returns
 from viki_agent.conversations.handovers import split
+from viki_agent.drivers.claude.driver import MSG_CRASHED
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.turn_input import TurnInput
 
@@ -441,3 +443,23 @@ def test_only_an_ordinary_codex_chat_gets_the_tools_and_none_learns_of_the_app(
     else:
         assert "capabilities" not in hello and "dynamicTools" not in thread
     assert started == {"argv": ["app-server"], "told": []}
+
+
+def test_the_asking_chat_hears_why_a_background_worker_failed(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [
+        user_in(),
+        out(init_frame()),
+        out(agent("a1", "blk1", is_backgrounded=True)),
+        says("Still running."),
+        out(result_frame()),
+        out({"type": "fake.exit", "code": 1}),
+    ]
+    monkeypatch.setattr("tests.test_handovers_server.CHILD_TURN", script)
+    with stage.launch() as app, codex_chat(app) as chat:
+        chat.write(START, READ)
+        app.allow_start()
+        [entry] = json.loads(chat.reply())["handovers"]
+        assert entry["state"] == "failed"
+        assert entry["reason"] == MSG_CRASHED

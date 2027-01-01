@@ -569,3 +569,14 @@ async def test_the_next_launch_knows_what_was_read_and_leaves_no_copy(reviews: R
     assert await reviews.handovers.moved(CALLER, 1) is None
     again = await reviews.follow_up(1)
     assert (again.child, again.role, again.copied_at) == (done, "review", copy_time(3))
+
+
+async def test_an_agent_can_review_without_write_modes(
+    reviews: Reviews, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from viki_agent.drivers import roster
+
+    monkeypatch.setattr(roster, "CODEX", replace(provider("codex"), worker_modes=None))
+    assert (await reviews.ask("codex", role="review")).state == "working"

@@ -8,16 +8,10 @@ const validReading = {
     limiting: "five_hour" as const,
     utilization: 5.5,
     resets_at: 1728480000,
-    windows: {
-      five_hour: {
-        utilization: 5.5,
-        resets_at: 1728480000,
-      },
-      seven_day: {
-        utilization: 3.2,
-        resets_at: 1728912000,
-      },
-    },
+    windows: [
+      { id: "five_hour", utilization: 5.5, resets_at: 1728480000 },
+      { id: "seven_day", utilization: 3.2, resets_at: 1728912000 },
+    ],
   },
 };
 
@@ -225,16 +219,10 @@ test("a window with both fields null is refused", async () => {
     Response.json({
       observation: {
         ...validReading.observation,
-        windows: {
-          five_hour: {
-            utilization: null,
-            resets_at: null,
-          },
-          seven_day: {
-            utilization: 3.2,
-            resets_at: 1728912000,
-          },
-        },
+        windows: [
+          { id: "five_hour", utilization: null, resets_at: null },
+          { id: "seven_day", utilization: 3.2, resets_at: 1728912000 },
+        ],
       },
     });
   const api = createAccountApi("claude", "secret", request);
@@ -243,23 +231,17 @@ test("a window with both fields null is refused", async () => {
   expect((error as AccountApiError).code).toBe("invalid_response");
 });
 
-test("a window can be null", async () => {
+test("a missing window is omitted", async () => {
   const request = async () =>
     Response.json({
       observation: {
         ...validReading.observation,
-        windows: {
-          five_hour: null,
-          seven_day: {
-            utilization: 3.2,
-            resets_at: 1728912000,
-          },
-        },
+        windows: [{ id: "seven_day", utilization: 3.2, resets_at: 1728912000 }],
       },
     });
   const api = createAccountApi("claude", "secret", request);
   const result = await api.limits();
-  expect(result?.windows.five_hour).toBeNull();
+  expect(result?.windows.map((bar) => bar.id)).toEqual(["seven_day"]);
 });
 
 test("a window missing a key is refused", async () => {
@@ -267,15 +249,10 @@ test("a window missing a key is refused", async () => {
     Response.json({
       observation: {
         ...validReading.observation,
-        windows: {
-          five_hour: {
-            utilization: 5.5,
-          },
-          seven_day: {
-            utilization: 3.2,
-            resets_at: 1728912000,
-          },
-        },
+        windows: [
+          { id: "five_hour", utilization: 5.5 },
+          { id: "seven_day", utilization: 3.2, resets_at: 1728912000 },
+        ],
       },
     });
   const api = createAccountApi("claude", "secret", request);
@@ -435,4 +412,30 @@ test("get() names the chat and the Bot whose account is meant", async () => {
     "/api/v2/provider/claude/limits?bot_id=b",
     "/api/v2/provider/claude/limits",
   ]);
+});
+
+const monthly = { id: "monthly", utilization: 0.42, resets_at: null };
+
+test.each([
+  [null],
+  [{ ...monthly, id: "" }],
+  [{ ...monthly, id: 1 }],
+  [{ ...monthly, id: "two words" }],
+  [{ ...monthly, extra: true }],
+  [monthly, monthly],
+])("malformed or duplicate bars are refused (%j)", async (...windows) => {
+  const observation = { ...validReading.observation, windows };
+  const api = createAccountApi("claude", "secret", async () => Response.json({ observation }));
+  await expect(api.limits()).rejects.toMatchObject({ code: "invalid_response" });
+});
+
+test("a single monthly bar is accepted", async () => {
+  const observation = {
+    ...validReading.observation,
+    status: null,
+    limiting: null,
+    windows: [monthly],
+  };
+  const api = createAccountApi("codex", "secret", async () => Response.json({ observation }));
+  expect(await api.limits()).toEqual(observation);
 });

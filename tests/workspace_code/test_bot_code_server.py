@@ -634,7 +634,9 @@ async def test_a_data_reset_settles_released_copies_with_cleanup_off(stack: Stac
         current = await asyncio.to_thread(drafts.get, session_id)
         revision = drafts.save(session_id, current.revision, "synthetic turn")
         command_id = ident()
-        ledger.accept(CommandInput(command_id, session_id, GENERATION, revision.revision))
+        ledger.accept(
+            CommandInput(command_id, session_id, GENERATION, revision.revision), agent="claude"
+        )
         if index < 2:
             ledger.finish(command_id, "unknown", "internal")
     stack.settings_fail = True

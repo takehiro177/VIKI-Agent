@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from viki_agent.drivers.provider import BotLaunch, ChatDefaults, Cli, Provider
+from viki_agent.drivers.provider import BotLaunch, ChatDefaults, Cli, ImageLimits, Provider
 
 CODEX = Provider(
     id="codex",
     name="Codex",
     home=".codex",
+    project_paths={".agents": "folder"},
+    instructions={"AGENTS.md": "base", "AGENTS.override.md": "omit"},
+    shell_skills=True,
+    image_limits=ImageLimits(max_file_bytes=5 << 20, max_turn_bytes=20 << 20, max_dimension=8000),
     cli=Cli(
         program="codex",
         npm="@openai/codex",

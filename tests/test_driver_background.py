@@ -206,6 +206,8 @@ async def test_an_exit_drops_the_count_to_zero_before_its_error(held: bool) -> N
         assert marks(events, ENDS) == (
             [1, "TurnDone", 0, "Error"] if held else [1, 0, "TurnDone", "Error"]
         )
+        [_, cleared] = [event for event in events if isinstance(event, BackgroundChanged)]
+        assert cleared.data().get("process_exit") == "failed"
         assert driver._wake is None
     finally:
         await driver.close()

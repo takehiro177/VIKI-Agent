@@ -116,7 +116,7 @@ class Service:
 
 
 class Chat:
-    def __init__(self) -> None:
+    def __init__(self, account_check: AgentCheck | None = None) -> None:
         self.service = Service()
         self.facts = AgentFacts(ready=True, models=("default", "gpt-x"), efforts=("low", "high"))
         self.checks: list[bool] = []
@@ -129,7 +129,7 @@ class Chat:
             return self.facts
 
         self.app = HandoverTools(
-            cast(Handovers, self.service), {"codex": check}, lambda: self.setting
+            cast(Handovers, self.service), {"codex": account_check or check}, lambda: self.setting
         )
 
     async def ask(self, card: AppToolCard) -> bool:
@@ -432,17 +432,17 @@ def test_claude_codes_limit_holds_until_its_reset(change: dict[str, Any], holds:
 
 
 def _window(percent: int, reset: int | None) -> AccountWindow:
-    return {"utilization": percent / 100, "resets_at": reset}
+    return {"id": "monthly", "utilization": percent / 100, "resets_at": reset}
 
 
-def _usage(five: AccountWindow, week: AccountWindow | None = None) -> AccountUsage:
+def _usage(*windows: AccountWindow) -> AccountUsage:
     return {
         "observed_at": None,
         "status": None,
         "limiting": None,
         "utilization": None,
         "resets_at": None,
-        "windows": {"five_hour": five, "seven_day": week},
+        "windows": list(windows),
     }
 
 
@@ -461,9 +461,12 @@ class Login(CodexAccount):
         return self._found
 
 
-async def test_codex_is_asked_once_and_then_known_until_a_call_looks_again(tmp_path: Path) -> None:
+async def test_offers_reuse_status_and_only_a_call_reads_limits(tmp_path: Path) -> None:
     soon, later = int(time.time()) + 60, int(time.time()) + 6000
-    login = Login(tmp_path, _usage(_window(100, later), _window(100, soon)))
+    login = Login(
+        tmp_path,
+        _usage(_window(100, later), {**_window(100, soon), "id": "daily"}),
+    )
     first = await account_facts(login, CHAT, False)
     assert (first.ready, first.models, first.efforts) == (True, ["gpt-x"] * 2, ["low", "high"])
     assert not first.limited
@@ -471,7 +474,7 @@ async def test_codex_is_asked_once_and_then_known_until_a_call_looks_again(tmp_p
     assert login.checks == 1
     fresh = await account_facts(login, CHAT, True)
     assert (login.checks, fresh.limited, fresh.resets_at) == (2, True, later)
-    assert (await account_facts(login, CHAT, False)).limited
+    assert not (await account_facts(login, CHAT, False)).limited
 
 
 @pytest.mark.parametrize(
@@ -581,3 +584,49 @@ async def test_a_copy_that_cannot_be_made_is_said_in_words(chat: Chat, code: str
     text, ok = await chat.call(role="review")
     assert not ok and text.startswith(f"Not started ({code}): ")
     assert "yourself" in text and chat.cards == []
+
+
+async def test_one_failed_check_leaves_the_other_agent(chat: Chat) -> None:
+    async def broken(_session_id: str, _fresh: bool) -> AgentFacts:
+        raise RuntimeError
+
+    agents: dict[AgentProvider, AgentCheck] = {**chat.app.agents, "claude": broken}
+    chat.app.agents = agents
+    await chat.app.refresh(CHAT)
+    tools = chat.app.for_chat(CHAT, "claude")
+    assert tools is not None
+    assert tools.tools[0].schema["properties"]["agent"]["enum"] == ["codex"]
+
+
+async def test_a_concurrent_start_cannot_replace_an_offer(chat: Chat) -> None:
+    await chat.app.refresh(CHAT)
+    chat.facts = AgentFacts()
+    await asyncio.create_task(chat.app.refresh(OTHER))
+    assert chat.app.for_chat(CHAT, "claude") is not None
+
+
+async def test_an_offer_belongs_to_the_chat_that_was_refreshed(chat: Chat) -> None:
+    await chat.app.refresh(CHAT)
+    assert chat.app.for_chat(OTHER, "claude") is None
+    assert chat.app.for_chat(CHAT, "claude") is not None
+
+
+@pytest.mark.parametrize("roles", [[], ["work"], ["review"]])
+async def test_only_supported_roles_are_offered(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch, roles: list[str]
+) -> None:
+    record = provider("codex")
+    partial = replace(
+        record,
+        worker_modes=record.worker_modes if "work" in roles else None,
+        reader_mode=record.reader_mode if "review" in roles else None,
+    )
+    monkeypatch.setattr(handover_tools, "provider", lambda _agent: partial)
+    await chat.app.refresh(CHAT)
+    tools = chat.app.for_chat(CHAT, "claude")
+    if not roles:
+        assert tools is None
+    else:
+        assert tools is not None
+        assert tools.tools[0].schema["properties"]["role"]["enum"] == roles
+        assert f'role "{roles[0]}" only' in tools.tools[0].description
