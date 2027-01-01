@@ -193,7 +193,7 @@ class Dialect:
             # The request can put the same step in other words, and then it names less of it.
             asked = {name: value for name, value in asked.items() if name != "rawInput"}
         called = self.calls.read(asked)
-        if called is None:
+        if called is None or called.call.shared:
             return None
         by_kind: dict[str, str] = {}
         for option in map(obj, updates.items(params.get("options"))):

@@ -1735,3 +1735,58 @@ test("a refusal that arrives after the card left still clears the draft", async 
   await act(async () => settle("rejected"));
   expect(draft.read()?.picked.size).toBe(0);
 });
+
+test.each(["claude", "codex", "copilot"] as const)(
+  "%s: picks beside a free-text question go with the words typed under Other",
+  (provider) => {
+    const data: QuestionAskedData = {
+      tool_use_id: "toolu_mix",
+      questions: [
+        {
+          header: "Language",
+          question: "Which languages?",
+          options: [
+            { label: "Python", description: "" },
+            { label: "Go", description: "" },
+          ],
+          multi_select: true,
+        },
+        {
+          header: "",
+          question: "Where should it go?",
+          options: [{ label: "Notes", description: "" }],
+          multi_select: false,
+        },
+        { header: "Name", question: "What is it called?", options: [], multi_select: false },
+      ],
+    };
+    const onAnswer = vi.fn(async () => "applied" as const);
+    const { container } = render(
+      <QuestionCard provider={provider} data={data} onAnswer={onAnswer} />,
+    );
+    expect(container.querySelector(".card-progress")?.textContent).toBe(
+      "Choose, then select Other to add your own words.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    fireEvent.click(screen.getByRole("button", { name: "Python" }));
+    fireEvent.click(screen.getByRole("button", { name: "Notes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: " Ledger " } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(
+      "toolu_mix",
+      {},
+      "Language: Python, Go\nWhere should it go?: Notes\nLedger",
+    );
+  },
+);
+
+test("Other on a card whose questions all have choices sends the words alone", () => {
+  const onAnswer = vi.fn(async () => "applied" as const);
+  const { container } = render(<QuestionCard data={asked()} onAnswer={onAnswer} />);
+  fireEvent.click(container.querySelector(".card-option") as HTMLElement);
+  fireEvent.click(screen.getByRole("button", { name: "Other" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Neither" } });
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+  expect(onAnswer).toHaveBeenCalledExactlyOnceWith(expect.any(String), {}, "Neither");
+});

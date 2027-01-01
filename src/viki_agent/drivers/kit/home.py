@@ -37,19 +37,41 @@ class PrivateHome:
         try:
             protection.require_private_directory(self.data)
             protection.create_private_directory(self.path)  # False when it is there already
+        except protection.ProtectionError:
+            raise OSError("not private") from None
+        self.restore(files)
+
+    def restore(self, files: Mapping[str, str]) -> bool:
+        """Put `files` right while chats run. Returns whether one had changed. Raises as
+        `prepare` does."""
+        self._require()
+        own = {self.path / name for name in files}
+        for pattern in self._unwanted:
+            for found in self.path.glob(pattern):
+                if found not in own:
+                    raise StrangerError(found)
+        return write(self.path, files)
+
+    def remove(self, folder: Path) -> None:
+        """Delete a folder in this one with all that is in it. One that is not there, or is
+        reached through a link, stays as it is."""
+        if folder == self.path or not folder.is_relative_to(self.path):
+            raise ValueError("not in the private folder")
+        self._require()
+        way = (folder, *folder.parents[: len(folder.relative_to(self.path).parts) - 1])
+        if all(map(_plain, way)):
+            osfs.remove_tree(folder)
+
+    def _require(self) -> None:
+        """The folder can have been replaced since this app made it."""
+        try:
             protection.require_private_directory(self.path)
         except protection.ProtectionError:
             raise OSError("not private") from None
-        own = {name.casefold() for name in files}
-        for pattern in self._unwanted:
-            for found in self.path.glob(pattern):
-                if found.relative_to(self.path).as_posix().casefold() not in own:
-                    raise StrangerError(found)
-        write(self.path, files)
 
-    def restore(self, files: Mapping[str, str]) -> bool:
-        """Put `files` right while chats run. Returns whether one had changed."""
-        return write(self.path, files)
+
+def _plain(folder: Path) -> bool:
+    return folder.is_dir() and not folder.is_symlink() and not folder.is_junction()
 
 
 def write(folder: Path, files: Mapping[str, str]) -> bool:

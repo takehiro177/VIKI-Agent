@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from viki_agent.drivers.kit.hook import ENV as HOOK_ENV
 from viki_agent.drivers.provider import ModeReach
 from viki_agent.drivers.roster import agent_place
 
@@ -40,6 +41,10 @@ MSG_KEPT = (
     "VIKI Agent refused this: its own data and this agent's settings are not for chats to read or "
     "change. Go on without it, and say in your reply what should change."
 )
+MSG_ODD = (
+    "VIKI Agent refused this: it can't check a path that is spelled like this. Name the file by "
+    "its ordinary path."
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,20 +57,33 @@ class Step:
     label: str = ""  # the window's name for such a tool; without one it shows no row
     detail: str = ""  # one line about it, for its row and its card
     paths: tuple[str, ...] = ()  # as the agent wrote them, from the working folder
+    unknown: tuple[str, ...] = ()  # what else a read or an edit was told that nobody here knows
     command: str = ""
     change: str = ""  # what an edit would write
     agent: str = ""  # the subagent that wants it, empty for the chat's own agent
 
 
+@dataclass(frozen=True)
+class Judged:
+    """This app's answer to a step, and where the step's paths led as it was given."""
+
+    verdict: Verdict
+    places: tuple[Path, ...] = ()
+
+
 class Kept:
     """What no step may touch in any mode: this app's data, with the agent's private settings in
-    it. A guard against a mistake, not a wall: a script can spell a path in ways it cannot see."""
+    it. A guard against a mistake, not a wall: a script can spell a path in ways it cannot see, and
+    who could give one of these files a second name elsewhere could read it without this app."""
 
     def __init__(self, folder: Path, env: Mapping[str, str], open_folders: Sequence[Path]) -> None:
         """`env` is the environment of the agent's process, whose variables can name the folder.
         `open_folders`, inside the folder, are the chat's own."""
-        self._folder, self._open = folder, tuple(open_folders)
-        spelled, names = {str(folder)}, []
+        real = folder.resolve()
+        self._folders = {folder, real}
+        # Each with where it has to be: a link in its place opens nothing.
+        self.open = {own: real / own.relative_to(folder) for own in open_folders}
+        spelled, names = {str(folder)}, [HOOK_ENV.casefold()]
         home = Path.home()
         if folder.is_relative_to(home):
             spelled.add(f"~/{folder.relative_to(home).as_posix()}")
@@ -74,7 +92,7 @@ class Kept:
                 continue
             place = Path(value)
             if place.is_relative_to(folder):
-                if not any(map(place.is_relative_to, self._open)):
+                if self.holds(place):
                     names.append(name.casefold())
             elif folder.is_relative_to(place):
                 rest = folder.relative_to(place).as_posix()
@@ -82,7 +100,7 @@ class Kept:
                     spelled.add(f"{start}/{rest}")
         self._spelled = tuple(_flat(text) for text in spelled)
         self._names = tuple(names)
-        self._open_spelled = tuple(_flat(str(own)) for own in self._open)
+        self._open_spelled = tuple(_flat(str(own)) for own in open_folders)
 
     def named_in(self, command: str) -> bool:
         text = _flat(command)
@@ -93,14 +111,18 @@ class Kept:
         ) or any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) for name in self._names)
 
     def holds(self, path: Path) -> bool:
-        return path.is_relative_to(self._folder) and not any(map(path.is_relative_to, self._open))
+        return any(map(path.is_relative_to, self._folders)) and not any(
+            path.is_relative_to(own) or path.is_relative_to(real) for own, real in self.open.items()
+        )
 
 
 class Gate:
     def __init__(self, reach: ModeReach, folders: Sequence[Path], kept: Kept) -> None:
-        """`folders` are the chat's, its working folder first."""
+        """`folders` are the chat's, its working folder first. What `kept` leaves open is too."""
         self._reach: ModeReach = reach
-        self._folders = tuple(folders)
+        self._cwd = folders[0]
+        # Each with where it is now. One that leads elsewhere later is none of the chat's any more.
+        self._folders = {**{folder: folder.resolve() for folder in folders}, **kept.open}
         self._kept = kept
         self.left_out: tuple[Path, ...] = ()  # within `folders`, yet not this chat's
         self._yes: dict[str, None] = {}  # oldest first
@@ -109,37 +131,72 @@ class Gate:
         """Why this app refuses a step in any mode, by its words alone: quick, for the hook."""
         if step.kind in ("own", "question"):
             return None
-        cwd = self._folders[0]
-        if any(self._kept.holds(Path(os.path.normpath(cwd / raw))) for raw in step.paths):
+        told = (*step.paths, *step.unknown)
+        if any(map(_odd, told)):
+            return MSG_ODD
+        if any(self._kept.holds(self._named(raw)) for raw in told):
             return MSG_KEPT
-        told = step.command or ("" if step.paths else step.detail)
-        return MSG_KEPT if told and self._kept.named_in(told) else None
+        words = "\n".join(filter(None, (step.command, *step.unknown)))
+        words = words or ("" if step.paths else step.detail)
+        return MSG_KEPT if words and self._kept.named_in(words) else None
 
-    def judge(self, step: Step) -> Verdict:
+    def judge(self, step: Step) -> Judged:
         """This app's answer to the agent's request; "ask" leaves it to the user. Reads the disk."""
         if step.kind == "own":
-            return "yes"
+            return Judged("yes")
+        if self.refusal(step) is not None:
+            return Judged("no")
         try:
-            places = [(self._folders[0] / raw).resolve() for raw in step.paths]
+            places = tuple(map(self._leads, step.paths))
+            perhaps = [self._leads(raw) for raw in step.unknown if _plain(raw)]
         except OSError, ValueError, RuntimeError:
-            return "no"
-        if self.refusal(step) is not None or any(map(self._kept.holds, places)):
-            return "no"
+            return Judged("no")
+        if any(map(self._kept.holds, (*places, *perhaps))):
+            return Judged("no")
+        return Judged(self._verdict(step, places), places)
+
+    def _verdict(self, step: Step, places: tuple[Path, ...]) -> Verdict:
         if step.kind == "question" or any(map(self._taken_away, places)):
             return "ask"
         if self._reach == "full":
             return "yes"
-        if not places or self._reach == "auto":
+        if not places or step.unknown or self._reach == "auto":
             return "ask"  # in Auto the agent's own reviewer has already turned this one down
         writes = step.kind == "edit" and self._reach == "edits"
         if (step.kind != "read" and not writes) or not all(map(_plain, step.paths)):
             return "ask"
         return "yes" if all(self._inside(place, writes) for place in places) else "ask"
 
+    def elsewhere(self, step: Step, places: Sequence[Path]) -> tuple[str, ...]:
+        """Which of the step's paths lead to another place than they name, for its card."""
+        found = []
+        for raw, place in zip(step.paths, places, strict=True):
+            named = self._named(raw)
+            for folder, real in self._folders.items():
+                if named.is_relative_to(folder):
+                    named = real / named.relative_to(folder)
+                    break
+            if place != named:
+                found.append(f"{raw} → {place}")
+        return tuple(found)
+
+    def _named(self, raw: str) -> Path:
+        return Path(os.path.normpath(self._cwd / raw))
+
+    def _leads(self, raw: str) -> Path:
+        named = self._named(raw)
+        if named.drive.startswith("\\\\") and not any(map(named.is_relative_to, self._folders)):
+            return named  # to look there would already tell another computer who asks
+        return (self._cwd / raw).resolve()
+
     def note_yes(self, call_id: str) -> None:
         self._yes[call_id] = None
         if len(self._yes) > MAX_REMEMBERED:
             del self._yes[next(iter(self._yes))]
+
+    def spend(self, call_id: str) -> None:
+        """The step that had this yes has run. Another one needs its own."""
+        self._yes.pop(call_id, None)
 
     def ran_unasked(self, step: Step) -> bool:
         """Whether a step that ran lacked the yes its chat's mode asks for. In Auto an agent
@@ -157,8 +214,14 @@ class Gate:
         """Whether a real path is in one of the chat's folders. An edit must also be of an
         ordinary file, and not where an agent or Git takes its settings from."""
         try:
-            roots = (folder.resolve(strict=True) for folder in self._folders)
-            within = next(filter(path.is_relative_to, roots), None)
+            within = next(
+                (
+                    real
+                    for folder, real in self._folders.items()
+                    if path.is_relative_to(real) and folder.resolve() == real
+                ),
+                None,
+            )
             if within is None or not writes:
                 return within is not None
             relative = path.relative_to(within).as_posix()
@@ -191,6 +254,11 @@ def _plain(raw: str) -> bool:
         part != "." and (":" in part or part[-1] in ". " or os.path.isreserved(part))
         for part in parts
     )
+
+
+def _odd(raw: str) -> bool:
+    """Whether Windows takes this for a device, or for a path that it does not read as usual."""
+    return sys.platform == "win32" and bool(re.match(r"[\\/]{2}[?.][\\/]|[\\/]\?\?[\\/]", raw))
 
 
 def _flat(text: str) -> str:

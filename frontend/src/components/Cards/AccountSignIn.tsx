@@ -65,21 +65,25 @@ export function AccountControls({
   );
 }
 
-export function accountNotifyMessage(
+/** What to say when a file keeps the agent from running. */
+export function accountFileMessage(
   agent: AccountAgent,
   { status }: AgentAccount,
 ): string | undefined {
-  return status?.reason === "notify" && status.config_path
-    ? tf("chat.agent.account.notify", { agent: agentLabel(agent), path: status.config_path })
+  return status?.reason && status.config_path
+    ? tf(`chat.agent.account.${status.reason}`, {
+        agent: agentLabel(agent),
+        path: status.config_path,
+      })
     : undefined;
 }
 
 export function AccountMessage({ agent, account }: { agent: AccountAgent; account: AgentAccount }) {
-  const notify = accountNotifyMessage(agent, account);
-  if (notify)
+  const file = accountFileMessage(agent, account);
+  if (file)
     return (
-      <span role="status" className="codex-notify">
-        {notify}
+      <span role="status" className="account-file">
+        {file}
       </span>
     );
   if (account.error)

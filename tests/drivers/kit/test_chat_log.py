@@ -258,6 +258,18 @@ async def test_a_torn_version_can_be_completed_before_the_first_send(folder: Pat
     assert messages(await page(logs)) == ["opening"]
 
 
+async def test_a_record_that_someone_else_writes_to_is_left_alone(folder: Path) -> None:
+    log = ChatLogs(folder, AGENT).log(SID)
+    await log.sending("first", 0)
+    path = folder / f"{SID}.jsonl"
+    with path.open("ab") as file:
+        file.write(b'{"type":"refused","at":"2026-01-02T01:02:03.456Z"}\n')
+    before = path.read_bytes()
+    with pytest.raises(OSError):
+        await log.sending("second", 0)
+    assert log.failed and path.read_bytes() == before
+
+
 async def test_a_message_after_the_file_disappears_cannot_replace_it(folder: Path) -> None:
     logs = ChatLogs(folder, AGENT)
     log = logs.log(SID)
@@ -345,6 +357,61 @@ async def test_messages_join_in_place_and_an_agent_can_begin_a_reply(folder: Pat
     ]
     assert events[8] == HandoverReturned(ended=(("h1", "finished"),), at=AT)
     assert isinstance(events[9], TurnStarted) and events[10:] == [DONE]
+
+
+async def test_words_that_came_before_a_joined_message_stay_before_it(folder: Path) -> None:
+    logs = ChatLogs(folder, AGENT)
+    log = logs.log(SID)
+    await log.sending("Start", 0)
+    log.note(TextDone(block_id="words", text="First"))  # as far as it was when the next one came
+    await log.sending("Add a note", 0)
+    for path in (None, folder / f"{SID}.jsonl"):
+        if path is not None:  # the app went down here: the early words are kept
+            logs = ChatLogs(folder, AGENT)
+        events = (await page(logs)).events
+        assert [getattr(e, "text", e.TYPE) for e in events[:4]] == [
+            "Start",
+            "turn.started",
+            "First",
+            "Add a note",
+        ]
+    later = TextDone(block_id="more", text="Done")
+    for event in (TextDone(block_id="words", text="First, second"), later, DONE):
+        log.note(event)
+    await log.flush()
+    events = (await page(ChatLogs(folder, AGENT))).events
+    assert [getattr(e, "text", e.TYPE) for e in events] == [
+        "Start",
+        "turn.started",
+        "First, second",
+        "Add a note",
+        "Done",
+        "turn.done",
+    ]
+
+
+async def test_a_record_that_fails_says_so_at_once_and_only_once(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = ChatLogs(folder, AGENT).log(SID)
+    told: list[bool] = []
+    log.on_failed = lambda: told.append(log.failed)
+    await log.sending("first", 0)
+    assert told == []
+
+    def full(*args: object) -> int:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(chat_log, "_append", full)
+    log.note(ANSWER)
+    async with asyncio.timeout(HANG_GUARD_S):
+        while not told:
+            await asyncio.sleep(0)
+    log.note(DONE)
+    with pytest.raises(OSError):
+        await log.sending("second", 0)
+    await asyncio.sleep(0)
+    assert told == [True]
 
 
 async def test_a_message_the_reply_did_not_take_is_left_out(folder: Path) -> None:

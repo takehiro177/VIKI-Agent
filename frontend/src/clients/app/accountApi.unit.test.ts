@@ -125,3 +125,47 @@ test("Codex window readings preserve zero and represent unavailable data explici
     }),
   ]);
 });
+
+test("a file VIKI Agent did not write is passed on with its absolute path", async () => {
+  const status = {
+    state: "unavailable",
+    models: [],
+    version: null,
+    login_pending: false,
+    login_failed: false,
+    reason: "settings",
+    config_path: "/app data/copilot/mcp-config.json",
+  };
+  const fetchImpl = vi.fn<typeof fetch>();
+  const api = createAccountApi("copilot", "", fetchImpl);
+  for (const config_path of [status.config_path, "C:\\app data\\copilot\\config.json"]) {
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...status, config_path }));
+    expect(await api.status()).toEqual({ ...status, config_path });
+  }
+  for (const change of [
+    { state: "ready" },
+    { login_pending: true },
+    { config_path: null },
+    { config_path: "config.json" },
+    { config_path: "/app\ndata/config.json" },
+    { config_path: `/${"x".repeat(32_768)}` },
+  ]) {
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...status, ...change }));
+    await expect(api.status()).rejects.toThrow("codex_invalid_response");
+  }
+});
+
+test("an own account's status waits out a first start, its other reads do not", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const fetchImpl = vi.fn<typeof fetch>();
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({ state: "ready", models: [], login_pending: false }),
+  );
+  fetchImpl.mockResolvedValueOnce(Response.json({ observation: null }));
+  const api = createAccountApi("copilot", "", fetchImpl);
+  await api.status();
+  expect(timeout).toHaveBeenLastCalledWith(95_000);
+  await api.limits();
+  expect(timeout).toHaveBeenLastCalledWith(30_000);
+  timeout.mockRestore();
+});

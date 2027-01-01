@@ -20,6 +20,7 @@ from viki_agent.api_json import unique_object
 CHUNK = 64 * 1024
 MAX_FRAME = 16 * 1024 * 1024
 CALL_TIMEOUT_S = 30.0
+WRITE_TIMEOUT_S = 30.0  # a program that reads takes the largest frame in far less
 CLOSE_GRACE_S = 3.0
 UNSUPPORTED = -32601
 
@@ -37,6 +38,23 @@ class RpcError(Exception):
         self.reason: Fault = reason
         self.code = code
         self.said = said
+
+
+def encoded(frame: Object) -> bytes:
+    """One frame as it goes over the pipe. Raises `RpcError` when there is no such frame, or when
+    it is too long for one."""
+    try:
+        text = json.dumps(
+            {"jsonrpc": "2.0", **frame}, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        )
+    except ValueError, TypeError, RecursionError:
+        raise RpcError("protocol") from None
+    # Some programs end a line at these two as well.
+    text = text.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    data = text.encode("utf-8", "replace")
+    if len(data) > MAX_FRAME:
+        raise RpcError("protocol")
+    return data
 
 
 # Gets a request's answer in its place among the other frames.
@@ -133,23 +151,23 @@ class Rpc:
         await self._write({"method": method, "params": params})
 
     async def _write(self, frame: Object) -> None:
-        async with self._writing:
-            stdin = self._child.process.stdin if self._child is not None else None
-            if not self.active or stdin is None or stdin.is_closing():
-                raise RpcError("closed")
-            try:
-                data = json.dumps(
-                    {"jsonrpc": "2.0", **frame}, separators=(",", ":"), allow_nan=False
-                ).encode("utf-8")
-            except ValueError, TypeError, RecursionError:
-                raise RpcError("protocol") from None
-            if len(data) > MAX_FRAME:
-                raise RpcError("protocol")
-            try:
+        child = self._child
+        if not self.active or child is None or child.process.stdin is None:
+            raise RpcError("closed")
+        data, stdin = encoded(frame), child.process.stdin
+        try:
+            async with asyncio.timeout(WRITE_TIMEOUT_S), self._writing:
+                if not self.active or stdin.is_closing():
+                    raise RpcError("closed")
                 stdin.write(data + b"\n")
                 await stdin.drain()
-            except OSError, RuntimeError:
-                raise RpcError("closed") from None
+        except TimeoutError:
+            # It no longer reads. Half a frame can be on its way, so nothing could follow it.
+            with suppress(OSError):
+                child.kill_tree()
+            raise RpcError("closed") from None
+        except OSError, RuntimeError:
+            raise RpcError("closed") from None
 
     async def _serve(self, request_id: Id, answer: Object | Awaitable[Object] | None) -> None:
         try:
@@ -159,8 +177,7 @@ class Rpc:
                 if result is not None
                 else {"error": {"code": UNSUPPORTED, "message": "Request is unsupported."}}
             )
-            async with asyncio.timeout(CALL_TIMEOUT_S):
-                await self._write({"id": request_id, **reply})
+            await self._write({"id": request_id, **reply})
         except Exception:
             # The agent waits for an answer it will not get. Let the reader end the process.
             if self.active and self._child is not None and self._child.process.stdin is not None:

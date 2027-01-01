@@ -114,19 +114,16 @@ def shortened(turn_id: str, events: list[Event], *, for_page: bool = True) -> li
             "are left out."
         ),
     )
-    if (
-        for_page
-        and isinstance(first, UserMessage)
-        and history_page_bytes([first]) > EVENT_BYTES // 2
-    ):
+    kept: list[Event] = [event for event in (first, note, last) if event]
+    if not for_page or history_page_bytes(kept) <= EVENT_BYTES:
+        return kept
+    if isinstance(first, UserMessage) and history_page_bytes([first]) > EVENT_BYTES // 2:
         # This length tells the window the text cannot be reused as a whole message.
         first = replace(first, text=first.text[:MAX_TEXT_CHARS])
-    kept: list[Event] = [first, note] if first else [note]
-    if last and for_page:
-        room = EVENT_BYTES - history_page_bytes([*kept, replace(last, text="")])
-        last = replace(last, text=continuation._fit(last.text, room, encoded_size))
+    kept = [first, note] if first else [note]
     if last:
-        kept.append(last)
+        room = EVENT_BYTES - history_page_bytes([*kept, replace(last, text="")])
+        kept.append(replace(last, text=continuation._fit(last.text, room, encoded_size)))
     return kept
 
 
@@ -224,6 +221,7 @@ class ChatLog:
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        self.on_failed: Callable[[], None] = lambda: None  # told once, as soon as the disk refuses
         self._failed = False
         self._turn: str | None = None
         self._pending: list[_Entry] = []
@@ -237,9 +235,14 @@ class ChatLog:
     def failed(self) -> bool:
         return self._failed
 
+    def _fail(self) -> None:
+        if not self._failed:
+            self._failed = True
+            asyncio.get_running_loop().call_soon(self.on_failed)
+
     async def sending(self, text: str, images: int) -> None:
         if self._failed or not 0 <= images <= MAX_ATTACHMENTS:
-            self._failed = True
+            self._fail()
             raise OSError
         start = None
         if self._turn is None:
@@ -268,13 +271,13 @@ class ChatLog:
         try:
             self._queue(history_item(event))
         except Exception:
-            self._failed = True
+            self._fail()
 
     def _queue(self, entry: _Entry) -> None:
         entry["at"] = _now()
         size = _weight(entry)
         if self._bytes + size > _MAX_QUEUED_BYTES:
-            self._failed = True
+            self._fail()
             return
         self._bytes += size
         if not self._pending:
@@ -293,7 +296,7 @@ class ChatLog:
                     self._size = await asyncio.to_thread(_append, self._path, entries, self._size)
                     self._live = live
                 except Exception:
-                    self._failed = True
+                    self._fail()
                     self._pending.clear()
                     self._bytes = 0
                     if self._saved is not saved and self._saved is not None:
@@ -394,6 +397,7 @@ def _turns(
     file: BinaryIO, end: int, live: str | None, cutoff: datetime | None, deadline: float
 ) -> Iterator[tuple[int, list[Event]]]:
     newest: list[Event] = []
+    words: dict[str, TextDone | ThinkingDone] = {}  # the turn's text, by its block
     refused = False
     for offset, line in _lines(file, end):
         if monotonic() >= deadline:
@@ -409,6 +413,13 @@ def _turns(
             turn_id = entry["turn_id"]
             if turn_id is not None:
                 newest.append(TurnStarted(turn_id=turn_id))
+        elif isinstance(event, TextDone | ThinkingDone):
+            # Text that went on after a message had joined the reply is there twice: at its place,
+            # as far as it was then, and whole. So the whole one goes where it began.
+            if (whole := words.get(event.block_id)) is not None:
+                newest = [other for other in newest if other is not whole]
+                event = whole
+            words[event.block_id] = event
         newest.append(event)
         if turn_id is None:
             continue
@@ -419,7 +430,7 @@ def _turns(
             if turn_id != live and not any(isinstance(e, TurnDone) for e in newest):
                 newest.append(TurnDone(status="cancelled", usage=Usage()))
             yield offset, newest
-        newest = []
+        newest, words = [], {}
     if newest:
         raise ValueError
 

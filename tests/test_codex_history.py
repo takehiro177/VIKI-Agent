@@ -585,6 +585,15 @@ async def test_a_reply_whose_text_alone_passes_a_page_shows_its_two_ends(
     assert page.omitted_steps == 0 and page.next_before_uuid is None
 
 
+async def test_two_ends_that_fit_a_page_stay_whole(data: Path) -> None:
+    question = "Q" * (HISTORY_PAGE_BYTES * 55 // 100)  # whole, it can be sent again from its place
+    _save(data, [_user(question), *[_reply("y" * 900_000) for _ in range(3)], _reply("Answer")])
+    result = await _load(data)
+    assert history_page_bytes(result.events) <= HISTORY_PAGE_BYTES
+    first, note, answer = _texts(result)
+    assert first == question and note.startswith("Note from VIKI Agent") and answer == "Answer"
+
+
 async def test_one_answer_alone_can_be_larger_than_a_page(data: Path) -> None:
     _save(data, [_user("Question"), _reply("Head" + "x" * HISTORY_PAGE_BYTES + "Tail")])
     result = await _load(data)

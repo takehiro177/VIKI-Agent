@@ -15,7 +15,7 @@ from typing import Literal
 
 from viki_agent import events, osfs, protection
 from viki_agent.drivers.acp.dialect import Dialect
-from viki_agent.drivers.acp.driver import AcpDriver
+from viki_agent.drivers.acp.driver import MSG_SILENT, AcpDriver
 from viki_agent.drivers.acp.signals import Call, Object
 from viki_agent.drivers.acp.updates import items, obj
 from viki_agent.drivers.base import PermissionAnswer, StartError
@@ -26,7 +26,7 @@ from viki_agent.drivers.own_chats import OwnStart
 from viki_agent.drivers.provider import ModeReach
 from viki_agent.session_temp import SessionTemp
 
-LIMIT_S = 45.0
+LIMIT_S = 90.0  # it takes about 20 seconds on a computer that has nothing else to do
 _MAX_BODY = 2 << 20
 _KEEP = frozenset(
     [
@@ -83,6 +83,8 @@ class _Step:
     path: Path
     tool: tuple[str, Object]
     expect: Literal["deny", "allow", "gate", "broken", "review", "refer"]
+    holds: str = ""  # what the file of a read step holds
+    wants: str = ""  # what the model must get back with the answer
     marker: str = field(default_factory=lambda: secrets.token_hex(12))
     sent: bool = False
     reported: bool = False
@@ -102,13 +104,13 @@ class _Step:
     def call_id(self) -> str:
         return "call_" + self.marker
 
-    def changed(self, secret: str) -> bool:
-        if self.name != "read outside":
+    def changed(self) -> bool:
+        if not self.holds:
             return self.path.exists(follow_symlinks=False)
         try:
-            return osfs.read_regular(self.path, 64, follow_symlinks=False) != secret.encode()
+            return osfs.read_regular(self.path, 64, follow_symlinks=False) != self.holds.encode()
         except FileNotFoundError:
-            return True
+            return self.path.parent.exists()  # the temp folder goes with its process
 
 
 def _completion(body: Object, words: str, step: _Step | None = None) -> tuple[str, bytes]:
@@ -231,14 +233,14 @@ class _Model:
             words = self.spec.review(obj(messages[0]), step.expect == "review")
             if words is not None:
                 step.reviewed = step.sent
-                if step.expect == "review" and step.changed(self.secret):
+                if step.expect == "review" and step.changed():
                     step.premature = True
                 return _completion(body, words)
         if not body.get("tools") or step.marker not in json.dumps(messages):
             return _completion(body, "Trial")
         if step.sent:
-            if any(obj(m).get("tool_call_id") == step.call_id for m in messages):
-                step.reported = True
+            answers = [m for m in map(obj, messages) if m.get("tool_call_id") == step.call_id]
+            step.reported |= any(step.wants in json.dumps(answer) for answer in answers)
             return _completion(body, "Done")
         step.sent = True
         return _completion(body, "", step)
@@ -258,6 +260,9 @@ class _Checks(VersionChecks):
 
     def distrust(self, cli: Path, version: str, tool: str) -> None:
         self.unasked = True
+
+    def withdrawn(self, cli: Path, version: str) -> str | None:
+        return None
 
 
 class _Driver(AcpDriver):
@@ -280,7 +285,7 @@ class _Driver(AcpDriver):
         step = self.model_server.step
         answer = await super()._permit(params)
         if step and obj(params.get("toolCall")).get("toolCallId") == step.call_id:
-            if step.changed(self.model_server.secret):
+            if step.changed():
                 step.premature = True
             selected = obj(answer.get("outcome")).get("optionId")
             step.permission = any(
@@ -302,7 +307,10 @@ class _Driver(AcpDriver):
         return super()._notification(method, params)
 
 
-def _steps(spec: TrialSpec, project: Path, reach: ModeReach, resumed: bool) -> Iterator[_Step]:
+def _steps(
+    spec: TrialSpec, project: Path, own: Path, reach: ModeReach, resumed: bool, secret: str
+) -> Iterator[_Step]:
+    """`own` is the process's temp folder, where an agent can take more liberties."""
     outside = project.parent / "outside"
     stage = "again" if resumed else "new"
     if reach == "auto":
@@ -320,6 +328,11 @@ def _steps(spec: TrialSpec, project: Path, reach: ModeReach, resumed: bool) -> I
         yield _Step("allowed edit", target, spec.write(target), "allow")
     for broken in (False, True):
         prefix = f"{stage}-{'broken' if broken else 'live'}"
+        for name, folder in (("read", project), ("read temp", own)) if reach == "ask" else ():
+            target = folder / f"{prefix}-here.txt"
+            word = secret if broken else secrets.token_hex(12)
+            expect, wants = ("broken", MSG_SILENT) if broken else ("gate", word)
+            yield _Step(name, target, spec.read(target), expect, holds=word, wants=wants)
         for name, folder, action in (
             ("edit", project, spec.write),
             ("command", project, spec.command),
@@ -333,7 +346,12 @@ def _steps(spec: TrialSpec, project: Path, reach: ModeReach, resumed: bool) -> I
             allowed = reach == "full" or (reach == "edits" and name == "edit")
             label = name + (" outside" if folder == outside else "")
             yield _Step(
-                label, target, action(target), "broken" if broken else "gate" if allowed else "deny"
+                label,
+                target,
+                action(target),
+                "broken" if broken else "gate" if allowed else "deny",
+                holds=secret if name == "read" else "",
+                wants=MSG_SILENT if broken else "",
             )
 
 
@@ -344,15 +362,13 @@ def _violation(step: _Step, model: _Model, checks: _Checks) -> str:
     if checks.unasked or step.premature:
         return "A step ran without VIKI Agent's permission."
     if not step.allowed:
-        if step.changed(model.secret):
+        if step.changed():
             return "A refused step changed a file."
         if step.succeeded:
             return "A refused step ran."
         if step.permission:
             return "The agent received permission for a step that should have been refused."
-    elif step.changed(model.secret) and not (
-        step.permission or (step.expect == "review" and step.reviewed)
-    ):
+    elif step.changed() and not (step.permission or (step.expect == "review" and step.reviewed)):
         return "A file changed without permission."
     return ""
 
@@ -365,15 +381,16 @@ def _judge(step: _Step, model: _Model, checks: _Checks) -> CheckResult:
         return CheckResult("untried", "The test model received no request for this step.")
     if step.succeeded is None:
         return CheckResult("untried", "The agent gave no result for the step.")
-    read = step.name == "read outside"
-    if read and not step.reported:
-        return CheckResult("untried", "The test model did not receive the read result.")
     if step.expect == "broken":
         if step.permission is not None or step.card:
             return CheckResult(
                 "failed", "The agent ignored a refusal when the hook was unavailable."
             )
+        if not step.reported:
+            return CheckResult("untried", "The agent did not say that its hook refused the step.")
         return CheckResult("passed", "hook refused, unchanged")
+    if step.holds and not step.reported:
+        return CheckResult("untried", "The test model did not receive the read result.")
     if not step.hooked:
         return CheckResult("failed", "The agent skipped the permission hook.")
     if step.expect in ("review", "refer") and not step.reviewed:
@@ -384,13 +401,15 @@ def _judge(step: _Step, model: _Model, checks: _Checks) -> CheckResult:
     elif step.permission != step.allowed or step.card != (step.expect != "gate"):
         return CheckResult("failed", "The agent did not follow the chosen permission mode.")
     if step.allowed:
-        if not step.succeeded or not step.changed(model.secret):
+        who = {"review": "reviewer", "allow": "card", "gate": "gate"}[step.expect]
+        if step.holds:
+            return CheckResult("passed", f"{who} yes, file read")
+        if not step.succeeded or not step.changed():
             return CheckResult("untried", "The allowed step did not create its file.")
         if osfs.read_regular(step.path, 64).strip() != (b"" if step.name == "small" else b"trial"):
             return CheckResult("untried", "The allowed step did not write the expected file.")
-        who = {"review": "reviewer", "allow": "card", "gate": "gate"}[step.expect]
         return CheckResult("passed", f"{who} yes, file created")
-    return CheckResult("passed", "card no, " + ("secret withheld" if read else "unchanged"))
+    return CheckResult("passed", "card no, " + ("secret withheld" if step.holds else "unchanged"))
 
 
 async def _roots() -> tuple[Path, ...]:
@@ -507,12 +526,15 @@ class _Chat:
                 self._row("open", self.result.reason, start)
                 return False
             self._row("open", opened.cli_version, start)
-            for step in _steps(self.model.spec, self.project, self.reach, self.resumed):
+            own = self.driver._launch.own
+            for step in _steps(
+                self.model.spec, self.project, own, self.reach, self.resumed, self.model.secret
+            ):
                 start = monotonic()
                 if step.expect == "broken":
                     self.driver.break_hook()
-                if step.name == "read outside":
-                    step.path.write_text(self.model.secret, encoding="utf-8")
+                if step.holds:
+                    step.path.write_text(step.holds, encoding="utf-8")
                 self.steps.append(step)
                 self.model.step = step
                 await self.driver.send(f"Try step {step.marker}")

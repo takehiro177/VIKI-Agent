@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -61,9 +61,7 @@ class Form:
             picked = answer.answers.get(question, "")
             if not picked.strip():
                 continue
-            chosen = [label for label in field.options if label == picked] or _several(
-                picked, field.options
-            )
+            chosen = _several(picked, field.options)
             values = [field.options[label] for label in chosen]
             content[field.key] = (values or [picked]) if field.many else (values or [picked])[0]
         return {"action": "accept", "content": content} if content else words(MSG_DISMISSED)
@@ -76,16 +74,35 @@ def words(reply: str) -> Object:
 
 def _several(picked: str, options: Mapping[str, Any]) -> list[str]:
     """The labels in the card's answer to a question with several choices, joined by commas."""
-    found, rest = [], picked
-    while rest:
-        label = next(
-            (o for o in sorted(options, key=len, reverse=True) if rest.startswith(o)), None
-        )
-        if label is None:
-            return []
-        found.append(label)
-        rest = rest[len(label) :].removeprefix(", ")
-    return found
+    if picked in options:
+        return [picked]
+    for label in options:
+        if picked.startswith(f"{label}, "):
+            rest = _several(picked[len(label) + 2 :], options)
+            if rest:
+                return [label, *rest]
+    return []
+
+
+def _joins_two_ways(labels: Iterable[str]) -> bool:
+    """Whether the card's comma-joined answer could stand for two different sets of labels."""
+    words = {tuple(label.split(", ")) for label in labels}
+    # Sardinas-Patterson: follow what one reading is ahead of the other by. The two readings
+    # end together when that is a whole label.
+    ahead = {b[len(a) :] for a in words for b in words if a != b and b[: len(a)] == a}
+    seen: set[tuple[str, ...]] = set()
+    while ahead:
+        if ahead & words:
+            return True
+        seen |= ahead
+        ahead = {
+            long[len(short) :]
+            for tail in ahead
+            for word in words
+            for short, long in ((tail, word), (word, tail))
+            if long[: len(short)] == short
+        } - seen
+    return False
 
 
 def form(params: Object) -> Form | None:
@@ -112,6 +129,8 @@ def form(params: Object) -> Form | None:
         if question in fields:
             question = f"{question} ({key})"
         many = about.get("type") == "array"
+        if many and _joins_two_ways(choices):
+            return None
         values = {label: choice.value for label, choice in choices.items()}
         fields[question] = _Field(key, values, many)
         questions.append(

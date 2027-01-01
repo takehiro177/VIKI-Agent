@@ -223,14 +223,16 @@ message reopens the same chat with the new mode.
   account’s permissions without asking, even outside the chat’s folders.
 
 An approved command can change files outside the project. Review the command on the card
-before choosing **Allow once** or **Deny**. For a question with no choices, select
-**Other**, type your answer and select **Submit**.
+before choosing **Allow once** or **Deny**. If a file path leads to another place through a
+link, the card shows both. For a question with no choices, select **Other**, type your answer
+and select **Submit**.
 
 VIKI Agent tries each new version of Copilot on this computer without your sign-in or plan.
 It checks that Copilot asks before each step, once for each version. Your first message after an
-update can wait half a minute for it. A version that fails cannot run. If VIKI Agent
-cannot try the check, chats stay off unless you turn on **Use versions that could not be
-checked** in **Settings › Chat**. Reset keeps this choice. See
+update waits for it, usually less than half a minute and at most 90 seconds. A version that
+fails cannot run. A version that runs a step without asking in one of your chats is stopped in
+all of them. If VIKI Agent cannot try the check, chats stay off unless you turn on **Use
+versions that could not be checked** in **Settings › Chat**. Reset keeps this choice. See
 [Copilot sign-in and project files](security.md#github-copilot-sign-in-and-project-files).
 
 ### Choose Codex permissions

@@ -269,3 +269,18 @@ async def test_storage_failure_cannot_interrupt_distrust_or_revive_a_pass(
     checks.distrust(trial.cli, "1", "tool")
     with pytest.raises(StartError, match="1.*without permission"):
         await checks.admit(trial.cli, "1")
+    assert "1" in (checks.withdrawn(trial.cli, "1") or "")
+    monkeypatch.undo()
+    tried = len(trial.calls)  # after a restart the pass of before counts no more
+    await trial.checks().admit(trial.cli, "1")
+    assert len(trial.calls) == tried + 1
+
+
+async def test_a_running_chat_can_ask_whether_its_version_still_passes(trial: Trial) -> None:
+    checks = trial.checks()
+    await checks.admit(trial.cli, "1")
+    await checks.admit(trial.cli, "2")
+    assert checks.withdrawn(trial.cli, "1") is None
+    trial.cli.unlink()  # an update can have taken the program away since
+    checks.distrust(trial.cli, "1", "tool")
+    assert checks.withdrawn(trial.cli, "1") and checks.withdrawn(trial.cli, "2") is None

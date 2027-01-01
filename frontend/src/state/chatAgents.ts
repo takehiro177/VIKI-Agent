@@ -37,12 +37,18 @@ export interface AgentRow {
   botMode: string | null;
   detailedContext: boolean;
   mcp: "folder" | "profile";
+  /** Whether a running chat reports its MCP servers, tools and skills to the window. */
+  listsServers: boolean;
   modes: Record<string, ChatMode>;
   modeUnset: string | null;
   modeUnread: string | null;
   modeRestarts: boolean;
   steersByTurn: boolean;
   skills: "commands" | "text";
+  /** Whether the skill list can be read before the agent runs. */
+  skillsBeforeStart: boolean;
+  /** Whether VIKI Agent keeps the chat's record itself, not the agent. */
+  appRecord: boolean;
   notes: boolean;
   replyTimes: boolean;
 }
@@ -73,6 +79,7 @@ export const CHAT_CAPABILITIES = {
     botMode: null,
     detailedContext: true,
     mcp: "folder",
+    listsServers: true,
     modes: {
       default: {
         reach: "ask",
@@ -104,6 +111,8 @@ export const CHAT_CAPABILITIES = {
     modeRestarts: false,
     steersByTurn: false,
     skills: "commands",
+    skillsBeforeStart: true,
+    appRecord: false,
     notes: true,
     replyTimes: false,
   },
@@ -131,6 +140,7 @@ export const CHAT_CAPABILITIES = {
     botMode: "full_access",
     detailedContext: false,
     mcp: "profile",
+    listsServers: true,
     modes: {
       ask: {
         reach: "ask",
@@ -156,6 +166,8 @@ export const CHAT_CAPABILITIES = {
     modeRestarts: true,
     steersByTurn: true,
     skills: "text",
+    skillsBeforeStart: true,
+    appRecord: false,
     notes: false,
     replyTimes: true,
   },
@@ -184,6 +196,7 @@ export const CHAT_CAPABILITIES = {
     botMode: null,
     detailedContext: false,
     mcp: "profile",
+    listsServers: false,
     modes: {
       ask: {
         reach: "ask",
@@ -215,6 +228,8 @@ export const CHAT_CAPABILITIES = {
     modeRestarts: true,
     steersByTurn: true,
     skills: "commands",
+    skillsBeforeStart: false,
+    appRecord: true,
     notes: false,
     replyTimes: true,
   },

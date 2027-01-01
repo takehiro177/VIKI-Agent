@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import AsyncIterator
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,10 @@ from viki_agent.drivers.account import AccountStatus
 from viki_agent.drivers.acp import account as account_module
 from viki_agent.drivers.acp.account import AcpAccount
 from viki_agent.drivers.acp.dialect import AUTH_REQUIRED
+from viki_agent.drivers.acp.driver import MSG_SILENT
 from viki_agent.drivers.copilot.dialect import COPILOT_AGENT, CopilotDialect
+from viki_agent.drivers.kit.home import PrivateHome
+from viki_agent.drivers.kit.hook import hook_argv
 from viki_agent.drivers.kit.rpc import Rpc
 from viki_agent.events import CodexModelOption
 
@@ -132,17 +135,53 @@ async def test_the_models_come_with_their_levels_and_without_what_the_plan_refus
     assert rig.calls.count("session/new") == 2
 
 
-async def test_a_check_leaves_neither_its_folder_nor_its_chat(rig: Rig) -> None:
+@pytest.mark.parametrize("there", [False, True], ids=["a new chat", "a chat of before"])
+async def test_a_check_leaves_nothing_of_its_own_and_takes_nothing_else(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, there: bool
+) -> None:
     home = rig.data / "copilot"
     notes = home / "session-state" / SESSION
     other = home / "session-state" / "a-chat"
     account = rig.account(SIGNED_IN)
     await read(account)  # makes the private folder
-    for folder in (notes, other):
+    for folder in (other, *([notes] if there else [])):
         folder.mkdir(parents=True)
+    call = Rpc.call
+
+    async def opens(self: Rpc, method: str, *args: Any, **options: Any) -> Any:
+        answer = await call(self, method, *args, **options)
+        if method == "session/new":
+            notes.mkdir(exist_ok=True)
+        return answer
+
+    monkeypatch.setattr(Rpc, "call", opens)
     await read(account)
-    assert not notes.exists() and other.is_dir()
+    assert notes.exists() is there and other.is_dir()
     assert not (home / "no-project").exists()
+
+
+async def test_a_check_changes_none_of_a_chats_settings(rig: Rig) -> None:
+    account = rig.account(SIGNED_IN)
+    await read(account)
+    home = PrivateHome(rig.data, "copilot", COPILOT_AGENT.unwanted_settings)
+    dialect = CopilotDialect(account._dialect.launch)
+    files = dialect.settings_files(hook_argv(dialect.hook_answer("no", MSG_SILENT)))
+    assert home.restore(files) is False
+
+
+async def test_a_private_folder_that_is_a_link_loses_nothing(rig: Rig, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "no-project").mkdir(parents=True)
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(elsewhere), str(rig.data / "copilot"))
+    else:
+        (rig.data / "copilot").symlink_to(elsewhere, target_is_directory=True)
+    account = rig.account(SIGNED_IN)
+    assert (await read(account)).state == "unavailable"
+    assert await account.begin() == "start_failed"
+    assert rig.calls == [] and [path.name for path in elsewhere.iterdir()] == ["no-project"]
 
 
 @pytest.mark.parametrize(
@@ -180,8 +219,24 @@ async def test_a_hook_above_the_data_folder_starts_no_program(rig: Rig) -> None:
     hook = rig.data.parent / ".github" / "hooks" / "x.json"
     hook.parent.mkdir(parents=True)
     hook.write_text("{}", encoding="utf-8")
-    assert (await read(rig.account(SIGNED_IN))).state == "unavailable"
-    assert rig.calls == []
+    status = await read(rig.account(SIGNED_IN))
+    assert rig.calls == [] and asdict(status) == asdict(AccountStatus("unavailable")) | {
+        "reason": "settings",
+        "config_path": str(hook),
+    }
+
+
+async def test_a_settings_file_of_someone_else_is_named(rig: Rig) -> None:
+    account = rig.account(SIGNED_IN)
+    await read(account)
+    mine = rig.data / "copilot" / "hooks" / "mine.json"
+    mine.write_text("{}", encoding="utf-8")
+    status = asdict(await read(account))
+    assert status["state"] == "unavailable"
+    assert (status["reason"], status["config_path"]) == ("settings", str(mine))
+    assert account.known is None
+    mine.unlink()
+    assert (await read(account)).state == "ready"
 
 
 async def test_callers_share_a_check_and_one_can_leave(rig: Rig) -> None:
@@ -219,6 +274,20 @@ async def test_one_sign_in_at_a_time_and_leaving_it_is_no_failure(rig: Rig) -> N
         await account.cancel()
         status = await account.status()
     assert not status.login_pending and not status.login_failed
+
+
+async def test_no_sign_in_starts_while_a_check_runs(rig: Rig) -> None:
+    account = rig.account({"session/new": [{"hang": True}]}, sign_in="raise SystemExit(0)")
+    checking = asyncio.create_task(account.status())
+    async with asyncio.timeout(HANG_GUARD_S):
+        while "session/new" not in rig.calls:
+            await asyncio.sleep(0.005)
+        assert await account.begin() == "overloaded"
+    assert account._login is None
+    for task in (checking, account._probe):
+        assert task is not None
+        task.cancel()
+    await asyncio.gather(checking, account._probe, return_exceptions=True)  # type: ignore[arg-type]
 
 
 async def test_a_closed_account_starts_nothing(rig: Rig) -> None:

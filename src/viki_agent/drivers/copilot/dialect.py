@@ -405,9 +405,9 @@ class CopilotDialect(Dialect):
         elif call.tool == "str_replace_editor" and given.get("command") == "view":
             tool = _TOOLS["view"]
         places = tool.kind in ("read", "edit")
-        paths = _paths(call) if places else ()
+        paths, unknown = _places(call) if places else ((), ())
         detail = text(given.get(tool.about))
-        if given and (tool.kind in ("server", "other") or (places and not paths)):
+        if given and (tool.kind in ("server", "other") or (places and (unknown or not paths))):
             detail = json.dumps(given, ensure_ascii=False)  # the user decides on all of it
         return Step(
             id=call.id,
@@ -416,6 +416,7 @@ class CopilotDialect(Dialect):
             label=tool.label,
             detail=detail,
             paths=paths,
+            unknown=unknown,
             command=text(given.get("command")) if tool.kind == "command" else "",
             change=_change(given) if tool.kind == "edit" else "",
             agent=self._helpers.get(call.agent, ("", ""))[1] or call.agent,
@@ -444,6 +445,7 @@ def _begun(about: Object) -> dict[str, Any]:
         "call_id": text(about.get("toolCallId")),
         "tool": tool,
         "input": _arguments(about.get("arguments")),
+        "sure": True,
     }
 
 
@@ -474,24 +476,39 @@ def _arguments(value: object) -> Object:
     return obj(value)
 
 
-def _paths(call: Call) -> tuple[str, ...]:
-    """Every path a read or an edit names. None of them, when one cannot be told: then it asks."""
+def _places(call: Call) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Every path that a read or an edit names, and what else it is told that means nothing to
+    this app."""
     given = call.input
     if call.tool == "apply_patch":
-        return tuple(dict.fromkeys(_PATCHED.findall(text(given.get("input")))))
-    if not given.keys() <= _PLACES | _NO_PLACES:
-        return ()
-    named: list[object] = []
-    for name in _PLACES & given.keys():
-        where = given[name]
-        named += where if isinstance(where, list) else [where]
+        named: list[object] = [*dict.fromkeys(_PATCHED.findall(text(given.get("input"))))]
+        known = frozenset({"input"})
+    else:
+        named, known = [], _PLACES | _NO_PLACES
+        for name in sorted(_PLACES & given.keys()):
+            where = given[name]
+            named += where if isinstance(where, list) else [where]
     if call.tool in ("glob", "grep", "rg"):
         named = named or ["."]
         pattern = given.get("pattern")
         if call.tool == "glob" and _LEADS_OUT.match(text(pattern)):
             named.append(pattern)
     paths = tuple(path for path in named if isinstance(path, str) and path)
-    return paths if len(paths) == len(named) else ()
+    odd = [value for name, value in given.items() if name not in known]
+    odd += [value for value in named if value not in paths]
+    return paths, tuple(word for value in odd for word in _words(value))
+
+
+def _words(value: object) -> Iterable[str]:
+    """All the text in a value of unknown meaning: any of it can name a place."""
+    if isinstance(value, dict) and value:
+        for name, part in value.items():
+            yield from (name, *_words(part))
+    elif isinstance(value, list) and value:
+        for part in value:
+            yield from _words(part)
+    else:
+        yield value if isinstance(value, str) and value else json.dumps(value)
 
 
 def _change(given: Object) -> str:

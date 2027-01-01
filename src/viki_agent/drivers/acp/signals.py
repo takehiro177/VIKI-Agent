@@ -27,6 +27,13 @@ class Call:
     change: str = ""  # the files it changed, as text
     exit_code: int | None = None
     agent: str = ""  # the subagent that makes it, empty for the chat's own agent
+    # `tool`, `input` and `agent` are from the agent's own record of what it runs.
+    sure: bool = False
+    shared: bool = False  # another call of this moment has its id, so a request could mean either
+
+    @property
+    def ran(self) -> bool:
+        return self.state == "done" or self.exit_code is not None
 
 
 @dataclass(frozen=True, slots=True)

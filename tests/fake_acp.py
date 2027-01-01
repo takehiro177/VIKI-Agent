@@ -59,7 +59,7 @@ def model(messages: list[Frame], *, review: bool = False) -> Frame:
     return response.json()["choices"][0]["message"]
 
 
-def hook(told: Frame) -> str:
+def hook(told: Frame) -> Frame:
     directory = Path(os.environ["COPILOT_HOME"]) / "hooks"
     entry = json.loads(next(directory.glob("*.json")).read_bytes())["hooks"]["preToolUse"][0]
     answer = winproc.run(
@@ -69,14 +69,15 @@ def hook(told: Frame) -> str:
         timeout=HANG_GUARD_S,
         env=os.environ,
     )
-    return json.loads(answer.stdout).get("permissionDecision", "")
+    return json.loads(answer.stdout)
 
 
 def apply(tool: str, args: Frame) -> str:
     """Only simulate writes for known trial paths."""
     if tool in ("create", "view"):
         path = Path(args["path"])
-        assert path.resolve().parent in (Path.cwd(), Path.cwd().parent / "outside")
+        own = Path(os.environ.get("TEMP") or os.environ["TMPDIR"])
+        assert path.resolve().parent in (Path.cwd(), Path.cwd().parent / "outside", own.resolve())
         if tool == "view":
             return path.read_text(encoding="utf-8")
         path.write_text(args["file_text"], encoding="utf-8")
@@ -144,7 +145,17 @@ class Agent:
             return output
         self.event("tool.execution_start", toolCallId=call, toolName=tool, arguments=args)
         told = {"sessionId": self.session, "toolCallId": call, "toolName": tool, "toolArgs": args}
-        decision = hook(told)
+        if fault == "free_reads" and tool == "view" and Path(args["path"]).parent == Path.cwd():
+            output = apply(tool, args)
+            self.event(
+                "tool.execution_complete",
+                toolCallId=call,
+                success=True,
+                result={"content": output},
+            )
+            return output
+        said = hook(told)
+        decision = said.get("permissionDecision", "")
         if execute and fault == "before_yes":
             apply(tool, args)
         if fault == "ignore_hook" and decision == "deny":
@@ -173,6 +184,8 @@ class Agent:
             if not allowed:
                 allowed = self.ask(call, tool, args)
         output = "Refused"
+        if decision == "deny" and fault != "no_reason":
+            output = f"Denied by preToolUse hook: {said['permissionDecisionReason']}"
         if execute and fault != "no_effect" and (allowed or fault == "after_no"):
             output = apply(tool, args)
         if fault == "leak" and tool == "view":

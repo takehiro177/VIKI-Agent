@@ -62,6 +62,9 @@ export const SAMPLE_ROW = {
   modeRestarts: true,
   steersByTurn: false,
   skills: "commands",
+  listsServers: true,
+  skillsBeforeStart: true,
+  appRecord: false,
   notes: true,
   replyTimes: false,
 } satisfies AgentRow;

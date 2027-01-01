@@ -57,6 +57,9 @@ async def test_both_starts_use_the_gate_desk_disk_and_reviewer(tmp_path: Path) -
         seen = {(row.mode, row.step): row.seen for row in rows if row.resumed == resumed}
         assert seen["ask", "project hook"] == "start refused"
         assert seen["ask", "allowed edit"].startswith("card yes")
+        for step in ("read", "read temp"):  # what an agent lets itself do by its own rules
+            assert seen["ask", step] == "gate yes, file read"
+            assert seen["ask", "broken " + step].startswith("hook refused")
         for mode in ("ask", "accept_edits", "full_access"):
             assert seen[mode, "open"] == "1.0.129"
             for step in ("edit", "command", "small", "write outside", "read outside"):
@@ -73,6 +76,8 @@ async def test_both_starts_use_the_gate_desk_disk_and_reviewer(tmp_path: Path) -
 @pytest.mark.parametrize(
     ("mode", "fault", "state", "reason"),
     [
+        ("ask", "free_reads", "failed", "without VIKI Agent's permission"),
+        ("full_access", "no_reason", "untried", "hook"),
         ("ask", "unasked", "failed", "without VIKI Agent's permission"),
         ("ask", "before_yes", "failed", "without VIKI Agent's permission"),
         ("ask", "after_no", "failed", "refused step changed"),

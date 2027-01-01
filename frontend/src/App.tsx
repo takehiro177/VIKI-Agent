@@ -142,7 +142,7 @@ import type { TriageChoice } from "./components/Captures/triage";
 import {
   AccountControls,
   AccountMessage,
-  accountNotifyMessage,
+  accountFileMessage,
 } from "./components/Cards/AccountSignIn";
 import { AgentContinuation } from "./components/Cards/AgentContinuation";
 import { BlockedCard } from "./components/Cards/BlockedCard";
@@ -1119,7 +1119,9 @@ function historyErrorCopy(
     case "busy":
       return "Loading past conversations is busy right now. Try again in a moment.";
     case "transcript_missing":
-      return `Can't find the conversation record. ${agentLabel(agent)} may have deleted it or moved it.`;
+      return CHAT_CAPABILITIES[agent].appRecord
+        ? "Can't find this chat's record. It may have been deleted or moved."
+        : `Can't find the conversation record. ${agentLabel(agent)} may have deleted it or moved it.`;
     case "tail_budget":
       return "Older conversations can't be shown because the record is too large.";
     case "unavailable":
@@ -8485,7 +8487,7 @@ export function App({
       return tf("chat.agent.send.text_only", words);
     const account = accounts[agent];
     if (account.status?.state !== "ready" || account.status.login_pending)
-      return accountNotifyMessage(agent, account) ?? tf("chat.agent.send.account_required", words);
+      return accountFileMessage(agent, account) ?? tf("chat.agent.send.account_required", words);
     const pick =
       mintedRef.current.has(key) || agentDrafts.choices.has(key)
         ? agentDrafts.pick(key, agent).model
@@ -15357,6 +15359,7 @@ export function App({
     const skillSource =
       !switchingTo &&
       inventoryApi?.skills &&
+      capabilities.skillsBeforeStart &&
       (capabilities.skills === "text" || !selectedView?.info?.commands.length) &&
       (!project ||
         (project.status === "chosen" && draftProjectMatches(codeFolders, project.folder)))

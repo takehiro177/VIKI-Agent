@@ -16,6 +16,7 @@ MAX_CHOICES = 256
 MAX_OVER = 4096
 
 _STATES = {"completed": "done", "failed": "failed"}
+_OWN = ("tool", "input", "agent")  # what an agent's own record of a call settles
 
 
 def obj(value: object) -> Object:
@@ -53,21 +54,41 @@ def standard(update: Object) -> Iterator[Signal]:
 
 class Calls:
     """The tool calls of one process, filled in frame by frame. An agent can tell of one step in
-    more than one way: what comes after its end says nothing new."""
+    more than one way. Where its own record (`Call.sure`) says what runs, no other frame words it
+    anew. After a call's end only one thing is new: that it ran, when it had seemed to fail."""
 
     def __init__(self) -> None:
         self._open: dict[str, Call] = {}
-        self._over: dict[str, None] = {}  # oldest first
+        self._over: dict[str, Call] = {}  # oldest first
 
     def update(self, call_id: str, **known: Any) -> Called | None:
-        if not call_id or call_id in self._over:
+        if not call_id:
             return None
-        call = replace(self._open.get(call_id) or Call(id=call_id), **known)
+        call, sure = self._open.get(call_id), known.get("sure", False)
+        if call is None and not sure and (over := self._over.get(call_id)) is not None:
+            late = Call(
+                id=call_id, state=known.get("state", "open"), exit_code=known.get("exit_code")
+            )
+            if over.ran or not late.ran:
+                return None
+            call, known = over, {"state": "done", "exit_code": late.exit_code}
+        call = call or Call(id=call_id)
+        if call.sure:
+            own = {name: known.pop(name) for name in _OWN if name in known}
+            if sure and any(getattr(call, name) != value for name, value in own.items()):
+                known["shared"] = True
+        call = replace(call, **known)
+        self._over.pop(call_id, None)
         if call.state == "open":
             self._open[call_id] = call
         else:
             self._open.pop(call_id, None)
-            self._over[call_id] = None
+            # One that seems to have failed is kept whole: it can turn out to have run.
+            self._over[call_id] = (
+                Call(id=call_id, state=call.state, exit_code=call.exit_code)
+                if call.ran
+                else replace(call, output="", change="")
+            )
             if len(self._over) > MAX_OVER:
                 del self._over[next(iter(self._over))]
         return Called(call)

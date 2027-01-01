@@ -7,17 +7,24 @@ see whether one opens, and never sends a message in it.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from viki_agent import osfs, winproc
-from viki_agent.drivers.account import AccountStatus, AccountUsage
+from viki_agent import winproc
+from viki_agent.drivers.account import AccountHeldUp, AccountStatus, AccountUsage
 from viki_agent.drivers.acp import updates
 from viki_agent.drivers.acp.dialect import AUTH_REQUIRED, Dialect, Launch
-from viki_agent.drivers.acp.driver import START_TIMEOUT_S, environment, hello, version_of
+from viki_agent.drivers.acp.driver import (
+    MSG_SILENT,
+    START_TIMEOUT_S,
+    environment,
+    hello,
+    version_of,
+)
 from viki_agent.drivers.kit import home as homes
 from viki_agent.drivers.kit.hook import hook_argv
 from viki_agent.drivers.kit.rpc import Object, Rpc, RpcError
@@ -25,6 +32,8 @@ from viki_agent.events import CodexModelOption
 
 LOGIN_TIMEOUT_S = 600.0
 MAX_MODELS = 64
+
+log = logging.getLogger(__name__)
 
 _Program = tuple[Path, str]
 
@@ -58,7 +67,9 @@ class AcpAccount:
                 guidance="",
             )
         )
-        self._files = self._dialect.settings_files(hook_argv(self._dialect.hook_answer("no")))
+        # The same as a chat's: they share the folder.
+        silent = self._dialect.hook_answer("no", MSG_SILENT)
+        self._files = self._dialect.settings_files(hook_argv(silent))
         self.known: AccountStatus | None = None
         self._probe: asyncio.Task[AccountStatus] | None = None
         self._login: asyncio.Task[None] | None = None
@@ -66,7 +77,7 @@ class AcpAccount:
         self._closed = False
         # Told of the program and the version that are ready for a chat.
         self.on_ready: Callable[[Path, str], None] = lambda program, version: None
-        self._session = ""  # the chat that the running check opened
+        self._opened: Path | None = None  # the notes of the chat that the running check opened
         # The models as they were read, with what they were read from.
         self._models: list[CodexModelOption] = []
         self._read: tuple[_Program, tuple[str, ...]] | None = None
@@ -87,16 +98,17 @@ class AcpAccount:
         rpc = Rpc(on_notification=lambda method, params: None)
         status = AccountStatus("unavailable")
         exe: Path | None = None
-        self._session = ""
         try:
             async with asyncio.timeout(START_TIMEOUT_S):
                 exe = await asyncio.to_thread(self._find_cli)
                 status = AccountStatus("missing") if exe is None else await self._ask(exe, rpc)
-        except RpcError, OSError, TimeoutError, homes.StrangerError:
+        except homes.StrangerError as exc:
+            status = AccountHeldUp(reason="settings", config_path=str(exc.path))
+        except RpcError, OSError, TimeoutError:
             pass
         finally:
             await rpc.close()
-            await asyncio.to_thread(self._clear, self._session)
+            await asyncio.to_thread(self._clear)
         known = status.state in ("ready", "signed_out") and not self._closed
         self.known = status if known else None
         if known and status.state == "ready" and exe is not None and status.version:
@@ -106,24 +118,32 @@ class AcpAccount:
     async def _prepare(self) -> dict[str, str]:
         """An empty folder and the environment to start the program in it."""
 
-        def prepare() -> Path | None:
+        def prepare() -> None:
             self._home.prepare(self._files)
             self._empty.mkdir(exist_ok=True)
-            return homes.brought((self._empty,), self._agent.runs_from_projects)
+            runs = homes.brought((self._empty,), self._agent.runs_from_projects)
+            if runs is not None:
+                raise homes.StrangerError(runs)
 
-        if await asyncio.to_thread(prepare) is not None:
-            raise OSError("a file above the data folder would run")
+        await asyncio.to_thread(prepare)
         return {
             **environment(self._agent, dict(os.environ), self._empty),
             **self._dialect.environment(),
         }
 
-    def _clear(self, session: str = "") -> None:
+    def _clear(self) -> None:
         """Take away what a check leaves: its empty folder, and the chat that it opened there."""
-        opened = self._dialect.workspace(session) if session else None
-        for folder in (self._empty, opened):
-            if folder and folder.is_dir() and not folder.is_symlink() and not folder.is_junction():
-                osfs.remove_tree(folder)
+        opened, self._opened = self._opened, None
+        for folder in filter(None, (self._empty, opened)):
+            try:
+                self._home.remove(folder)
+            except OSError as exc:
+                log.warning("a check's folder stays (%s)", type(exc).__name__)
+
+    def _noted(self) -> set[str]:
+        """The chats that have a folder for their notes."""
+        one = self._dialect.workspace("one")
+        return {path.name for path in one.parent.glob("*")} if one is not None else set()
 
     async def _ask(self, exe: Path, rpc: Rpc) -> AccountStatus:
         env = await self._prepare()
@@ -134,6 +154,7 @@ class AcpAccount:
         if number is None or number < self._agent.oldest:
             return AccountStatus("outdated")
         version = ".".join(map(str, number))
+        before = await asyncio.to_thread(self._noted)
         try:
             session = await rpc.call(
                 "session/new",
@@ -144,7 +165,9 @@ class AcpAccount:
             if exc.code != AUTH_REQUIRED:
                 raise
             return AccountStatus("signed_out", version=version)
-        self._session = updates.text(session.get("sessionId"))
+        opened = self._dialect.workspace(updates.text(session.get("sessionId")))
+        if opened is not None and opened.name not in before:
+            self._opened = opened
         models = await self._list(rpc, session, (exe, version))
         return AccountStatus("ready", [*models], version=version)
 

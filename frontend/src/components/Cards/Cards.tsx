@@ -547,6 +547,7 @@ export function QuestionCard({
     approval?.refusal === "capacity";
   const note = noteFor(approval, answerState, provider);
   const needsText = questions.some((question) => question.options.length === 0);
+  const hasChoices = questions.some((question) => question.options.length > 0);
   const allPicked = questions.every((question) => (picked.get(question.question)?.size ?? 0) > 0);
   // Display only: the answer still carries each question and label exactly as it was asked.
   const hidden = questions.some((question) =>
@@ -618,19 +619,20 @@ export function QuestionCard({
     });
   }
 
+  function pickedLabels(question: (typeof questions)[number]): string {
+    const selection = picked.get(question.question) ?? NO_SELECTION;
+    return question.options
+      .filter((_, index) => selection.has(index))
+      .map((option) => option.label)
+      .join(", ");
+  }
+
   /** Sent only once every question has a pick: the wire carries one response for the whole ask,
    * and a partial map would tell the model the user settled things they were never shown. */
   function submit(): void {
     if (answered || answerLatch.current || !allPicked) return;
     const answers = Object.fromEntries(
-      questions.map((question) => {
-        const selection = picked.get(question.question) ?? NO_SELECTION;
-        const labels = question.options
-          .filter((_, index) => selection.has(index))
-          .map((option) => option.label)
-          .join(", ");
-        return [question.question, labels];
-      }),
+      questions.map((question) => [question.question, pickedLabels(question)]),
     );
     void answerOnce(answers, "");
   }
@@ -638,7 +640,13 @@ export function QuestionCard({
   function sendOther(): void {
     const text = otherText.trim();
     if (!text) return;
-    void answerOnce({}, text);
+    // A card with a free-text question has no Submit, so its picks go with the words.
+    const picks = needsText
+      ? questions
+          .filter((question) => picked.has(question.question))
+          .map((question) => `${question.header || question.question}: ${pickedLabels(question)}`)
+      : [];
+    void answerOnce({}, [...picks, text].join("\n"));
   }
 
   return (
@@ -659,9 +667,11 @@ export function QuestionCard({
       </div>
       {!recorded && (
         <p className="card-progress" aria-live="polite">
-          {needsText
-            ? "Use Other to answer in your own words."
-            : `Questions selected: ${picked.size} of ${questions.length}.`}
+          {!needsText
+            ? `Questions selected: ${picked.size} of ${questions.length}.`
+            : hasChoices
+              ? "Choose, then select Other to add your own words."
+              : "Use Other to answer in your own words."}
         </p>
       )}
       {questions.map((question, index) => (

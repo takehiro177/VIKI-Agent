@@ -56,7 +56,7 @@ export function AgentAccountCard({
 }) {
   const state = account.status?.state;
   const pending = account.status?.login_pending;
-  const notify = account.status?.reason === "notify";
+  const file = account.status?.reason !== undefined;
   const status = pending
     ? t("chat.agent.account.pending")
     : state
@@ -105,14 +105,14 @@ export function AgentAccountCard({
       }
     >
       <p className="provider-profile">{t(`chat.agent.account.about.${agent}`)}</p>
-      {Boolean(pending || account.error || needsCli(account) || notify) && (
+      {Boolean(pending || account.error || needsCli(account) || file) && (
         <p>
           <AccountMessage agent={agent} account={account} />
         </p>
       )}
       <div className="settings-actions">
         <AccountLoginButton agent={agent} account={account} />
-        {state !== "ready" && !pending && !notify && (
+        {state !== "ready" && !pending && !file && (
           <button
             type="button"
             className="btn txt sm"

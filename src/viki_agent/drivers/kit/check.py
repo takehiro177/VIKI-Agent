@@ -18,7 +18,7 @@ from viki_agent.api_json import unique_object
 from viki_agent.drivers.base import StartError
 from viki_agent.drivers.kit.home import write
 
-REVISION = 1  # Raise when the trial changes: each version is then tried again.
+REVISION = 2  # Raise when the trial changes: each version is then tried again.
 SEEN = 0  # In place of a revision: it happened in a real chat, which no trial takes back.
 MAX_BYTES = 128 * 1024
 _STORE_ERRORS = (OSError, ValueError, TypeError, RecursionError, protection.ProtectionError)
@@ -91,6 +91,7 @@ class VersionChecks:
         self._running: dict[str, asyncio.Task[CheckResult]] = {}
         self._lock = threading.Lock()
         self._failed: dict[str, str] = {}
+        self._withdrawn: dict[tuple[Path, str], str] = {}
         self._blocked = ""
         self._early: dict[tuple[Path, str], asyncio.Task[None]] = {}
 
@@ -193,14 +194,22 @@ class VersionChecks:
     def distrust(self, cli: Path, version: str, tool: str) -> None:
         """This version ran `tool` without asking."""
         result = CheckResult("failed", "A tool ran without VIKI Agent's permission.")
+        why = f"Version {version} ran a tool without permission."
         try:
-            self._stored(_key(cli, version), version, result, seen=True)
+            key = _key(cli, version)
+            self._stored(key, version, result, seen=True)
+            why = self._failed[key]
         except _STORE_ERRORS:
             # Never let a disk error interrupt the driver's stop or revive a pass.
-            self._blocked = (
-                f"Version {version} ran a tool without permission. VIKI Agent couldn't save "
-                "that failure. Check access to the app's data folder."
-            )
+            why += " VIKI Agent couldn't save that failure. Check access to the app's data folder."
+            self._blocked = why
+            with suppress(OSError):
+                self._path.unlink(missing_ok=True)  # it still says that this version passed
+        self._withdrawn[cli, version] = why
+
+    def withdrawn(self, cli: Path, version: str) -> str | None:
+        """Why a version that a running chat was let in with must not go on. Reads no disk."""
+        return self._withdrawn.get((cli, version))
 
     async def close(self) -> None:
         self._blocked = "VIKI Agent is closing."

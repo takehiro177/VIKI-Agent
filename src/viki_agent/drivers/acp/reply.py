@@ -43,9 +43,21 @@ def _preview(text: str) -> str:
 
 @dataclass
 class _Block:
-    id: str
     message: str = ""
-    text: str = ""
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    size: int = 0
+    _pieces: list[str] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        return "".join(self._pieces)
+
+    def take(self, text: str) -> tuple[str, str]:
+        """Add as much of `text` as a block holds. Returns that and the rest."""
+        taken, rest = text[: MAX_TEXT - self.size], text[MAX_TEXT - self.size :]
+        self._pieces.append(taken)
+        self.size += len(taken)
+        return taken, rest
 
 
 @dataclass(eq=False)
@@ -56,6 +68,7 @@ class Reply:
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     stopping: bool = False
     steering: bool = False  # a message that joins it is on its way
+    early: bool = False  # the agent has begun to work by itself while the message is prepared
     stop: asyncio.Task[None] | None = None
     failure: Error | None = None
     over: Ended | None = None  # the agent's word for its end
@@ -69,26 +82,37 @@ class Reply:
         self._end_thought()
         if self._said is not None and piece.message != self._said.message:
             self._end_said()
-        if self._said is None:
-            self._said = _Block(str(uuid.uuid4()), piece.message)
-        text = piece.text[: MAX_TEXT - len(self._said.text)]
-        if text:
-            self._said.text += text
-            self.emit(TextDelta(block_id=self._said.id, text=text))
+        rest = piece.text
+        while rest:
+            block = self._said = self._said or _Block(piece.message)
+            text, rest = block.take(rest)
+            self.emit(TextDelta(block_id=block.id, text=text))
+            if block.size >= MAX_TEXT:
+                self._end_said()  # what follows goes on in the next one
 
     def thought(self, text: str) -> None:
         self._end_said()
-        if self._thought is None:
-            self._thought = _Block(str(uuid.uuid4()))
-        text = text[: MAX_TEXT - len(self._thought.text)]
-        if text:
-            self._thought.text += text
-            self.emit(ThinkingDelta(block_id=self._thought.id, text=text))
+        while text:
+            block = self._thought = self._thought or _Block()
+            taken, text = block.take(text)
+            self.emit(ThinkingDelta(block_id=block.id, text=taken))
+            if block.size >= MAX_TEXT:
+                self._end_thought()
+
+    def keep(self, note: Callable[[Event], None]) -> None:
+        """Put on record what is said so far: a message is about to join, and comes after it. The
+        same block is on record again when it ends."""
+        if (said := self._said) is not None:
+            note(TextDone(block_id=said.id, text=said.text))
+        if (thought := self._thought) is not None:
+            note(ThinkingDone(block_id=thought.id, text=thought.text, duration_ms=None))
 
     def called(self, call: Call, step: Step, why: str | None) -> None:
         """A call as it is known now. `why` says in a few words that it was not allowed."""
         if call.id in self._ended:
-            return
+            if call.state != "open":
+                return
+            self._ended.discard(call.id)  # the agent gives the same id to another call
         if call.id not in self._steps:
             if not step.label:
                 return  # a call nobody can name

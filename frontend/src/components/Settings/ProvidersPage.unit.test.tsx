@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CheckResult } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
@@ -600,4 +600,37 @@ test("without the API there is no Update all card", () => {
     <ProvidersPage store={fakeStore(vi.fn())} snapshot={snapshotFixture()} onOpenUrl={() => {}} />,
   );
   expect(screen.queryByRole("region", { name: "Update agents" })).toBeNull();
+});
+
+test("Copilot kept from running by a file names it and offers no setup guide", () => {
+  render(
+    <ProvidersPage
+      store={fakeStore(vi.fn())}
+      snapshot={snapshotFixture()}
+      onOpenUrl={vi.fn()}
+      accounts={{
+        copilot: {
+          status: {
+            state: "unavailable",
+            models: [],
+            login_pending: false,
+            reason: "settings",
+            config_path: "/data/copilot/other.json",
+          },
+          busy: false,
+          error: null,
+          signIn: vi.fn(),
+          cancel: vi.fn(),
+          check: vi.fn(),
+        },
+      }}
+    />,
+  );
+  const card = within(screen.getByRole("region", { name: "GitHub Copilot" }));
+  expect(
+    card.getByText(
+      "GitHub Copilot would use /data/copilot/other.json, which VIKI Agent did not write. Move that file away, then check GitHub Copilot again.",
+    ),
+  ).toBeTruthy();
+  expect(card.queryByRole("button", { name: "GitHub Copilot CLI setup" })).toBeNull();
 });

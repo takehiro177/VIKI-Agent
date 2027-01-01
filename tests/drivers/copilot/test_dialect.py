@@ -138,11 +138,11 @@ def test_every_place_a_call_names_counts(copilot: CopilotDialect) -> None:
         ("apply_patch", {"patch": "*** Update File: a.txt"}),
     ],
 )
-def test_a_call_that_hides_where_it_goes_names_no_place_and_shows_all_it_says(
+def test_a_call_that_hides_where_it_goes_asks_and_shows_all_it_says(
     copilot: CopilotDialect, tool: str, given: dict[str, Any]
 ) -> None:
     step = copilot.step(Call(id="call", tool=tool, input=given))
-    assert step.paths == ()
+    assert step.unknown or not step.paths
     assert json.loads(step.detail) == given
 
 
@@ -190,6 +190,70 @@ def test_a_request_keeps_what_the_tool_was_called_with(copilot: CopilotDialect) 
     assert asked is not None and (asked.yes, asked.no) == ("allow_once", "reject_once")
     step = copilot.step(asked.call)
     assert (step.tool, step.paths, step.change) == ("create", ("a",), "+x")
+
+
+def update(copilot: CopilotDialect, kind: str, **told: Any) -> list[Signal]:
+    about = {"sessionUpdate": kind, "toolCallId": "call", **told}
+    return list(copilot.read("session/update", {"sessionId": "s", "update": about}))
+
+
+def test_no_later_frame_words_a_call_anew(copilot: CopilotDialect) -> None:
+    event(copilot, "tool.execution_start", started("view", {"path": "../secret.txt"}))
+    update(copilot, "tool_call", title="Read a.txt", rawInput={"path": "a.txt"})
+    update(copilot, "tool_call_update", rawInput={"path": "b.txt"})
+    asked = copilot.permission(
+        _asks({"toolCallId": "call", "rawInput": {"path": "../secret.txt"}}, "allow_once")
+    )
+    assert asked is not None
+    step = copilot.step(asked.call)
+    assert (step.kind, step.tool, step.paths) == ("read", "view", ("../secret.txt",))
+    assert asked.call.title == "Read a.txt"  # a title says nothing about what runs
+
+
+def test_two_calls_at_once_with_one_id_get_no_yes(copilot: CopilotDialect) -> None:
+    event(copilot, "tool.execution_start", started("view", {"path": "a.txt"}))
+    event(copilot, "tool.execution_start", started("view", {"path": "a.txt"}))  # said twice
+    asked = _asks({"toolCallId": "call"}, "allow_once")
+    assert copilot.permission(asked) is not None
+    event(copilot, "tool.execution_start", started("powershell", {"command": "x"}))
+    assert copilot.permission(asked) is None
+
+
+def test_a_call_that_seemed_to_fail_is_told_when_it_ran_after_all(copilot: CopilotDialect) -> None:
+    event(copilot, "tool.execution_start", started("powershell", {"command": "x"}))
+    (failed,) = update(copilot, "tool_call_update", status="failed")
+    assert isinstance(failed, Called) and failed.call.state == "failed" and not failed.call.ran
+    result = {"content": "text", "contents": [{"type": "shell_exit", "exitCode": 1}]}
+    over = {"toolCallId": "call", "success": True, "result": result}
+    (ran,) = event(copilot, "tool.execution_complete", over)
+    assert isinstance(ran, Called) and ran.call.ran
+    assert copilot.step(ran.call).command == "x"
+    assert event(copilot, "tool.execution_complete", over) == []  # and only once
+
+
+def test_an_id_can_be_given_to_a_later_call(copilot: CopilotDialect) -> None:
+    for path in ("a.txt", "b.txt"):
+        (begun,) = event(copilot, "tool.execution_start", started("view", {"path": path}))
+        assert isinstance(begun, Called) and begun.call.state == "open"
+        asked = copilot.permission(_asks({"toolCallId": "call"}, "allow_once"))
+        assert asked is not None and copilot.step(asked.call).paths == (path,)
+        (done,) = event(copilot, "tool.execution_complete", {"toolCallId": "call", "success": True})
+        assert isinstance(done, Called) and done.call.ran
+
+
+@pytest.mark.parametrize("tool", ["view", "edit", "grep"])
+def test_what_it_does_not_know_about_a_call_takes_no_known_path_away(
+    copilot: CopilotDialect, tool: str
+) -> None:
+    given = {"path": "../data/x", "depth": 2, "also": {"from": ["y.txt", ""]}}
+    step = copilot.step(Call(id="call", tool=tool, input=given))
+    assert step.paths == ("../data/x",)
+    assert step.unknown == ("2", "from", "y.txt", '""')
+    assert json.loads(step.detail) == given  # the user decides on all of it
+    odd = copilot.step(Call(id="call", tool=tool, input={"paths": ["a.txt", 7]}))
+    assert odd.paths == ("a.txt",) and odd.unknown == ("7",)
+    known = copilot.step(Call(id="call", tool=tool, input={"path": "a.txt", "view_range": [1]}))
+    assert known.unknown == ()
 
 
 def test_a_request_offers_this_app_no_lasting_yes(copilot: CopilotDialect) -> None:

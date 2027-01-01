@@ -145,8 +145,9 @@ the same short identifier throughout. The roster is part of the build.
    A `missing` page is empty for a new chat, but the window warns that it cannot find
    the record when it expects a transcript.
 3. Add an `AgentRow` to `CHAT_CAPABILITIES` in `state/chatAgents.ts`. Match the server's
-   defaults, modes and reach. Add the account hook to `accounts` in `App.tsx`, error wording to
-   `ERROR_COPY` in `components/Cards/ErrorCard.tsx` and setup help to `MCP_GUIDES` in
+   defaults, modes and reach. Set `listsServers`, `skillsBeforeStart` and `appRecord` to what the
+   agent does. Add the account hook to `accounts` in `App.tsx`, error wording to `ERROR_COPY` in
+   `components/Cards/ErrorCard.tsx` and setup help to `MCP_GUIDES` in
    `components/Mcp/McpSetup.tsx`. Add the agent's names and prompts in `i18n/chatAgents.ts`.
    Register a local logo in `components/AgentMark/agentIcons.ts` or use the letter tile.
    In `i18n/settings.ts`, add `settings.value.chat_default_agent.<id>` and

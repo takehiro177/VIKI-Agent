@@ -143,3 +143,41 @@ async def test_no_answer_never_tells_the_agent_to_decide() -> None:
 )
 async def test_a_form_that_no_card_can_show_is_none(params: dict[str, Any]) -> None:
     assert form(params) is None
+
+
+def several(*labels: str) -> dict[str, Any]:
+    return asked("x", x={"type": "array", "items": {"enum": list(labels)}})
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        ("A", "B", "A, B"),
+        ("Red, dark", "Red", "dark"),
+        # No label is made of the others, yet "a, b, c" still reads two ways.
+        ("a, b", "c", "a", "b, c"),
+    ],
+)
+async def test_several_choices_that_join_two_ways_are_asked_in_plain_text(
+    labels: tuple[str, ...],
+) -> None:
+    assert form(several(*labels)) is None
+    # One choice of the same labels goes back as it is.
+    one = await shown(asked("x", x={"type": "string", "enum": list(labels)}))
+    assert picks(one, labels[-1]) == accept(x=labels[-1])
+
+
+@pytest.mark.parametrize(
+    ("labels", "picked", "values"),
+    [
+        (("Red, dark", "Red", "Blue"), "Red, Red, dark", ["Red", "Red, dark"]),
+        (("Yes, now", "No, later"), "Yes, now, No, later", ["Yes, now", "No, later"]),
+        # The longest label that fits first is not the one that was picked.
+        (("a", "a, b", "b, c"), "a, b, c", ["a", "b, c"]),
+    ],
+)
+async def test_labels_with_commas_that_join_one_way_are_read(
+    labels: tuple[str, ...], picked: str, values: list[str]
+) -> None:
+    card = await shown(several(*labels))
+    assert picks(card, picked) == accept(x=values)

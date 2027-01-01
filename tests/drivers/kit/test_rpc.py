@@ -253,6 +253,31 @@ async def test_a_program_starts_once_and_a_missing_one_says_so(line: Line) -> No
     assert rpc.active and rpc.pid
 
 
+async def test_a_program_that_stops_reading_holds_nobody_up(
+    line: Line, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rpc_module, "WRITE_TIMEOUT_S", 0.2)
+    rpc = await line.start(("read", 0), deaf=True)
+    await rpc.notify("go", {})
+    await until(lambda: bool(line.heard))
+    big = {"x": "y" * (8 * 1024 * 1024)}
+    async with asyncio.timeout(HANG_GUARD_S):
+        both = await asyncio.gather(
+            rpc.ask("big", big, lambda answer: None), rpc.notify("next", {}), return_exceptions=True
+        )
+    assert [error.reason for error in both if isinstance(error, RpcError)] == ["closed", "closed"]
+    await until(line.gone.is_set)  # half a frame is on its way, so nothing can follow it
+    assert line.exits == 1 and not rpc.active
+
+
+def test_text_is_sent_as_it_is_and_not_as_escapes() -> None:
+    assert len(rpc_module.encoded({"x": "\N{SLIGHTLY SMILING FACE}" * 1000})) < 4_100
+    assert json.loads(rpc_module.encoded({"x": "a\ud800b"})) == {"jsonrpc": "2.0", "x": "a?b"}
+    lines = "one\ntwo\r\N{LINE SEPARATOR}three\N{PARAGRAPH SEPARATOR}"  # one frame to any reader
+    frame_ = rpc_module.encoded({"x": lines}).decode()
+    assert len(frame_.splitlines()) == 1 and json.loads(frame_)["x"] == lines
+
+
 async def test_what_cannot_be_written_is_refused_and_the_process_goes_on(line: Line) -> None:
     rpc = await line.start(("read", 0), ("answer", {"result": {}}))
     for params in ({"x": float("nan")}, {"x": object()}, {"x": "y" * rpc_module.MAX_FRAME}):

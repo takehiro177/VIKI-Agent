@@ -4,7 +4,12 @@ import type { NativeAssetsApi } from "../../clients/profiles/nativeAssetsApi";
 import { Icon } from "../Icon/Icon";
 import { InventoryCapabilities } from "./InventoryCapabilities";
 import { NativeCapabilities } from "./NativeCapabilities";
-import { type InventoryChat, STATUS_WORDS, useChatInventory } from "./useChatInventory";
+import {
+  type InventoryChat,
+  listingChats,
+  STATUS_WORDS,
+  useChatInventory,
+} from "./useChatInventory";
 import "./CapabilitiesView.css";
 
 const TABS = ["Skills", "Subagents", "Tools", "Plugins"] as const;
@@ -32,8 +37,9 @@ export function CapabilitiesView(props: CapabilitiesViewProps) {
   const [tab, setTab] = useState<Tab>("Skills");
   const [skillSource, setSkillSource] = useState<"catalog" | "live" | null>(null);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const chats = listingChats(props.chats);
   // Arrow navigation crosses Subagents. Keep the chat observation for the whole page.
-  const observation = useChatInventory(props.inventoryApi, props.chats, props.preferredChatId);
+  const observation = useChatInventory(props.inventoryApi, chats, props.preferredChatId);
   const { chat, current } = observation;
   const liveSkills = skillSource ? skillSource === "live" : chat !== undefined;
   const catalog = !liveSkills || !props.inventoryApi;
@@ -146,7 +152,7 @@ export function CapabilitiesView(props: CapabilitiesViewProps) {
         ) : props.inventoryApi ? (
           <InventoryCapabilities
             observation={observation}
-            chats={props.chats}
+            chats={chats}
             category={tab === "Tools" ? "tools" : tab === "Plugins" ? "plugins" : "skills"}
           />
         ) : tab !== "Skills" ? (

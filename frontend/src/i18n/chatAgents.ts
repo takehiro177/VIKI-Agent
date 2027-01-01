@@ -61,6 +61,8 @@ export const catalog = defineCatalog({
     "chat.agent.account.unavailable": "Unavailable",
     "chat.agent.account.notify":
       "{agent} can't start: its settings file in VIKI Agent's data folder names a program to run after each turn. Remove the notify line from {path}, then try again.",
+    "chat.agent.account.settings":
+      "{agent} would use {path}, which VIKI Agent did not write. Move that file away, then check {agent} again.",
     "chat.agent.account.browser":
       "Use your browser to finish signing in. VIKI Agent is checking for completion.",
     "chat.agent.account.error.check":

@@ -50,28 +50,71 @@ def test_a_changed_setting_is_put_right_and_told(home: PrivateHome, change: str)
     assert home.restore(FILES) is False
 
 
-def test_another_hook_in_the_folder_stops_the_start(home: PrivateHome) -> None:
+@pytest.mark.parametrize("name", ["other.json", "APP.json"])
+def test_another_hook_in_the_folder_stops_a_start_and_a_message(
+    home: PrivateHome, name: str
+) -> None:
     home.prepare(FILES)
-    other = home.path / "hooks" / "other.json"
+    other = home.path / "hooks" / name
+    if other.exists():
+        pytest.skip("This disk knows no difference between these names.")
     other.write_text("{}", encoding="utf-8")
-    with pytest.raises(StrangerError) as found:
-        home.prepare(FILES)
-    assert found.value.path == other
+    for check in (home.prepare, home.restore):
+        with pytest.raises(StrangerError) as found:
+            check(FILES)
+        assert found.value.path == other
+
+
+def lead(link: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def test_a_link_in_the_folder_is_never_written_through(home: PrivateHome, tmp_path: Path) -> None:
     home.prepare({})
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    if sys.platform == "win32":
-        import _winapi
-
-        _winapi.CreateJunction(str(elsewhere), str(home.path / "hooks"))
-    else:
-        (home.path / "hooks").symlink_to(elsewhere, target_is_directory=True)
+    lead(home.path / "hooks", elsewhere)
     with pytest.raises(OSError, match="a link"):
         write(home.path, FILES)
     assert list(elsewhere.iterdir()) == []
+
+
+def test_a_link_in_place_of_the_folder_gets_nothing_and_loses_nothing(
+    home: PrivateHome, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "chats" / "one").mkdir(parents=True)
+    home.prepare(FILES)
+    home.path.rename(tmp_path / "before")
+    lead(home.path, elsewhere)
+    for act in (
+        lambda: home.prepare(FILES),
+        lambda: home.restore(FILES),
+        lambda: home.remove(home.path / "chats" / "one"),
+    ):
+        with pytest.raises(OSError, match="not private"):
+            act()
+    assert [path.name for path in elsewhere.iterdir()] == ["chats"]
+    assert (elsewhere / "chats" / "one").is_dir()
+
+
+def test_only_a_folder_of_its_own_is_removed(home: PrivateHome, tmp_path: Path) -> None:
+    home.prepare(FILES)
+    one, elsewhere = home.path / "chats" / "one", tmp_path / "elsewhere"
+    (one / "notes").mkdir(parents=True)
+    (elsewhere / "two").mkdir(parents=True)
+    lead(home.path / "linked", elsewhere)
+    for folder in (one, home.path / "linked" / "two", home.path / "linked", home.path / "gone"):
+        home.remove(folder)
+    for folder in (home.path, home.data, elsewhere):
+        with pytest.raises(ValueError):
+            home.remove(folder)
+    assert not one.exists() and (elsewhere / "two").is_dir() and _read(home) == FILES
 
 
 def test_a_data_folder_that_is_not_private_gets_nothing(
