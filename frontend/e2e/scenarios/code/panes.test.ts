@@ -43,7 +43,8 @@ let browser: Browser | undefined;
 beforeAll(async () => {
   server = await startServer({ fixture: FIXTURE });
   await persistSessionLimit();
-  browser = await launchEdge();
+  // With scrollbars, as on screen: step 9's tabs only move when one takes room under them.
+  browser = await launchEdge([], ["--hide-scrollbars"]);
 }, 60_000);
 
 afterAll(async () => {
@@ -356,6 +357,23 @@ test("tabs and the panes", async () => {
   ).toBe(1);
   await page.keyboard.press("Escape");
   await waitForCount(page, ".toast", 0, 15_000);
+
+  // 9. The focused pane's tabs now overflow its header. The strip's scrollbar may not push them
+  // up into the 2px line along the header's top edge: they stand where tabs without one stand.
+  const crowded = await page.evaluate(() => {
+    const header = document.querySelector("section.pane[data-focused] > .conversation-header");
+    const strip = header?.querySelector<HTMLElement>(".session-tabs");
+    const shown = strip?.querySelector('[aria-selected="true"]')?.closest(".session-tab");
+    if (!header || !strip || !shown) throw new Error("the focused pane has no tab strip");
+    const tabBox = shown.getBoundingClientRect();
+    return {
+      overflows: strip.scrollWidth > strip.clientWidth,
+      top: tabBox.top - header.getBoundingClientRect().top,
+      centred: (header.clientHeight - tabBox.height) / 2,
+    };
+  });
+  expect(crowded.overflows).toBe(true);
+  expect(crowded.top).toBeCloseTo(crowded.centred, 0);
 
   await page.close();
 }, 120_000);

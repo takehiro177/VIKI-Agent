@@ -649,6 +649,33 @@ html[data-motion="reduce"] .thought--running .tool-icon {
   padding: 0;
 }
 
+/* The header's height is fixed, so a full-size scrollbar lifted a crowded strip's tabs onto the
+   focused pane's 2px line on the header's top edge. Here the scrollbar is 4px and its room is
+   kept whether or not the tabs overflow. 6px above the tabs matches the 2px gap and 4px bar below
+   them, so they sit in one place, clear of the line. A Bot chat's header grows with its content
+   (BotsView.css), so it keeps no room. Forced colours keep the system's own bar. */
+@media (forced-colors: none) {
+  @supports selector(::-webkit-scrollbar) {
+    .conversation-header .session-tabs {
+      /* base.css's ::-webkit-scrollbar rules apply only while this is auto. */
+      scrollbar-width: auto;
+    }
+
+    .conversation-header .session-tabs::-webkit-scrollbar {
+      height: 4px;
+    }
+
+    .conversation-header .session-tabs::-webkit-scrollbar-thumb {
+      border: 0;
+    }
+
+    .conversation-header:not(:has(> .bot-chat-bar)) .session-tabs {
+      padding: 6px 0 2px;
+      overflow-x: scroll;
+    }
+  }
+}
+
 .md {
   margin-top: 12px;
   font-size: 15px;

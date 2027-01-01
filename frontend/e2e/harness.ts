@@ -14,13 +14,20 @@ export const TEST_TOKEN = "e2e-test-token-not-a-secret";
  * Tries the `msedge` channel first, then falls back to `chrome` for hosts with no Edge (Linux,
  * some macOS images). The browser is watched (`watchBrowser`): under `vitest.e2e.config.ts`, a
  * failed test leaves a screenshot and the page logs of its open pages.
+ *
+ * Headless hides scrollbars unless a test drops that default with `ignoreDefaultArgs`: one that
+ * checks layout a user's scrollbar takes room from passes `--hide-scrollbars`.
  */
-export async function launchEdge(args: string[] = []): Promise<Browser> {
+export async function launchEdge(
+  args: string[] = [],
+  ignoreDefaultArgs: string[] = [],
+): Promise<Browser> {
+  const options = { headless: true, args, ignoreDefaultArgs };
   try {
-    return watchBrowser(await chromium.launch({ channel: "msedge", headless: true, args }));
+    return watchBrowser(await chromium.launch({ channel: "msedge", ...options }));
   } catch (edgeError) {
     try {
-      return watchBrowser(await chromium.launch({ channel: "chrome", headless: true, args }));
+      return watchBrowser(await chromium.launch({ channel: "chrome", ...options }));
     } catch (chromeError) {
       throw new Error(
         `neither the msedge nor the chrome channel could be launched: ${String(edgeError)}; ${String(chromeError)}`,
