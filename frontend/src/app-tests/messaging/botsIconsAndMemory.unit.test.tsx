@@ -874,7 +874,8 @@ test("Bot settings offers a Bot's role only to agents that take Bots", async () 
     startLogin: vi.fn(),
     cancelLogin: vi.fn(),
   };
-  const { profiles, shell } = setup({ accountApis: { codex: account, copilot: account } });
+  const { profiles, launch, shell } = setup({ accountApis: { codex: account, copilot: account } });
+  launch.capabilities = vi.fn(() => new Promise<never>(() => {}));
   shell.data.capabilities.features = { codex: true, copilot: true };
   profiles.get = vi.fn().mockResolvedValue({
     profile_id: PROFILE,
