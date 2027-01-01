@@ -187,6 +187,7 @@ class CodexAccount:
         await rpc.open()
         if self._last_read and self._last_read[1] != rpc.version:
             self._last_read = self.known = None
+        rpc.listen(self._notification)
         ready, mode = await read_account(rpc)
         if self._last_read != (exe, rpc.version, ready):
             self.known = None
@@ -226,9 +227,7 @@ class CodexAccount:
                 if exe is None:
                     return AccountStatus("missing")
                 await asyncio.to_thread(protection.require_private_directory, self._cwd)
-                rpc = CodexRPC(
-                    exe, self._cwd, home=self._cwd / "codex", on_notification=self._notification
-                )
+                rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
                 ready, _mode = await self._read_account(exe, rpc)
                 version = rpc.version
                 models = await list_models(rpc) if ready else []
@@ -281,9 +280,7 @@ class CodexAccount:
                     self._last_read = self.known = None
                     return None
                 await asyncio.to_thread(protection.require_private_directory, self._cwd)
-                rpc = CodexRPC(
-                    exe, self._cwd, home=self._cwd / "codex", on_notification=self._notification
-                )
+                rpc = CodexRPC(exe, self._cwd, home=self._cwd / "codex")
                 ready, mode = await self._read_account(exe, rpc)
                 if not ready or mode != "chatgpt":
                     return None

@@ -57,7 +57,7 @@ async def test_lookup_is_metadata_only_and_survives_draft_change_and_restart(
 ) -> None:
     app, _, manager, drivers, drafts = assemble(tmp_path)
     _, value = prepare(manager, drafts)
-    accepted, created = app.state.commands.service.accept(CommandInput(**value))
+    accepted, created = app.state.commands.service.accept(CommandInput(**value), agent="claude")
     assert created and accepted.text
     drafts.save(SID, 1, "new editor text")
     with monkeypatch.context() as patch:
@@ -97,12 +97,12 @@ def test_second_id_for_same_revision_is_refused_and_another_scope_isolated(tmp_p
     _, state, manager, _, drafts = assemble(tmp_path)
     actor, value = prepare(manager, drafts)
     service = CommandService(state, tmp_path / "vault", owner=str(uuid.uuid4()))
-    first, _ = service.accept(CommandInput(**value))
+    first, _ = service.accept(CommandInput(**value), agent="claude")
     another_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     with pytest.raises(CommandError) as duplicate:
-        service.accept(CommandInput(**{**value, "command_id": another_id}))
+        service.accept(CommandInput(**{**value, "command_id": another_id}), agent="claude")
     assert duplicate.value.code == "draft_already_submitted"
-    assert service.accept(CommandInput(**value)) == (first, False)
+    assert service.accept(CommandInput(**value), agent="claude") == (first, False)
     assert service.find_draft_command(SID, 1).command_id == first.command_id
     assert asdict(service.find_draft_command(SID, 1)).get("text") is None
     assert actor.generation == value["generation"]
@@ -127,7 +127,9 @@ def test_two_command_ids_racing_for_one_saved_revision_commit_only_one_copy(tmp_
     def submit(command_id: str):
         start.wait()
         try:
-            return service.accept(CommandInput(**{**value, "command_id": command_id}))
+            return service.accept(
+                CommandInput(**{**value, "command_id": command_id}), agent="claude"
+            )
         except CommandError as error:
             return error.code
 
@@ -140,14 +142,14 @@ def test_two_command_ids_racing_for_one_saved_revision_commit_only_one_copy(tmp_
         if not isinstance(result, tuple):
             assert result in {"draft_already_submitted", "busy"}
             with pytest.raises(CommandError) as retry:
-                service.accept(CommandInput(**{**value, "command_id": command_id}))
+                service.accept(CommandInput(**{**value, "command_id": command_id}), agent="claude")
             assert retry.value.code == "draft_already_submitted"
 
 
 async def test_http_second_id_uses_safe_distinct_409_without_native_attempt(tmp_path: Path) -> None:
     app, _, manager, drivers, drafts = assemble(tmp_path)
     _, value = prepare(manager, drafts)
-    app.state.commands.service.accept(CommandInput(**value))
+    app.state.commands.service.accept(CommandInput(**value), agent="claude")
     second = {**value, "command_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}
     async with (
         app.router.lifespan_context(app),

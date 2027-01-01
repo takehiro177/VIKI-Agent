@@ -741,7 +741,7 @@ def test_a_full_draft_table_keeps_the_empty_draft_of_a_chat_that_has_sent(
 ) -> None:
     monkeypatch.setattr(drafts, "MAX_DRAFT_KEYS", 2)
     sent = service.save(SID, 0, "sent once")
-    _sender(service, tmp_path).accept(CommandInput(CID, SID, GEN, sent.revision))
+    _sender(service, tmp_path).accept(CommandInput(CID, SID, GEN, sent.revision), agent="claude")
     service.save(SID, sent.revision, "")
     typed = service.save(OTHER, 0, "typed, never sent")
     service.save(OTHER, typed.revision, "")
@@ -803,7 +803,9 @@ def test_a_draft_another_account_sealed_is_replaced_once_and_the_chat_sends_agai
     assert service.get(SID).text == "a new message"
     edited = service.save(SID, 2, "edited")
     assert edited.revision == 3 and not edited.replaced_unreadable
-    record, created = _sender(service, tmp_path).accept(CommandInput(CID, SID, GEN, 3))
+    record, created = _sender(service, tmp_path).accept(
+        CommandInput(CID, SID, GEN, 3), agent="claude"
+    )
     assert created and record.text == "edited"
     warnings = [entry.getMessage() for entry in caplog.records if entry.name == drafts.__name__]
     assert warnings == [
@@ -846,7 +848,7 @@ def test_a_chat_that_has_sent_can_send_after_its_drafts_were_reset(
         owner=OTHER,
     )
     first = CommandInput(str(uuid.uuid4()), SID, OTHER, service.save(SID, 0, "first").revision)
-    commands.accept(first)
+    commands.accept(first, agent="claude")
     cleared = service.save(SID, first.draft_revision, "")
     service.save(SID, cleared.revision, unsent)
     service.save(OTHER, 0, "a chat that never sent")
@@ -859,9 +861,11 @@ def test_a_chat_that_has_sent_can_send_after_its_drafts_were_reset(
     assert (current.text, service.get(OTHER).revision) == ("", 0)
 
     second = service.save(SID, current.revision, "second")
-    record, created = commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision))
+    record, created = commands.accept(
+        CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision), agent="claude"
+    )
     assert (record.text, created) == ("second", True)
-    assert commands.accept(first)[1] is False
+    assert commands.accept(first, agent="claude")[1] is False
     assert commands.find_draft_command(SID, first.draft_revision).command_id == first.command_id
 
 
@@ -875,7 +879,7 @@ def test_drafts_are_reset_when_nothing_can_be_sealed(
     elsewhere = DraftService(state, tmp_path / "another-vault")
     elsewhere.save(SID, 0, "another vault's draft")
     first = CommandInput(str(uuid.uuid4()), SID, OTHER, service.save(SID, 0, "first").revision)
-    commands.accept(first)
+    commands.accept(first, agent="claude")
     service.save(SID, first.draft_revision, "typed since")
 
     def refuse(data: bytes, *, context: bytes) -> bytes:
@@ -889,7 +893,9 @@ def test_drafts_are_reset_when_nothing_can_be_sealed(
     current = service.get(SID)
     assert (current.text, current.revision) == ("", first.draft_revision)
     second = service.save(SID, current.revision, "second")
-    record, created = commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision))
+    record, created = commands.accept(
+        CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision), agent="claude"
+    )
     assert (record.text, created) == ("second", True)
 
 
@@ -904,7 +910,7 @@ def test_a_chat_whose_draft_row_is_gone_goes_on_from_its_last_send(
         owner=OTHER,
     )
     first = CommandInput(str(uuid.uuid4()), SID, OTHER, service.save(SID, 0, "first").revision)
-    sent, _created = commands.accept(first)
+    sent, _created = commands.accept(first, agent="claude")
     with service._store._connection(write=True) as connection:
         connection.execute("DELETE FROM drafts")
 
@@ -915,7 +921,7 @@ def test_a_chat_whose_draft_row_is_gone_goes_on_from_its_last_send(
     with pytest.raises(DraftConflict):
         service.save(SID, 0, "typed over a draft from before")
     with pytest.raises(CommandError) as again:
-        commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, gone.revision))
+        commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, gone.revision), agent="claude")
     assert again.value.code == "draft_already_submitted"
 
     # Its new row counts as one more chat with a draft.
@@ -927,9 +933,11 @@ def test_a_chat_whose_draft_row_is_gone_goes_on_from_its_last_send(
         assert full.value.code == "capacity"
     second = service.save(SID, gone.revision, TurnInput("second"))
     assert second.revision == gone.revision + 1
-    record, created = commands.accept(CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision))
+    record, created = commands.accept(
+        CommandInput(str(uuid.uuid4()), SID, OTHER, second.revision), agent="claude"
+    )
     assert (record.text, created) == ("second", True)
-    assert commands.accept(first)[1] is False
+    assert commands.accept(first, agent="claude")[1] is False
 
 
 def test_reading_an_unreadable_draft_as_empty_logs_one_warning_per_launch(

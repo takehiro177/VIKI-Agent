@@ -606,6 +606,12 @@ async def test_a_concurrent_start_cannot_replace_an_offer(chat: Chat) -> None:
     assert chat.app.for_chat(CHAT, "claude") is not None
 
 
+async def test_an_offer_belongs_to_the_chat_that_was_refreshed(chat: Chat) -> None:
+    await chat.app.refresh(CHAT)
+    assert chat.app.for_chat(OTHER, "claude") is None
+    assert chat.app.for_chat(CHAT, "claude") is not None
+
+
 @pytest.mark.parametrize("roles", [[], ["work"], ["review"]])
 async def test_only_supported_roles_are_offered(
     chat: Chat, monkeypatch: pytest.MonkeyPatch, roles: list[str]

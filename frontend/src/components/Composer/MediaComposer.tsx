@@ -22,7 +22,7 @@ import { Composer, type ComposerProps } from "./Composer";
 export interface MediaComposerProps extends ComposerProps {
   api?: AssetsApi | undefined;
   textOnly?: boolean;
-  destinationAgent?: ChatAgent | null;
+  destinationAgent?: ChatAgent;
   attachments: readonly Attachment[];
   onAttachments: (attachments: readonly Attachment[]) => void;
   destinationLabel: string;
@@ -133,7 +133,7 @@ export function MediaComposer(props: MediaComposerProps): ReactElement {
 function MediaComposerWithApi({
   api,
   textOnly = false,
-  destinationAgent = textOnly ? null : "claude",
+  destinationAgent = "claude",
   attachments: persisted,
   onAttachments,
   destinationLabel,
@@ -145,7 +145,8 @@ function MediaComposerWithApi({
   const [answer, setCapabilities] = useState<
     (AttachmentLimits & { agent: ChatAgent; maxDimension: number }) | null
   >(null);
-  const capabilities = answer?.agent === destinationAgent ? answer : null;
+  const limitsOf = textOnly ? null : destinationAgent;
+  const capabilities = answer?.agent === limitsOf ? answer : null;
   const [capabilityFailed, setCapabilityFailed] = useState(false);
   const [capabilityRead, setCapabilityRead] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `capabilityRead` asks for another read.
@@ -153,17 +154,17 @@ function MediaComposerWithApi({
     const controller = new AbortController();
     setCapabilities(null);
     setCapabilityFailed(false);
-    if (destinationAgent && api.capabilities)
+    if (limitsOf && api.capabilities)
       void api
-        .capabilities(destinationAgent, controller.signal)
+        .capabilities(limitsOf, controller.signal)
         .then((value) => {
-          if (!controller.signal.aborted) setCapabilities({ ...value, agent: destinationAgent });
+          if (!controller.signal.aborted) setCapabilities({ ...value, agent: limitsOf });
         })
         .catch(() => {
           if (!controller.signal.aborted) setCapabilityFailed(true);
         });
     return () => controller.abort();
-  }, [api, destinationAgent, capabilityRead]);
+  }, [api, limitsOf, capabilityRead]);
   const effective = limits ?? capabilities ?? undefined;
   const capabilitiesPending = Boolean(!textOnly && api.capabilities && !capabilities);
   const persistedRef = useRef(persisted);
@@ -483,7 +484,7 @@ function MediaComposerWithApi({
       }
       attachmentStrip={
         <section aria-label={destinationLabel}>
-          {capabilityFailed && !textOnly ? (
+          {capabilityFailed ? (
             <p role="status">Image attachments are unavailable. Add an image to try again.</p>
           ) : null}
           {allItems.length && capabilities ? (

@@ -94,7 +94,7 @@ def test_v5_command_cipher_hash_and_draft_lookup_survive_current_migration(tmp_p
     record = service.get(CID)
     assert record.text == text
     assert service.lookup(value) == record
-    assert service.accept(value) == (record, False)
+    assert service.accept(value, agent="claude") == (record, False)
     assert service.find_draft_command(SID, 1).command_id == CID
     with sqlite3.connect(state.database_path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (storage.SCHEMA_VERSION,)

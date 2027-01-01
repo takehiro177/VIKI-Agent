@@ -370,7 +370,7 @@ class CommandService:
             )
 
     def accept(
-        self, value: CommandInput, *, agent: AgentProvider = "claude", context: str = ""
+        self, value: CommandInput, *, agent: AgentProvider, context: str = ""
     ) -> tuple[CommandRecord, bool]:
         value = _input(value)
         snapshot_refs: tuple[tuple[str, str], ...] = ()

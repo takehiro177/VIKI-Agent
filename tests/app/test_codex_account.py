@@ -14,7 +14,7 @@ import pytest
 from starlette.applications import Starlette
 
 from tests.app.test_handover_tools import CHAT, OTHER, Chat
-from tests.test_codex_driver import _setup, _spawn
+from tests.test_codex_driver import _notify, _setup, _spawn
 from viki_agent import protection
 from viki_agent.app.account_api import asked_account_routes
 from viki_agent.app.handover_tools import account_facts
@@ -45,6 +45,7 @@ class Script:
     fast_callback: bool = False
     usage: dict[str, Any] | None = None
     usage_changed: bool = False
+    told_at_start: bool = False
     changed_during_models: bool = False
     usage_entered: asyncio.Event | None = None
     usage_resume: asyncio.Event | None = None
@@ -77,21 +78,31 @@ class FakeRPC:
         on_exit: Callable[[], None] | None,
     ) -> None:
         self.script = script
-        self.notification = on_notification
+        self.notification = self.listens_next = on_notification
         self.exited = on_exit
         self.active = False
         self.closed = asyncio.Event()
         self.calls: list[tuple[str, dict[str, Any] | None]] = []
 
+    def listen(self, on_notification: Callable[[str, dict[str, Any]], None]) -> None:
+        self.listens_next = on_notification
+
     async def open(self) -> None:
         if self.script.refusal is not None:
             raise CodexRPCError(self.script.refusal)
         self.active = True
+        self.tell_at_start()
+
+    def tell_at_start(self) -> None:
+        if self.script.told_at_start and self.notification is not None:
+            self.notification("account/updated", {"authMode": "chatgpt", "planType": "plus"})
 
     async def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self.calls.append((method, params))
         match method:
             case "account/read":
+                self.tell_at_start()
+                self.notification = self.listens_next
                 return {
                     "requiresOpenaiAuth": True,
                     "account": {
@@ -616,6 +627,35 @@ async def test_a_usage_check_can_invalidate_an_offer(
         script.signed_in = False
     await codex.limits()
     assert ready.state == "ready" and codex.known is None
+
+
+async def test_what_codex_reports_before_its_first_answer_is_no_change(
+    client: tuple[Script, CodexAccount, httpx.AsyncClient],
+) -> None:
+    script, codex, _ = client
+    script.signed_in = script.told_at_start = True
+    script.usage = {"rateLimits": {"primary": SHORT, "secondary": WEEKLY}}
+    ready = await codex.status()
+    assert ready.state == "ready" and codex.known == ready
+    assert isinstance(await codex.limits(), dict)
+    assert codex.known == ready
+
+
+@pytest.mark.parametrize(("place", "state"), [(4, "ready"), (5, "unavailable")])
+async def test_a_notice_right_behind_the_answer_is_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: int, state: str
+) -> None:
+    """Codex can send both at once, before whoever asked has read the answer."""
+    monkeypatch.setattr(codex_account, "find_cli", lambda: tmp_path / "codex.exe")
+    script = _setup(tmp_path)
+    script.insert(place, _notify("account/updated", authMode=None))
+    _spawn(monkeypatch, script, tmp_path)
+    codex = CodexAccount(tmp_path / "data")
+    try:
+        status = await codex.status()
+        assert status.state == state and (codex.known is not None) is (state == "ready")
+    finally:
+        await codex.close()
 
 
 async def test_a_sign_out_during_the_model_list_invalidates_status(

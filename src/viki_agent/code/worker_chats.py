@@ -271,12 +271,14 @@ def handover_mode(
     if reach is None or choice is None or record.worker_modes is None:
         return None
     limit = min(_reach(reach), _reach(choice))
+    usual = record.worker_modes.values()
     fits = [
-        (level, name)
-        for name in record.worker_modes.values()
+        (level, name in usual, name)
+        # `OwnChats.attach_row` opens a worker in its usual modes only.
+        for name in (usual if record.own_account else record.modes)
         if (level := _reach(record.modes[name])) <= limit
     ]
-    return max(fits)[1] if fits else None
+    return max(fits)[2] if fits else None
 
 
 def _turn(text: object) -> str:

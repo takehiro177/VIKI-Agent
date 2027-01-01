@@ -392,9 +392,9 @@ def test_commands_reset_keeps_an_admitted_turn_and_reports_what_stayed(tmp_path:
     drafts = DraftService(state, vault)
     ledger = CommandService(state, vault, owner=OWNER_ID)
     drafts.save(DRAFT_KEY, 0, "the turn the owner just sent")
-    ledger.accept(CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1))
+    ledger.accept(CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1), agent="claude")
     drafts.save(OTHER_SESSION_ID, 0, "a turn that already ended")
-    ledger.accept(CommandInput(FINISHED_ID, OTHER_SESSION_ID, GENERATION_ID, 1))
+    ledger.accept(CommandInput(FINISHED_ID, OTHER_SESSION_ID, GENERATION_ID, 1), agent="claude")
     ledger.finish(FINISHED_ID, "unknown", "internal")
 
     response = client.post(
@@ -498,9 +498,9 @@ def test_commands_reset_clears_a_dead_launch_s_in_flight_rows(tmp_path: Path) ->
     ours = CommandService(state, vault, owner=OWNER_ID)
     dead = CommandService(state, vault, owner=DEAD_OWNER_ID)
     drafts.save(DRAFT_KEY, 0, "the turn the owner just sent")
-    ours.accept(CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1))
+    ours.accept(CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1), agent="claude")
     drafts.save(OTHER_SESSION_ID, 0, "a turn the crashed launch admitted")
-    dead.accept(CommandInput(FINISHED_ID, OTHER_SESSION_ID, GENERATION_ID, 1))
+    dead.accept(CommandInput(FINISHED_ID, OTHER_SESSION_ID, GENERATION_ID, 1), agent="claude")
 
     response = client.post(
         "/api/v2/data/reset",
@@ -529,7 +529,7 @@ def _reset(client: TestClient, *categories: str):  # the client's own Response t
 def _finished_command(state: AppState, vault: Path, command_id: str = FINISHED_ID) -> None:
     DraftService(state, vault).save(OTHER_SESSION_ID, 0, "a turn that already ended")
     ledger = CommandService(state, vault, owner=OWNER_ID)
-    ledger.accept(CommandInput(command_id, OTHER_SESSION_ID, GENERATION_ID, 1))
+    ledger.accept(CommandInput(command_id, OTHER_SESSION_ID, GENERATION_ID, 1), agent="claude")
     ledger.finish(command_id, "unknown", "internal")
 
 
@@ -561,7 +561,7 @@ def test_a_partial_commands_deletion_still_notifies(tmp_path: Path) -> None:
     _finished_command(state, vault)
     DraftService(state, vault).save(DRAFT_KEY, 0, "the turn the owner just sent")
     CommandService(state, vault, owner=OWNER_ID).accept(
-        CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1)
+        CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1), agent="claude"
     )
     response = _reset(TestClient(app, base_url=BASE), "commands")
     assert response.json()["results"]["commands"] == {"status": "partial", "count": 1, "kept": 1}
@@ -928,7 +928,7 @@ def test_a_reset_without_a_sealing_key_still_names_every_category(
     drafts = DraftService(state, vault)
     drafts.save(DRAFT_KEY, 0, "sent")
     CommandService(state, vault, owner=OWNER_ID).accept(
-        CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1)
+        CommandInput(ADMITTED_ID, DRAFT_KEY, GENERATION_ID, 1), agent="claude"
     )
     drafts.save(DRAFT_KEY, 1, "typed since")
 

@@ -854,7 +854,7 @@ def _version_three(tmp_path: Path) -> tuple[Path, bytes, bytes]:
     state.remember(SID, mode="plan", effort="high", model="preserved-v3-model")
     DraftService(state, tmp_path / "vault").save(SID, 0, "private-v3-submission-naïve")
     CommandService(state, tmp_path / "vault", owner=OTHER).accept(
-        CommandInput("00000000-0000-4000-8000-000000000003", SID, OTHER, 1)
+        CommandInput("00000000-0000-4000-8000-000000000003", SID, OTHER, 1), agent="claude"
     )
     with contextlib.closing(sqlite3.connect(state.database_path)) as connection:
         draft = connection.execute("SELECT body FROM drafts").fetchone()[0]

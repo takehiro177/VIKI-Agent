@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,11 @@ from claude_agent_sdk import CLIConnectionError, ProcessError
 from tests.conversations.test_session import Drivers, GatedDriver, gated, setup, watch
 from viki_agent.conversations.commands import CommandInput, CommandService
 from viki_agent.conversations.drafts import DraftService
+from viki_agent.drivers import roster
 from viki_agent.drivers.base import SendError, StartError
 from viki_agent.drivers.claude.control import Launch
 from viki_agent.drivers.claude.driver import MSG_CRASHED, ClaudeDriver
+from viki_agent.drivers.provider import AgentProvider, ImageLimits
 from viki_agent.events import Error, Event, SessionStarted
 from viki_agent.session import (
     MSG_ATTACHMENT_UNAVAILABLE,
@@ -145,13 +148,19 @@ async def test_typed_attachment_command_reaches_the_actor_driver_unchanged(tmp_p
     await actor.close()
 
 
-async def test_oversized_attachment_is_refused_before_any_driver_starts(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("agent", "byte_size"), [("claude", (5 << 20) + 1), ("codex", 4)])
+async def test_oversized_attachment_is_refused_before_any_driver_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: AgentProvider, byte_size: int
+) -> None:
+    small = ImageLimits(max_file_bytes=3, max_turn_bytes=3, max_dimension=1)
+    monkeypatch.setattr(roster, "CODEX", replace(roster.CODEX, image_limits=small))
     drivers = Drivers()
     actor = gated(tmp_path, drivers).open(SID)
+    actor.provider = agent
     image = Attachment(
         "00000000-0000-4000-8000-000000000016",
         "image/png",
-        (5 << 20) + 1,
+        byte_size,
         1,
         1,
         "synthetic.png",
@@ -726,7 +735,7 @@ def test_attachment_refusal_reasons_are_recorded(tmp_path: Path, reason: str) ->
     state = AppState(tmp_path / "data" / "state.json", Prefs())
     DraftService(state, tmp_path / "vault").save(SID, 0, "synthetic")
     service = CommandService(state, tmp_path / "vault", owner=OWNER)
-    service.accept(CommandInput(CID, SID, GEN, 1))
+    service.accept(CommandInput(CID, SID, GEN, 1), agent="claude")
     service.mark_dispatching(CID)
     finished = service.finish(CID, "not_dispatched", reason)
     assert (finished.state, finished.reason) == ("not_dispatched", reason)
