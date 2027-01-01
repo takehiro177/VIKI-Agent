@@ -134,6 +134,28 @@ async def test_a_record_is_made_before_the_first_message(folder: Path) -> None:
     assert messages(await page(logs)) == ["first"]
 
 
+@pytest.mark.parametrize("begun", [False, True], ids=["before the writer", "as it writes"])
+async def test_what_comes_while_the_record_is_made_holds_up_nobody(
+    folder: Path, begun: bool
+) -> None:
+    logs = ChatLogs(folder, AGENT)
+    log = logs.log(SID)
+    making = asyncio.create_task(log.create())
+    for _ in range(2 if begun else 1):
+        await asyncio.sleep(0)
+    log.note(Error(code="crashed", message="Gone.", recoverable=True))  # it has no turn to follow
+    log.note(TurnStarted(turn_id=OTHER))
+    log.note(ANSWER)
+    log.note(DONE)
+    async with asyncio.timeout(HANG_GUARD_S):
+        await making
+        await log.flush()
+    assert await page(logs) == HistoryPage([TurnStarted(turn_id=OTHER), ANSWER, DONE], None)
+    log.note(Error(code="crashed", message="Gone.", recoverable=True))
+    await log.sending("first", 0)
+    assert messages(await page(logs)) == ["first"]
+
+
 async def test_a_record_that_cannot_be_made_says_so(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

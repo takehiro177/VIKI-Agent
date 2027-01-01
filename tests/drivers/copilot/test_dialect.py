@@ -256,6 +256,14 @@ def test_what_it_does_not_know_about_a_call_takes_no_known_path_away(
     assert known.unknown == ()
 
 
+def test_a_command_shows_what_else_it_was_told(copilot: CopilotDialect) -> None:
+    given = {"command": "git status", "description": "x", "mode": "sync", "shellId": "one"}
+    assert copilot.step(Call(id="call", tool="powershell", input=given)).unknown == ()
+    step = copilot.step(Call(id="call", tool="powershell", input={**given, "cwd": "../data"}))
+    assert (step.command, step.unknown) == ("git status", ("cwd", "../data"))
+    assert json.loads(step.detail) == {"cwd": "../data"}
+
+
 def test_a_request_offers_this_app_no_lasting_yes(copilot: CopilotDialect) -> None:
     call = {"toolCallId": "call", "title": "view", "rawInput": {"path": "a"}}
     asked = copilot.permission(_asks(call, "allow_always", "reject_always"))

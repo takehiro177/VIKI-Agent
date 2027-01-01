@@ -81,6 +81,9 @@ export const catalog = defineCatalog({
       "This discards only the record of this save. The note may be missing from the vault now, and discarding the record doesn't bring it back: its text stays only in the vault's hidden .viki- files.",
     "vault.backup.unfinished_save":
       "left by a save that stopped partway. A note's text may be only in this file, and the backup doesn't copy it.",
+    "vault.recovery.restores_elsewhere":
+      "Restores as {to}, because VIKI Agent no longer writes notes where this one was.",
+    "vault.recovery.restored_elsewhere": "Restored the deleted note as {to}.",
     "vault.recovery.bot_memory_read_only":
       "Bot memory is read-only in Vault, so this note can't be restored here. Its recovery copy is kept until it expires.",
   },

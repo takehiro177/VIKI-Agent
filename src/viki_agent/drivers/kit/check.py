@@ -188,15 +188,16 @@ class VersionChecks:
             result = CheckResult("untried", "The check stopped before it finished.")
         if await asyncio.to_thread(_key, cli, version) != key:
             raise StartError("bad_request", "The program changed during the check. Try again.")
-        if result.state != "untried":
-            await asyncio.to_thread(self._stored, key, version, result)
+        if result.state == "failed":
+            failure = result.reason or "A step ran without permission."
+            await asyncio.to_thread(self._keep, key, _Entry(version, REVISION, failure))
+        elif result.state == "passed":
+            await asyncio.to_thread(self._stored, key, version, passed=True)
         return result
 
-    def _stored(
-        self, key: str, version: str, result: CheckResult | None = None
-    ) -> CheckResult | None:
-        """What is known of this version, now with `result`. What the store could not take before
-        goes into it too."""
+    def _stored(self, key: str, version: str, *, passed: bool = False) -> CheckResult | None:
+        """What is known of this version, which has now `passed` or not. What the store could not
+        take before goes into it too."""
         # A running chat can withdraw a pass while another chat is checking this file.
         with self._lock:
             saved = _read(self._path)
@@ -207,11 +208,8 @@ class VersionChecks:
                 raise ValueError
             if known and known.revision not in (REVISION, SEEN):
                 known = None
-            if result and not (known and known.failure):
-                failure = ""
-                if result.state == "failed":
-                    failure = result.reason or "A step ran without permission."
-                known = _Entry(version, REVISION, failure)
+            if passed and not (known and known.failure):
+                known = _Entry(version, REVISION, "")
                 entries.pop(key, None)  # the newest stands last
                 entries[key] = known
                 self._kept.pop(key, None)
@@ -232,18 +230,27 @@ class VersionChecks:
 
     def distrust(self, key: str, version: str) -> str:
         """What was let in as `key` ran a tool without asking. Every chat that runs it ends now,
-        and none starts with it again. No disk error stops this. Returns what the user has to know
-        of it besides."""
-        self._failed[key] = f"Version {version} failed its permission check. {MSG_UNASKED}"
+        and none starts with it again. Returns what the user has to know of it besides."""
+        unsaved = self._keep(key, _Entry(version, SEEN, MSG_UNASKED))
+        self._stop_chats(key)
+        return unsaved
+
+    def _keep(self, key: str, failure: _Entry) -> str:
+        """Remember that a version failed, whatever the disk does. Returns what the user has to
+        know of it besides."""
         with self._lock:
-            self._kept[key] = _Entry(version, SEEN, MSG_UNASKED)
+            known = self._kept.get(key)
+            if known is not None and known.revision == SEEN:
+                failure = known  # what a real chat did says more than a trial
+            self._kept[key] = failure
+        said = f"Version {failure.version} failed its permission check. {failure.failure}"
+        self._failed[key] = said
         try:
-            self._stored(key, version)
+            self._stored(key, failure.version)
         except _STORE_ERRORS:
             self._save_failures()
         unsaved = MSG_UNSAVED if self._unsaved else ""
         self._failed[key] += unsaved
-        self._stop_chats(key)
         return unsaved
 
     def _save_failures(self) -> None:

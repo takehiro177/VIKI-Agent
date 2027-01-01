@@ -224,10 +224,12 @@ class ChatLog:
         self.on_failed: Callable[[], None] = lambda: None  # told once, as soon as the disk refuses
         self._failed = False
         self._turn: str | None = None
+        self._begun = False  # a turn was on record here, which a failure can follow
         self._pending: list[_Entry] = []
         self._bytes = 0
         self._writer: asyncio.Task[None] | None = None
-        self._saved: asyncio.Future[None] | None = None
+        self._saved: asyncio.Future[None] | None = None  # the newest batch is on the disk
+        self._taken = True  # the writer has that one, so what comes next needs another
         self._size: int | None = None
         self._live: str | None = None  # The open turn at the last synced byte.
 
@@ -244,8 +246,7 @@ class ChatLog:
         """Make the file before the chat is known to have one: without it, it would seem lost.
         Raises `OSError`."""
         if self._size is None and self._writer is None and not self._failed:
-            self._saved = asyncio.get_running_loop().create_future()
-            self._writer = asyncio.create_task(self._write())
+            self._batch()
         await self.flush()
         if self._failed:
             raise OSError
@@ -257,6 +258,7 @@ class ChatLog:
         start = None
         if self._turn is None:
             start = self._turn = str(uuid.uuid4())
+            self._begun = True
         self._queue({"type": "sending", "turn_id": start, "text": text, "images": images})
         await self.flush()
         if self._failed:
@@ -271,10 +273,10 @@ class ChatLog:
         if self._failed or not isinstance(event, _KEPT):
             return
         if isinstance(event, TurnStarted):
-            self._turn = event.turn_id
+            self._turn, self._begun = event.turn_id, True
         elif self._turn is None:
             # A failure can follow its turn.done. A stop before the first send has no turn.
-            if not isinstance(event, Error) or self._saved is None:
+            if not isinstance(event, Error) or not self._begun:
                 return
         elif isinstance(event, TurnDone):
             self._turn = None
@@ -290,16 +292,21 @@ class ChatLog:
             self._fail()
             return
         self._bytes += size
-        if not self._pending:
-            self._saved = asyncio.get_running_loop().create_future()
+        self._batch()
         self._pending.append(entry)
+
+    def _batch(self) -> None:
+        """Have a batch that still takes entries, and a writer for it. The first one makes the
+        file, if need be without an entry."""
+        if self._taken:
+            self._saved, self._taken = asyncio.get_running_loop().create_future(), False
         if self._writer is None:
             self._writer = asyncio.create_task(self._write())
 
     async def _write(self) -> None:
         try:
-            while self._pending or self._size is None:
-                entries, self._pending = self._pending, []
+            while not self._taken:
+                entries, self._pending, self._taken = self._pending, [], True
                 saved, size, live = self._saved, self._bytes, self._turn
                 assert saved is not None
                 try:

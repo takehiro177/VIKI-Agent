@@ -58,7 +58,7 @@ class Step:
     label: str = ""  # the window's name for such a tool; without one it shows no row
     detail: str = ""  # one line about it, for its row and its card
     paths: tuple[str, ...] = ()  # as the agent wrote them, from the working folder
-    unknown: tuple[str, ...] = ()  # what else a read or an edit was told that nobody here knows
+    unknown: tuple[str, ...] = ()  # what else its tool was told that nobody here knows
     command: str = ""
     change: str = ""  # what an edit would write
     agent: str = ""  # the subagent that wants it, empty for the chat's own agent
