@@ -40,7 +40,7 @@
 }
 
 @container conversation (max-width: 420px) {
-  .agent-chip > span:not(.agent-chip-caret) {
+  .agent-chip-name {
     display: none;
   }
 }

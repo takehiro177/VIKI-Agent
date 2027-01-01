@@ -82,6 +82,8 @@ export interface StartOptions {
   team?: boolean;
   /** Run a synthetic Codex app-server against the ordinary scratch vault created by bots. */
   codex?: boolean;
+  /** Play this script (tests/fake_acp.py) as GitHub Copilot in the same vault. */
+  copilot?: Record<string, unknown>;
   /** Use the reviewed CLI version for a synthetic model connection fixture. */
   modelConnections?: boolean;
   /** A scratch run's loopback port; a free one is taken when omitted. Never with `live`, and
@@ -101,6 +103,7 @@ export async function startServer({
   bots = false,
   team = false,
   codex = false,
+  copilot,
   modelConnections = false,
   port: requestedPort,
   timeoutMs = 30_000,
@@ -108,6 +111,7 @@ export async function startServer({
   if (bots && live) throw new Error("Bot tests require scratch mode; live + bots is refused.");
   if (team && !bots) throw new Error("Team vaults need bots mode.");
   if (codex && !bots) throw new Error("Synthetic Codex needs the ordinary Bot test vault.");
+  if (copilot && !bots) throw new Error("Synthetic Copilot needs the ordinary Bot test vault.");
   if (modelConnections && (live || !fixture))
     throw new Error("Model connection tests require scratch mode and a synthetic fixture.");
   if (live && requestedPort !== undefined)
@@ -151,6 +155,7 @@ export async function startServer({
         ...(bots ? ["--bots"] : []),
         ...(team ? ["--bots-team"] : []),
         ...(codex ? ["--codex"] : []),
+        ...(copilot ? ["--copilot", JSON.stringify(copilot)] : []),
         ...(modelConnections ? ["--model-connections"] : []),
         "--fixture",
         fixture ?? "",

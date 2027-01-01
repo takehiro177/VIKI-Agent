@@ -39,7 +39,7 @@ export function AgentChip({
         }}
       >
         <AgentIcon agent={agent} size={14} />
-        <span>{agentLabel(agent)}</span>
+        <span className="agent-chip-name">{agentLabel(agent)}</span>
         <span aria-hidden="true" className="agent-chip-caret">
           ▾
         </span>
