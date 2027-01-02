@@ -44,7 +44,7 @@ def saved_turns() -> list[Frame]:
 def first() -> str:
     """What the CLI previews of a thread: its first message as it was sent."""
     turns = saved_turns()
-    return turns[0]["items"][0]["content"][0]["text"] if turns else ""
+    return turns[0]["items"][0]["content"][0].get("text", "") if turns else ""
 
 
 def page_of(rows: list[Any], params: Frame) -> Frame:
@@ -143,7 +143,8 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
     send(method="turn/started", params={"threadId": THREAD, "turn": {"id": turn_id}})
     send(id=request["id"], result={"turn": {"id": turn_id}})
     # A handed-over task arrives with the app's guidance under it.
-    prompt = params["input"][0]["text"].split("\n\n[VIKI handover v1]\n")[0]
+    words = next((item["text"] for item in params["input"] if item["type"] == "text"), "")
+    prompt = words.split("\n\n[VIKI handover v1]\n")[0]
     if prompt == "Reach the usage limit":
         reach_usage_limit(turn_id, params)
         return
@@ -157,6 +158,10 @@ def turn(request: Frame, params: Frame, launched: Frame) -> None:
         text = "\n".join(
             touch(turn_id, params, *line.split(" ", 1)) for line in prompt.splitlines()
         )
+    elif prompt == "Describe the dot":
+        _, image = params["input"]
+        assert image["type"] == "image" and image["url"].startswith("data:image/png;base64,iVBORw")
+        text = "Received a PNG."
     elif prompt == "Review publishing":
         assert params["approvalPolicy"] == "on-request" and params["approvalsReviewer"] == "user"
         assert params["sandboxPolicy"]["writableRoots"] == [str(ROOT / "code")]

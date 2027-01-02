@@ -52,7 +52,7 @@ model connections.
 | You want to review requests for extra access | Choose **Ask for approval** in the chat header. Ordinary Codex chats can still edit files in the working folder and shared projects without asking. For [Codex Bots](security.md#codex-bot-permissions), you review each command and file change that passes VIKI Agent's checks. |
 | You want new ordinary Codex chats to use a sandbox | Change **Settings › Chat › Codex permissions** from **Full access** to **Ask for approval** or **Approve for me**. Existing chats keep their choice. New Codex Bot chats always start in **Full access**. |
 | You share several projects with a vault chat | Changing agents keeps the same trusted folders. Reopen the chat after changing folder access. |
-| You want to send an image or steer a running reply | Use **Steer** or Enter to add text to the running Codex reply. For images, choose a Claude Code or GitHub Copilot chat. |
+| You send a picture during a Codex reply | Use **Steer** or Enter to add text to the running reply. A message with a picture waits until the reply ends. |
 | You want to find a past Codex conversation | Open it from the sidebar. **Search sessions** searches Claude Code transcripts. |
 | A usage percentage is missing | Claude Code and Codex show weekly usage, with the local reset time when available. A dash means the figure is unavailable or its window has reset. |
 | You use [several Claude accounts](configuration.md#several-claude-accounts) | VIKI's automatic starts follow the account each one would run on, and **Holding** in **What VIKI may do** is about the vault's account. |

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { type ReactElement, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { type AssetsApi, AssetsApiError } from "../../clients/media/assetsApi";
+import { CHAT_AGENTS, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 import type { Attachment, UploadedAttachment } from "../../turnInput";
 import type { KeepInVaultContext } from "../Attachments/KeepInVault";
 import { MediaComposer } from "./MediaComposer";
@@ -12,7 +13,10 @@ async function flush(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const uploaded = (n: number): UploadedAttachment => ({
   asset_id: `123e4567-e89b-12d3-a456-42661417400${n}`,
@@ -60,8 +64,10 @@ function Parent({
  * append is visible in the textbox. */
 function ControlledParent({
   api,
-  textOnly = false,
+  agent = "claude",
+  textOnly = !CHAT_CAPABILITIES[agent].images,
 }: {
+  agent?: ChatAgent;
   api: AssetsApi;
   textOnly?: boolean;
 }): ReactElement {
@@ -70,6 +76,8 @@ function ControlledParent({
   return (
     <MediaComposer
       api={api}
+      destinationAgent={agent}
+      {...(!api.capabilities && { limits: { maxFileBytes: 1024 } })}
       textOnly={textOnly}
       attachments={attachments}
       onAttachments={setAttachments}
@@ -83,6 +91,131 @@ function ControlledParent({
     />
   );
 }
+
+const kinds = [
+  ["a.png", "image/png", "image"],
+  ["a.jpg", "image/jpeg", "image"],
+  ["a.webp", "image/webp", "image"],
+  ["a.gif", "image/gif", "path"],
+  ["a.heic", "image/heic", "path"],
+  ["a.pdf", "", "offer"],
+  ["a.docx", "", "offer"],
+  ["a.pptx", "", "offer"],
+  ["a.xlsx", "", "path"],
+  ["a.csv", "", "offer"],
+  ["a.txt", "", "offer"],
+  ["a.md", "", "offer"],
+  ["a.json", "", "offer"],
+  ["a.py", "text/plain", "path"],
+  ["a.zip", "", "path"],
+  ["large.png", "image/png", "path"],
+  ["large.txt", "text/plain", "path"],
+] as const;
+
+for (const agent of CHAT_AGENTS) {
+  test.each([true, false])(`files for ${agent} with path %s`, async (disk) => {
+    if (disk) vi.stubGlobal("vikiFilePath", (file: File) => `/my files/${file.name}`);
+    for (const [name, type, kind] of kinds) {
+      const source = new File([new Uint8Array(name.startsWith("large") ? 102401 : 2)], name, {
+        type,
+      });
+      const api: AssetsApi = {
+        upload: vi.fn(async () => uploaded(1)),
+        read: vi.fn(async () => new Blob()),
+        documentText: vi.fn(),
+      };
+      const { container, unmount } = render(<ControlledParent api={api} agent={agent} />);
+      const input = container.querySelector("input[type=file]") as HTMLInputElement;
+      const box = screen.getByRole("textbox", { name: "Message" });
+      fireEvent.change(box, { target: { value: "Draft" } });
+      await act(async () => fireEvent.change(input, { target: { files: [source] } }));
+      if (disk) expect(input.accept).toBe("");
+      const image = kind === "image" && CHAT_CAPABILITIES[agent].images;
+      expect(api.upload, name).toHaveBeenCalledTimes(image ? 1 : 0);
+      expect(api.documentText).not.toHaveBeenCalled();
+      const attach = screen.queryByRole("button", { name: "Attach file" });
+      expect(Boolean(attach), name).toBe(disk && kind === "offer");
+      expect(Boolean(screen.queryByText("Insert into message")), name).toBe(kind === "offer");
+      if (attach) fireEvent.click(attach);
+      if (disk && !image) {
+        expect(box, name).toHaveProperty("value", `Draft\nAttached file: "/my files/${name}"`);
+        if (type.startsWith("image/") || name.startsWith("large"))
+          expect(screen.getByRole("alert").textContent).toContain("path");
+      } else {
+        expect(box, name).toHaveProperty("value", "Draft");
+        if (!image && kind !== "offer")
+          expect(screen.getByRole("alert").textContent).toContain("desktop app");
+      }
+      unmount();
+    }
+  });
+}
+
+test("a batch keeps quoted paths on separate lines and refuses control characters", () => {
+  vi.stubGlobal("vikiFilePath", (file: File) => `/work/${file.name}`);
+  const api: AssetsApi = { upload: vi.fn(), read: vi.fn() };
+  const { container } = render(<ControlledParent api={api} />);
+  const files = ['a"b.py', "bad\nname.zip", "bad\tname.txt", "b.zip"].map(
+    (name) => new File(["x"], name),
+  );
+  fireEvent.change(container.querySelector("input[type=file]") as HTMLInputElement, {
+    target: { files },
+  });
+  expect(screen.getByRole("textbox")).toHaveProperty(
+    "value",
+    'Attached file: "/work/a\\"b.py"\nAttached file: "/work/b.zip"',
+  );
+  expect(screen.getByRole("alert").textContent).toContain("control");
+  expect(screen.queryByText("Insert into message")).toBeNull();
+});
+
+test("a picture from the clipboard has no path, so the desktop app says to save it", async () => {
+  vi.stubGlobal("vikiFilePath", () => "");
+  const api: AssetsApi = {
+    capabilities: async () => ({ maxDimension: 100, maxFileBytes: 1, maxTurnBytes: 2048 }),
+    upload: vi.fn(),
+    read: vi.fn(async () => new Blob()),
+  };
+  const { container } = render(<ControlledParent api={api} />);
+  const input = container.querySelector("input[type=file]") as HTMLInputElement;
+  const pasted = new File(["xx"], "image.png", { type: "image/png" });
+  await act(async () => {}); // the limits arrive
+  await act(async () => fireEvent.change(input, { target: { files: [pasted] } }));
+  const advice = screen.getByRole("alert").textContent;
+  expect(advice).toContain("too large");
+  expect(advice).toContain("Save it as a file");
+  expect(advice).not.toContain("desktop app");
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "");
+});
+
+test("a scan, a rejected image and a picture over the side limit get their paths", async () => {
+  vi.stubGlobal("vikiFilePath", (file: File) => `C:\\work\\${file.name}`);
+  const api: AssetsApi = {
+    capabilities: async () => ({ maxDimension: 100, maxFileBytes: 1024, maxTurnBytes: 2048 }),
+    upload: vi.fn(async (file: File) => {
+      if (file.name === "bad.png") throw new AssetsApiError(415, "decode_failed");
+      return { ...uploaded(1), width: 101 };
+    }),
+    read: vi.fn(async () => new Blob()),
+    documentText: vi.fn(async () => {
+      throw new AssetsApiError(422, "no_text");
+    }),
+  };
+  const { container } = render(<ControlledParent api={api} />);
+  const input = container.querySelector("input[type=file]") as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [new File(["x"], "scan.pdf")] } });
+  await act(async () => fireEvent.click(screen.getByText("Insert into message")));
+  const files = ["bad.png", "wide.png"].map((name) => new File(["x"], name, { type: "image/png" }));
+  await act(async () => fireEvent.change(input, { target: { files } }));
+  expect(screen.getByRole("textbox")).toHaveProperty(
+    "value",
+    ["scan.pdf", "bad.png", "wide.png"]
+      .map((name) => `Attached file: "C:\\work\\${name}"`)
+      .join("\n"),
+  );
+  expect(container.querySelector(".attachment-item")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("path");
+});
 
 function deferredDocument(text = "document text", name = "notes.md") {
   let resolve!: (buffer: ArrayBuffer) => void;
@@ -794,7 +927,7 @@ test("a refusal keeps a Japanese filename literal and Dismiss does not upload it
 });
 
 test.each(["report.pdf", "plan.docx", "deck.pptx"])(
-  "%s is inserted as editable text only after confirmation in a Codex chat",
+  "%s is inserted as editable text only after confirmation in a text-only chat",
   async (name) => {
     const api: AssetsApi = {
       upload: vi.fn(),
@@ -896,7 +1029,7 @@ test("a document that does not fit the box's limit keeps its offer and says so",
   expect(screen.getByRole("button", { name: "Insert into message" })).toBeTruthy();
 });
 
-function leaving(api: AssetsApi, onLeftBehind: (note: string) => void) {
+function leaving(api: AssetsApi, onLeftBehind: (note: string) => void, onSend = async () => true) {
   return render(
     <MediaComposer
       api={api}
@@ -906,7 +1039,7 @@ function leaving(api: AssetsApi, onLeftBehind: (note: string) => void) {
       editorKey="s-1"
       running={false}
       onStop={vi.fn()}
-      onSend={async () => true}
+      onSend={onSend}
       onLeftBehind={onLeftBehind}
     />,
   );
@@ -948,25 +1081,86 @@ test.each([
   expect(onLeftBehind).not.toHaveBeenCalled();
 });
 
+/** A message box whose image limits come when the test gives them. */
+function awaitingLimits(onLeftBehind = vi.fn()) {
+  const reads: PromiseWithResolvers<Awaited<ReturnType<LimitsRead>>>[] = [];
+  const upload = vi.fn(async () => uploaded(1));
+  const capabilities: LimitsRead = () => {
+    const read = Promise.withResolvers<Awaited<ReturnType<LimitsRead>>>();
+    reads.push(read);
+    return read.promise;
+  };
+  const onSend = vi.fn(async () => true);
+  const view = leaving(
+    { upload, read: vi.fn(async () => new Blob()), capabilities, documentText: vi.fn() },
+    onLeftBehind,
+    onSend,
+  );
+  const add = () =>
+    act(async () => {
+      const input = window.document.querySelector("input[type=file]") as HTMLInputElement;
+      fireEvent.change(input, { target: { files: [file(1)] } });
+      await flush();
+    });
+  /** The newest read of the limits ends. Without a number it fails. */
+  const limits = (maxFileBytes?: number) =>
+    act(async () => {
+      const read = reads.at(-1);
+      if (maxFileBytes === undefined) read?.reject(new Error("offline"));
+      else read?.resolve({ maxAttachments: 10, maxFileBytes, maxTurnBytes: 99, maxDimension: 99 });
+      await flush();
+    });
+  return { view, upload, onSend, reads, add, limits };
+}
+type LimitsRead = NonNullable<AssetsApi["capabilities"]>;
+const CHECKING = "Checking the image limits…";
+
+test("an image that comes before the limits goes in once they are known", async () => {
+  const { upload, onSend, add, limits } = awaitingLimits();
+  await add();
+  expect(upload).not.toHaveBeenCalled();
+  expect(screen.getByText(CHECKING)).toBeTruthy();
+  const send = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Send" })));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Look" } });
+  await send();
+  expect(onSend).not.toHaveBeenCalled(); // it would go out without its image
+  await limits(99);
+  expect(upload).toHaveBeenCalledOnce();
+  expect(screen.queryByText(CHECKING)).toBeNull();
+  await send();
+  expect(onSend).toHaveBeenCalledOnce();
+});
+
+test("an image that comes before the limits has to keep to them", async () => {
+  const { upload, add, limits } = awaitingLimits();
+  await add();
+  await limits(1);
+  expect(upload).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain('"file-1.png" is too large');
+});
+
 test("adding an image after the limits could not be read reads them again", async () => {
-  const capabilities = vi.fn(async () => {
-    throw new Error("offline");
-  });
-  const api = {
-    upload: vi.fn(),
-    read: vi.fn(async () => new Blob()),
-    capabilities,
-    documentText: vi.fn(),
-  } as unknown as AssetsApi;
-  leaving(api, vi.fn());
-  await act(flush);
-  const input = window.document.querySelector("input[type=file]") as HTMLInputElement;
-  await act(async () => {
-    fireEvent.change(input, { target: { files: [file(1)] } });
-    await flush();
-  });
-  expect(capabilities).toHaveBeenCalledTimes(2);
-  expect(screen.getByRole("alert").textContent).toContain("Checking the image limits");
+  const { upload, reads, add, limits } = awaitingLimits();
+  for (const again of [1, 2]) {
+    await limits();
+    expect(screen.getByText(/Add an image to try again/)).toBeTruthy();
+    expect(screen.queryByText(CHECKING)).toBeNull();
+    expect(reads).toHaveLength(again);
+    await add();
+    expect(reads).toHaveLength(again + 1);
+  }
+  await limits(99);
+  expect(upload).toHaveBeenCalledOnce(); // the first one was dropped, and the box said so
+});
+
+test("closing the box names an image that still waits for the limits", async () => {
+  const onLeftBehind = vi.fn();
+  const { view, add } = awaitingLimits(onLeftBehind);
+  await add();
+  view.unmount();
+  expect(onLeftBehind).toHaveBeenCalledExactlyOnceWith(
+    "“file-1.png” was not attached: the message box closed before it was ready. Add it again.",
+  );
 });
 
 test("a box for text alone says nothing of image limits while the draft holds an image", async () => {

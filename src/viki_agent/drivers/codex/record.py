@@ -11,7 +11,8 @@ CODEX = Provider(
     project_paths={".agents": "folder"},
     instructions={"AGENTS.md": "base", "AGENTS.override.md": "omit"},
     shell_skills=True,
-    image_limits=ImageLimits(max_file_bytes=5 << 20, max_turn_bytes=20 << 20, max_dimension=8000),
+    # Base64 takes 13 1/3 MiB for 10 MiB of images. Leave room for text in the 16 MiB frame.
+    image_limits=ImageLimits(max_file_bytes=5 << 20, max_turn_bytes=10 << 20, max_dimension=8000),
     cli=Cli(
         program="codex",
         npm="@openai/codex",

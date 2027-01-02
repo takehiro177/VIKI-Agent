@@ -24,6 +24,7 @@ from viki_agent.catalog import (
 from viki_agent.drivers.codex.driver import history_events
 from viki_agent.drivers.codex.inventory import skill_inventory, skill_list_params
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, find_cli
+from viki_agent.drivers.images import HistoryMedia
 from viki_agent.drivers.kit import chat_log
 from viki_agent.drivers.kit.chat_log import preview as _preview
 from viki_agent.events import (
@@ -88,8 +89,8 @@ def _before(turn: dict[str, Any], cutoff: float) -> bool:
     return type(stamp) is int and stamp < cutoff
 
 
-def _by_turn(turns: list[Any]) -> list[list[Event]]:
-    return [history_events([turn]) for turn in turns]
+def _by_turn(turns: list[Any], media: HistoryMedia | None) -> list[list[Event]]:
+    return [history_events([turn], media) for turn in turns]
 
 
 def _flatten(newest_first: list[list[Event]]) -> list[Event]:
@@ -104,24 +105,28 @@ class _Part(NamedTuple):
     message: bool
 
 
-def _part(head: dict[str, Any], item: object) -> _Part:
-    events = [
-        event
-        for event in history_events([{**head, "items": [item]}])
-        if not isinstance(event, TurnStarted | TurnDone)
-    ]
+async def _part(head: dict[str, Any], item: object, media: HistoryMedia | None) -> _Part:
+    turn = [{**head, "items": [item]}]
+    if isinstance(item, dict) and item.get("type") == "userMessage":
+        # Verifying a local copy can read several MiB from disk.
+        projected = await asyncio.to_thread(history_events, turn, media)
+    else:
+        projected = history_events(turn)
+    events = [event for event in projected if not isinstance(event, TurnStarted | TurnDone)]
     # An array's size less one bracket counts each entry and its comma.
     size = history_page_bytes(events) - 1 if events else 0
     return _Part(events, size, isinstance(item, dict) and item.get("type") in _MESSAGES)
 
 
-async def _parts(head: dict[str, Any], items: list[object]) -> list[_Part]:
+async def _parts(
+    head: dict[str, Any], items: list[object], media: HistoryMedia | None = None
+) -> list[_Part]:
     """A whole turn can hold tens of thousands of items. Let live chats run between them."""
     parts: list[_Part] = []
     for index, item in enumerate(items):
         if index % 100 == 99:
             await asyncio.sleep(0)
-        parts.append(_part(head, item))
+        parts.append(await _part(head, item, media))
     return parts
 
 
@@ -286,7 +291,8 @@ class _HistoryConnection:
 
 
 class CodexConversations:
-    def __init__(self, cwd: Path) -> None:
+    def __init__(self, cwd: Path, history_media: HistoryMedia | None = None) -> None:
+        self._history_media = history_media
         self._cwd = cwd
         self._listing = asyncio.Lock()
         self._list_rpc: CodexRPC | None = None
@@ -557,10 +563,12 @@ class CodexConversations:
                 result, shortened = await self._large_turn(params, reading)
             turns = [t for t in result["data"] if isinstance(t, dict) and t.get("status") in _ENDED]
             # Off the loop: a turn can hold tens of thousands of steps.
-            read = await asyncio.to_thread(_by_turn, turns)
+            read = await asyncio.to_thread(_by_turn, turns, self._history_media)
             if shortened and turns:
                 parts = _shortened(
-                    turns[0], await _parts(turns[0], turns[0].get("items") or []), for_page=False
+                    turns[0],
+                    await _parts(turns[0], turns[0].get("items") or [], self._history_media),
+                    for_page=False,
                 )
                 read[0] = _turn_events(history_events([{**turns[0], "items": []}]), parts)
             for events in read:
@@ -575,7 +583,9 @@ class CodexConversations:
                 start = {"cursor": None, "limit": 1, "itemsView": "summary", "sortDirection": "asc"}
                 with suppress(CodexRPCError):
                     result = await self._history_call("thread/turns/list", {**params, **start})
-                    reading.first = history_events(result["data"][:1])
+                    reading.first = await asyncio.to_thread(
+                        history_events, result["data"][:1], self._history_media
+                    )
 
     async def _turns(self, thread: str, cutoff: float | None, reading: _Reading) -> None:
         """Read whole turns into `reading`, newest first, until the page is full."""
@@ -635,7 +645,7 @@ class CodexConversations:
                     items = turn.get("items")
                     parts: list[_Part] | None
                     if view == "full" or items:
-                        parts = await _parts(turn, items or [])
+                        parts = await _parts(turn, items or [], self._history_media)
                         if shortened:
                             parts = await asyncio.to_thread(_shortened, turn, parts)
                     else:
@@ -713,7 +723,7 @@ class CodexConversations:
                             met = True
                             break
                         seen.add(key)
-                    parts.append(_part(turn, item))
+                    parts.append(await _part(turn, item, self._history_media))
                     size += parts[-1].size
                 if room is not None and size > room:
                     return None, 0

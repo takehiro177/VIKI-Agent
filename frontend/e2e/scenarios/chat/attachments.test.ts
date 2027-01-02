@@ -1,7 +1,7 @@
 /**
  * e2e: the attachment picker, drop, paste, an upload refusal, many thumbnails, a Markdown
  * text-insert offer and a reload, all against the real backend and a real (tiny) image decode.
- * Only the last test sends a turn, because the reload test counts the sends before it.
+ * Only the last two tests send turns, because the reload test counts the sends before it.
  */
 import type { Browser, JSHandle, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -37,7 +37,11 @@ let server: Server;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
-  server = await startServer({ fixture: "tests/fixtures/claude/text-two-turns.jsonl" });
+  server = await startServer({
+    bots: true,
+    codex: true,
+    fixture: "tests/fixtures/claude/text-two-turns.jsonl",
+  });
   browser = await launchEdge();
 }, 60_000);
 
@@ -231,6 +235,30 @@ test("a Ready image survives reload in storage without populating or sending a n
   const commands = await page.request.get(`${server.origin}/api/v2/commands`, { headers });
   expect((await commands.json()).commands).toHaveLength(0);
   await page.close();
+});
+
+test("Codex receives the picture and its chat still shows it after reload", async () => {
+  const page = await openComposer();
+  try {
+    await page.getByRole("button", { name: "Agent: Claude Code" }).click();
+    await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
+    // At once: the picture waits for Codex's own limits.
+    await page.locator("input.attachment-picker-input").setInputFiles({
+      name: "dot.png",
+      mimeType: "image/png",
+      buffer: fileBuffer(PNG_BASE64),
+    });
+    await waitForText(page, ".attachment-item-status", READY);
+    await send(page, "Describe the dot");
+    const reply = page.getByText("Received a PNG.", { exact: true });
+    await reply.first().waitFor();
+    await page.reload();
+    await reply.first().waitFor();
+    await page.locator(".turn .message-image-button:not([disabled])").click();
+    await page.locator(".message-image-overlay").waitFor();
+  } finally {
+    await page.close();
+  }
 });
 
 test("a sent image opens over the whole window, not inside its message", async () => {

@@ -35,7 +35,7 @@ Slack and Discord only take plain new top-level text: no files, and no thread re
 A Bot works your organization's cards in one vault, in the role its agent profile gives it. It also has its own reopenable conversation, separate from your regular chats.
 Bot chats are listed in the **Bots** section of the left sidebar, above the dated **Chats** list. Starting the app lists your Bots without preparing conversations.
 
-In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** or **Codex** for each Bot. Choose **New task thread** to start with that agent. If the first Bot in a shared thread uses Codex, remove images before sending. Existing chats keep their agent. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
+In **Settings › Bots**, under **Agent for new chats**, choose **Claude Code** or **Codex** for each Bot. Choose **New task thread** to start with that agent. The first Bot in a shared thread receives any pictures you attach. Existing chats keep their agent. Routines and automatic card runs use Claude Code. A Bot chat keeps its agent when it receives a card.
 
 The **Bots** section shows each Bot of the active vault on one row, in team order. A row has an arrow, the Bot's face, its name, and at the right either how many of its chats are working or when its newest chat last changed (a time for today, a date for an earlier day). Select the row to open the Bot's main chat as a tab. The arrow folds and unfolds the Bot's chats; selecting the row does not. The Bot whose chat is in front starts unfolded.
 
@@ -169,8 +169,7 @@ current agent. The task and results can reach another provider. Earlier source c
 While a Bot works, press Enter or choose **Steer** to send it a message right away: it reads it
 after its current step, and its reply continues under your message. This works in Codex and in
 Claude Code 2.1.281, 2.1.332 or 2.1.358. On other Claude Code versions, your text goes back in the box.
-Steer takes text only. While
-files are in the box it is off, and the files go with your next message after the run.
+Steer takes text only. Send pictures with your next message after the run.
 
 **Stop** in the message box, or Esc, stops the current Bot and further handoffs; a message still
 waiting then runs next in that Bot's chat. Turning a participant off also stops

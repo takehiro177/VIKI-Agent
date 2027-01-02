@@ -5,6 +5,8 @@
  * can be unit-tested in plain Node; `window.mjs` wires it to `session` and `BrowserWindow`.
  */
 
+import { fileURLToPath } from "node:url";
+
 /** The only origin the desktop app's windows may load or interact with. */
 export const APP_ORIGIN = "http://127.0.0.1:8765";
 
@@ -289,6 +291,7 @@ export function windowOptions({ icon, devTools, spellcheck }) {
     autoHideMenuBar: true,
     ...(icon ? { icon } : {}),
     webPreferences: {
+      preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,

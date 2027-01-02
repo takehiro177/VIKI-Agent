@@ -1,8 +1,8 @@
 /**
  * @module window
  * Electron wiring for the VIKI Agent desktop window: applies `policy.mjs` to a session, the
- * application menu and each `BrowserWindow`. Windows load no preload script; `windowOptions`
- * keeps the page context-isolated, sandboxed and without Node.
+ * application menu and each `BrowserWindow`. The preload exposes only the path of a supplied File.
+ * `windowOptions` keeps the page context-isolated, sandboxed and without Node.
  */
 
 import { BrowserWindow, dialog, Menu } from "electron";

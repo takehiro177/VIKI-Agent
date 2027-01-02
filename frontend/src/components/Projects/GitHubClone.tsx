@@ -18,7 +18,7 @@ function message(code: string) {
   return tf(key in en ? key : "projects.clone.error.other", { sshHost: `git${"@"}github.com` });
 }
 
-function running(
+export function running(
   job: ProjectClone | null | undefined,
 ): job is Extract<ProjectClone, { phase: "downloading" | "writing" | "adding" }> {
   return job?.phase === "downloading" || job?.phase === "writing" || job?.phase === "adding";
