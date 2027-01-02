@@ -85,7 +85,7 @@ def hand_over(
         if not provider(caller).app_tools:
             assert reply == MSG_NOT_OFFERED
         else:
-            assert reply.startswith("Not started (off):"), reply
+            assert reply.startswith(f"Not started (cannot_take): {record.name} "), reply
         assert not any(f["type"] == "permission.requested" for f in frames)
         assert list(stage.drivers) == [sid]
         return None
@@ -416,7 +416,8 @@ def test_review_omits_project_settings_at_any_depth(agent: AgentProvider) -> Non
         if "/" not in path and (path == record.home or record.project_paths[path] == "folder"):
             assert path in AGENT_FOLDERS and path in MSG_VAULT
             assert (path in SHELL_SKILL_FOLDERS) == record.shell_skills
-    for name, how in record.instructions.items():
-        assert name.casefold() in INSTRUCTION_NAMES
-        assert review_copy._left_out(name) == (how == "omit")
-        assert (name.lower() in review_copy._ORDERS) == (how == "base")
+    for path, how in record.instructions.items():
+        assert Path(path).name.casefold() in INSTRUCTION_NAMES
+        assert review_copy._left_out(path) == (how == "omit")
+        assert review_copy._left_out(f"sub/{path.upper()}") == (how == "omit")
+        assert (f"/{path.casefold()}" in review_copy._ORDERS) == (how == "base")

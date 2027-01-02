@@ -1,12 +1,12 @@
 # Welcome to VIKI Agent
 
-VIKI Agent is the Decision Engine for an autonomous software factory, using Claude Code and Codex. Replies come from the model you select and can be wrong.
+VIKI Agent is the Decision Engine for an autonomous software factory. You choose the chat agent and model. Replies can be wrong.
 
 ## What VIKI Agent is
 
 The app runs on your computer. Your organization keeps what it knows, what it decided and why in one Markdown vault. For
 example, it decided to keep identical rows because they can represent separate orders.
-With that note, Claude Code or Codex can explain why a retry should resume after the
+With that note, your chat agent can explain why a retry should resume after the
 last saved row. Discarding matching rows could lose a valid order.
 
 The **Decision Engine** works out what should happen next and tells you why. Under
@@ -27,12 +27,11 @@ VIKI Agent opens in its own window or a Chromium app window. Change its assistan
 
 ## What it is not
 
-VIKI Agent is independent of Anthropic and OpenAI.
+VIKI Agent is independent of Anthropic, OpenAI and GitHub.
 
 ## What you need
 
-Install the CLI for the agent you want to use, or both so they can hand each other work. Choose
-**Claude Code** or **Codex** in the setup guide. You can also manage either sign-in in **Settings** › **Providers**.
+Choose your agent in the setup guide and install its CLI. You can also sign in under **Settings** › **Providers**.
 
 - For Claude Code, use the [Claude Code setup guide](https://code.claude.com/docs/en/setup).
   Select **Sign in** to use your Claude plan. If the terminal window does not open, run
@@ -40,6 +39,8 @@ Install the CLI for the agent you want to use, or both so they can hand each oth
 - For Codex, install [Codex CLI](https://developers.openai.com/codex/cli) 0.166.0 or later.
   Select **Sign in with ChatGPT**, finish in your browser, and use **Check Codex** to
   refresh its status.
+- For GitHub Copilot, install [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) 1.0.127 or later.
+  Select **Sign in with GitHub** and finish in your browser. Copilot can also use the GitHub CLI (gh) sign-in.
 
 Use Windows 11, macOS on Apple silicon, or desktop Linux. Saving notes needs an NTFS
 drive on Windows, an APFS drive on macOS, or an ext4, XFS, Btrfs or tmpfs drive on Linux.
@@ -69,19 +70,19 @@ Not sure what to ask? Start with one of these, in your own words:
 - "Draft a note about today's meeting, and show it to me before you save it."
 - In a project: "Explain how this project is organized, then suggest one small improvement."
 - "Plan how to tidy up my notes folder, and wait for my go-ahead before changing anything."
-- In a project, with both agents set up, ask a Claude Code chat: "Have Codex check my change."
+- In a project, with Claude Code and Codex set up, ask a Claude Code chat: "Have Codex check my change."
 
 ## Common questions
 
 ### Am I talking to a person?
-You are talking to the AI model you selected through Claude Code or Codex.
+You are talking to the AI model you selected for your chat.
 
 ### Which service receives my messages?
 The selected agent sends your messages to its provider. A Claude Code chat with a custom
 model connection uses the endpoint you set up in VIKI Agent.
 
 ### Do I need an API key?
-A Claude plan or a ChatGPT sign-in can start a chat with its agent. Claude Code also uses an
+You can use a Claude plan, a ChatGPT sign-in or a GitHub account with Copilot access. Claude Code also uses an
 API key or cloud provider you configured in Claude Code. To use a custom model connection
 through VIKI Agent, open **Providers** and enter the endpoint and any key it requires.
 
@@ -92,7 +93,7 @@ Choose **Set up later**. You can keep chatting and pick a vault another time.
 Bots need an active vault. **Start with VIKI (recommended)** adds the team when you create the vault. The Bots appear in the **Bots** section of the left sidebar when the vault opens.
 
 ### Is anything VIKI Agent does sandboxed?
-Claude Code uses its own permissions and hooks. Ordinary Codex chats and Codex Bot chats
+GitHub Copilot starts in **Ask**. Its permission cards do not sandbox commands. Claude Code uses its own permissions and hooks. Ordinary Codex chats and Codex Bot chats
 default to **Full access** even in protected and read-only vaults. They can use files and
 the network with your account’s permissions. VIKI Agent checks Bot commands and file
 changes in **Full access** and **Ask for approval**. **Approve for me** turns off those
@@ -102,5 +103,5 @@ Bot checks. To sandbox an ordinary chat, choose
 requests under **Settings** › **Chat** › **Worker chats**.
 
 ### Where do my chats go?
-Each agent keeps its own chat history on this computer. Reopen the chat from the sidebar
-to resume it with that agent.
+Chat history stays on this computer. VIKI Agent keeps a local record of Copilot chats.
+Reopen the chat from the sidebar to resume it with its agent.

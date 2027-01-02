@@ -18,6 +18,7 @@ export const catalog = defineCatalog({
     "handover.refused.not_allowed": "This chat cannot hand work over",
     "handover.refused.plan_mode": "{agent} cannot take work from a chat in Plan mode",
     "handover.refused.agent_not_ready": "{agent} is not installed or not signed in",
+    "handover.refused.cannot_take": "{agent} cannot take this kind of work",
     "handover.refused.agent_limit": "{agent} is at its usage limit",
     "handover.refused.no_such_model": "{agent} has no such model or effort",
     "handover.refused.full": "3 handed-over chats are already at work",

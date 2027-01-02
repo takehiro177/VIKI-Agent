@@ -27,6 +27,7 @@ CODEX = Provider(
         effort="chat.codex_effort",
         mode_unset="full_access",
         mode_unread="ask",
+        unchecked=None,
     ),
     worker_modes={"ask": "ask", "auto": "auto_review"},
     reader_mode="ask",
@@ -39,6 +40,7 @@ CODEX = Provider(
     forks=False,
     own_account=True,
     profiles=False,
+    app_record=False,
     bots=BotLaunch(
         mode="full_access",
         checked=frozenset({"ask", "full_access"}),

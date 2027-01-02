@@ -6,9 +6,14 @@ import {
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
 import type { AgentProvider } from "../../protocol";
+import { CHAT_CAPABILITIES } from "../../state/chatAgents";
 import type { ToolsInventoryChat } from "../Profiles/ToolsInventory";
 
-export type InventoryChat = ToolsInventoryChat & { agent?: AgentProvider | undefined };
+export type InventoryChat = ToolsInventoryChat;
+
+/** The chats whose inventory can be read at all. */
+export const listingChats = <T extends InventoryChat>(chats: readonly T[]) =>
+  chats.filter((chat) => CHAT_CAPABILITIES[chat.agent ?? "claude"].listsServers);
 
 type Load = {
   api: InventoryApi;

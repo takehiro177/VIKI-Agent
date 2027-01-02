@@ -12,6 +12,8 @@ import {
   type McpServerRow,
   type ToolInventory,
 } from "../../clients/conversations/inventoryApi";
+import type { AgentProvider } from "../../protocol";
+import { listingChats } from "../Capabilities/useChatInventory";
 import { localClock } from "../Context/localClock";
 import { type BotMcpRowState, botMcpStateText } from "./botMcpRows";
 import "./AgentsView.css";
@@ -20,6 +22,7 @@ import "./CapabilityContext.css";
 export interface ToolsInventoryChat {
   sessionId: string;
   title: string;
+  agent?: AgentProvider | undefined;
 }
 
 export interface ToolsInventoryProps {
@@ -113,7 +116,8 @@ function ListPart({
   );
 }
 
-export function ToolsInventory({ api, chats }: ToolsInventoryProps): ReactElement {
+export function ToolsInventory({ api, chats: running }: ToolsInventoryProps): ReactElement {
+  const chats = listingChats(running);
   const [selected, setSelected] = useState<string | null>(null);
   const [load, setLoad] = useState<Load | null>(null);
   const controllerRef = useRef<AbortController | null>(null);

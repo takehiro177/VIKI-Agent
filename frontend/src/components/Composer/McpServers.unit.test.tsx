@@ -896,3 +896,20 @@ test("another agent's chat names that agent in its refusals", async () => {
     row.mcp = mcp;
   }
 });
+
+test("a Copilot chat's servers are not listed: nothing is read and the dialog says where they go", () => {
+  const get = vi.fn(() => Promise.resolve(inventory()));
+  render(
+    <McpServersButton agent="copilot" inventoryApi={{ get }} sessionId="chat" running={false} />,
+  );
+  openDialog();
+  const dialog = within(screen.getByRole("dialog", { name: "MCP servers" }));
+  expect(dialog.getByRole("status").textContent).toBe(
+    "GitHub Copilot's MCP servers are not listed here.",
+  );
+  expect(dialog.getByText("copilot/mcp-config.json")).toBeTruthy();
+  expect(dialog.queryByRole("textbox")).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(dialog.queryByText(/Send a message|inspect tools/)).toBeNull();
+  expect(get).not.toHaveBeenCalled();
+});

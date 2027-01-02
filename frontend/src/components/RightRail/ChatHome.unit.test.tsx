@@ -110,8 +110,13 @@ test("a finished live turn says how long ago it ended", () => {
   expect(screen.getAllByText("Done")).toHaveLength(1);
 });
 
-test.each([false, true])("Home shows the reported Codex turn duration (history %s)", (history) => {
-  mount(view([turn("a", { durationMs: 40_000, history })], { provider: "codex" }));
+test.each([
+  ["codex", false],
+  ["codex", true],
+  ["copilot", false],
+  ["copilot", true],
+] as const)("Home shows the reported %s turn duration (history %s)", (provider, history) => {
+  mount(view([turn("a", { durationMs: 40_000, history })], { provider }));
   const card = screen.getByRole("region", { name: "Chat status" });
   expect(within(card).getByText(/40s elapsed/)).toBeTruthy();
 });

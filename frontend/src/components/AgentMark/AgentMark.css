@@ -71,7 +71,7 @@
   }
 }
 
-/* A row whose chat two agents wrote: the logos side by side, never pressed by the title. */
+/* Keep the chat’s agent logos side by side, clear of the title. */
 .row-agents {
   flex: none;
   display: inline-flex;

@@ -35,6 +35,7 @@ def _record(agent: str, name: str, home: str, *, plain: bool) -> Provider:
             effort=f"chat.{agent}_effort",
             mode_unset="ask",
             mode_unread="ask",
+            unchecked=None,
         ),
         modes={"ask": "ask", "careful": "auto", "free": "full"},
         worker_modes=None if plain else {"ask": "ask", "auto": "careful"},
@@ -51,6 +52,7 @@ def _record(agent: str, name: str, home: str, *, plain: bool) -> Provider:
         watches_bot_chats=False,
         forks=False,
         profiles=False,
+        app_record=plain,
     )
 
 

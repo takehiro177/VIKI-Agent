@@ -2,9 +2,9 @@
 
 ``scripts/compile.py`` builds VIKI Agent with Nuitka's ``--mode=standalone`` into one binary,
 ``viki-agent``/``viki-agent.exe``, entered through ``src/viki_agent_main.py``. That binary's
-``--viki-worker <name>`` subcommand replaces the four ``[python, "-I", "-B", <script>, ...]``
-child processes a source run starts for the voice, media and voice-pack-setup helpers. This
-module holds what both the main program and every call site need: which worker names exist, the
+``--viki-worker <name>`` subcommand replaces the ``[python, "-I", "-B", <script>, ...]``
+child processes a source run starts for the voice, media, voice-pack-setup and agent-hook helpers.
+This module holds what both the main program and every call site need: which worker names exist, the
 compiled binary's own file name, where the app is installed, and the argv a call site builds for
 either mode. Stdlib only, so it can be imported from anywhere, including the voice worker, whose
 own import contract stays stdlib-only until the engine loads.
@@ -19,7 +19,7 @@ from pathlib import Path
 
 COMPILED = "__compiled__" in globals()
 WORKER_FLAG = "--viki-worker"
-WORKERS = frozenset({"voice", "media", "voice-pack-setup"})
+WORKERS = frozenset({"voice", "media", "voice-pack-setup", "agent-hook"})
 APP_BINARY = "viki-agent.exe" if sys.platform == "win32" else "viki-agent"
 
 

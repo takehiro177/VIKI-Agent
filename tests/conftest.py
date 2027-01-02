@@ -244,6 +244,14 @@ def no_real_codex(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
 
 
 @pytest.fixture(scope="session", autouse=True)
+def no_real_copilot(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Only tests that name a scripted CLI may start Copilot, even for an account check."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("VIKI_COPILOT_CLI", str(tmp_path_factory.getbasetemp() / "no-copilot.exe"))
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
 def posix_system_deny(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """On POSIX, let tests register folders in pytest's temp directory.
 

@@ -10,6 +10,7 @@ export type ToolKind =
   | "web"
   | "agent"
   | "todo"
+  | "question"
   | "skill"
   | "mcp"
   | "other";
@@ -45,6 +46,7 @@ const KINDS: Readonly<Record<ToolKind, ToolWords>> = {
   web: words("globe", "Fetching", "Fetched", "Tried to fetch", "page", "pages"),
   agent: words("agents", "Calling agent", "Called agent", "Tried to call agent", "time", "times"),
   todo: words("check", "Updating tasks", "Updated tasks", "Tried to update tasks", "time", "times"),
+  question: words("question", "Asking", "Asked", "Tried to ask", "question", "questions"),
   skill: words("star", "Using", "Used", "Tried to use", "skill", "skills"),
   mcp: words("plug", "Calling", "Called", "Tried to call", "tool", "tools"),
   other: words("wrench", "Calling", "Called", "Tried to call", "tool", "tools"),
@@ -60,6 +62,7 @@ const TOOL_KIND = new Map<string, ToolKind>(
     web: ["WebFetch", "WebSearch"],
     agent: ["Agent", "Task", "Workflow"],
     todo: ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"],
+    question: ["AskUserQuestion", "request_user_input"],
     skill: ["Skill"],
     mcp: ["MCP"],
   }).flatMap(([kind, tools]) => tools.map((tool) => [tool, kind as ToolKind] as const)),

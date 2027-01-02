@@ -3,7 +3,7 @@
 import type { AccountState } from "../../clients/app/accountApi";
 import type { ProviderReadiness } from "../../clients/app/shellApi";
 import { t } from "../../i18n/t";
-import { CHAT_AGENTS, type ChatAgent } from "../../state/chatAgents";
+import { CHAT_AGENTS, CHAT_CAPABILITIES, type ChatAgent } from "../../state/chatAgents";
 
 export interface Mention {
   start: number;
@@ -47,7 +47,7 @@ export function claudeBlockedReason(claude: ProviderReadiness | undefined): stri
 export function accountBlockedReason(state: AccountState | undefined): string | undefined {
   if (state === "missing") return t("chat.agent.mention.missing");
   if (state === "signed_out") return t("chat.agent.mention.signed_out");
-  if (state === "unavailable") return t("chat.agent.mention.not_ready");
+  if (state === "unavailable" || state === "outdated") return t("chat.agent.mention.not_ready");
   return undefined;
 }
 
@@ -57,8 +57,11 @@ export function handOverAgents(
   own: ChatAgent,
   ready: Partial<Record<ChatAgent, string | undefined>>,
 ): MentionAgent[] {
-  const [first, ...rest] = CHAT_AGENTS.filter((agent) => agent !== own && agent in ready);
-  const order = [...(first ? [first] : []), ...(own in ready ? [own] : []), ...rest];
+  const available = CHAT_AGENTS.filter(
+    (agent) => CHAT_CAPABILITIES[agent].worker && agent in ready,
+  );
+  const [first, ...rest] = available.filter((agent) => agent !== own);
+  const order = [...(first ? [first] : []), ...(available.includes(own) ? [own] : []), ...rest];
   return order.map((agent) => ({ agent, blocked: ready[agent] }));
 }
 

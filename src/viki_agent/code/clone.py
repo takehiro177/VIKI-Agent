@@ -33,6 +33,7 @@ from viki_agent.workspaces import (
     _reparse,
     chain_has_reparse,
     instruction_hashes,
+    unlinked,
 )
 
 TIMEOUT_S = 30 * 60
@@ -447,16 +448,27 @@ def _link_target(root: Path, path: Path) -> Path:
     return current
 
 
+def _checked(root: Path, name: str) -> Path | None:
+    """Where an entry of the clone leads, None without one. An entry in a folder of its own, such
+    as `.github`, is looked at only once that folder is checked."""
+    place = root
+    for part in name.split("/"):
+        entry = place / part
+        try:
+            entry.lstat()
+        except FileNotFoundError, NotADirectoryError:
+            return None
+        place = _link_target(root, entry)
+    return place
+
+
 def _check_links(root: Path) -> dict[str, str]:
     files = {}
     for name in INSPECTION_PATHS:
-        entry = root / name
-        try:
-            entry.lstat()
-        except FileNotFoundError:
+        target = _checked(root, name)
+        if target is None:
             continue
-        target = _link_target(root, entry)
-        if name in INSTRUCTION_FILES:
+        if name in INSTRUCTION_FILES and unlinked(root, name) is not None:
             files[name] = target
         if name not in INSPECTION_DIRS:
             continue

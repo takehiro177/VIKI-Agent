@@ -20,6 +20,9 @@ def _install() -> None:
     roster.provider = _provider
     roster.PROVIDERS = (*roster.PROVIDERS, *_extra.values())
     roster.PROVIDER_HOMES = frozenset(record.home for record in roster.PROVIDERS)
+    roster.INSTRUCTIONS |= {
+        path.casefold() for record in _extra.values() for path in record.instructions
+    }
 
     # Importing setup any earlier would freeze the old lists in settings and storage.
     from tests.providers.sample import SampleAccount, SampleChats, SampleCli, SampleHistory

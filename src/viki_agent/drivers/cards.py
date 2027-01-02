@@ -1,4 +1,4 @@
-"""Shared intake limits for native cards."""
+"""What the cards of every agent share: how much fits on one, and what it asks."""
 
 import json
 import math
@@ -11,6 +11,40 @@ MAX_PERMISSION_BYTES = 8 << 10
 MAX_QUESTION_BYTES = 6 * MAX_PERMISSION_BYTES
 MAX_PERMISSION_DEPTH = 16
 MAX_PERMISSION_NODES = 2048
+
+# A permission card asks its question in plain words, worded from what the tool is about to do, and
+# not with one line for everything. It is on the wire and not in the browser for the same reason as
+# the row's words. Write asks "create or overwrite": nobody has looked whether the file is there.
+_TOOL_QUESTIONS: dict[str, str] = {
+    "Bash": "May I run this command?",
+    "PowerShell": "May I run this command?",
+    "Shell": "May I run this command?",
+    "Read": "May I read this file?",
+    "List": "May I list this folder?",
+    "Edit": "May I change this file?",
+    "Write": "May I create or overwrite this file?",
+    "NotebookEdit": "May I change this notebook?",
+    "Grep": "May I search files with this pattern?",
+    "Glob": "May I search files with this pattern?",
+    "Search": "May I search files with this pattern?",
+    "WebFetch": "May I read this web page?",
+    "WebSearch": "May I search the web for this?",
+    "Agent": "May I run a subagent?",
+    "Task": "May I run a subagent?",
+    "Workflow": "May I run a subagent?",
+}
+GENERIC_TOOL_QUESTION = "May I do this?"
+
+
+def tool_question(tool: str) -> str:
+    """The permission card's headline for `tool`, in English.
+
+    An MCP tool is named by its server, which the user chose to install, so it gets its own
+    sentence. One that this app has never seen falls back to the generic line: the card must
+    still say something true about it."""
+    if tool.startswith("mcp__"):
+        return "May I use this external tool?"
+    return _TOOL_QUESTIONS.get(tool, GENERIC_TOOL_QUESTION)
 
 
 def card_json(tool: str, tool_input: dict[str, Any], *, limit: int) -> str | None:

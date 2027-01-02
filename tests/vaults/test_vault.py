@@ -247,6 +247,17 @@ def test_write_only_names_and_prefixes_exclude_writes_but_not_reads() -> None:
         assert not vault_module.excluded_part(name, write=True), name
 
 
+def test_an_instruction_file_with_a_folder_of_its_own_is_refused_only_there() -> None:
+    def refused(ref: str) -> bool:
+        return vault_module.excluded_write(ref.split("/"))
+
+    name = "copilot-instructions.md"
+    for ref in (f".github/{name}", f"sub/.GitHub/{name.upper()}", "sub/GEMINI.md", ".git/x.md"):
+        assert refused(ref), ref
+    for ref in (name, f"docs/{name}", ".github/README.md", f"x.github/{name}", f".github/{name}/x"):
+        assert not refused(ref), ref
+
+
 def test_reader_lists_write_only_names_and_refuses_private_names_at_any_depth(
     tmp_path: Path,
 ) -> None:

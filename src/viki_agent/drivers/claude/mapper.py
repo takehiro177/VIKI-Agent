@@ -452,46 +452,6 @@ def tool_row(
     return ToolRow(head=_cut(head, limit), rest=_cut(rest, limit), tail="")
 
 
-# A permission card asks its question in plain words, worded from what the
-# tool is about to do — "May I read this web page?" for a fetch, not one generic line
-# for everything. The wording lives beside tool_row because it is the same per-tool knowledge, and
-# on the wire rather than in the browser for the same reason the row grammar is. Write asks
-# "create or overwrite" rather than assuming either: the mapper cannot and must not check the
-# filesystem, so it cannot know whether the path already exists (Edit, only ever applied to a
-# file that already exists, keeps the plain overwrite phrasing).
-_TOOL_QUESTIONS: dict[str, str] = {
-    "Bash": "May I run this command?",
-    "PowerShell": "May I run this command?",
-    "Read": "May I read this file?",
-    "Edit": "May I change this file?",
-    "Write": "May I create or overwrite this file?",
-    "NotebookEdit": "May I change this notebook?",
-    "Grep": "May I search files with this pattern?",
-    "Glob": "May I search files with this pattern?",
-    "WebFetch": "May I read this web page?",
-    "WebSearch": "May I search the web for this?",
-    "Agent": "May I run a subagent?",
-    "Task": "May I run a subagent?",
-    # Workflow is a subagent tool everywhere else in this module (_SUBAGENT_TOOLS); without it
-    # here the card fell through to the generic sentence AND to the generic row, whose "first
-    # string argument" is a Workflow's whole script source.
-    "Workflow": "May I run a subagent?",
-}
-
-GENERIC_TOOL_QUESTION = "May I do this?"
-
-
-def tool_question(tool: str) -> str:
-    """The permission card's headline for `tool`, in English.
-
-    An MCP tool is named by its server, which the user chose to install, so it gets its own
-    sentence rather than the catch-all. Anything genuinely unknown falls back to the generic
-    line — the card must still say something true about a tool this app has never seen."""
-    if tool.startswith("mcp__"):
-        return "May I use this external tool?"
-    return _TOOL_QUESTIONS.get(tool, GENERIC_TOOL_QUESTION)
-
-
 def _result_text(content: Any) -> str:
     """The tool_result content as text: a string as-is, or its text blocks joined with "\n"."""
     if isinstance(content, str):

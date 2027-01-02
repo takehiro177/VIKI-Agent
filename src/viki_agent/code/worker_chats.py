@@ -563,11 +563,13 @@ class WorkerChats:
         own = self._agent(agent)
         if role == "review":
             mode = provider(agent).reader_mode
-            if mode is None or self._copies is None:
+            if mode is None:
+                raise WorkerError("worker_unsupported")
+            if self._copies is None:
                 raise WorkerError("workers_off")
         else:
             if provider(agent).worker_modes is None:
-                raise WorkerError("workers_off")
+                raise WorkerError("worker_unsupported")
             mode = await self._read(self._mode_beside, caller, agent, choice)
             if mode is None:
                 raise WorkerError("plan_mode")

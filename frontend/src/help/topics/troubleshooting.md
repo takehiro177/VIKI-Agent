@@ -6,7 +6,7 @@ What common messages in VIKI Agent mean, and what to do about each one.
 
 If you see **Claude Code is not ready to start a session.**, check the reason beside
 **Set up provider**. It names the problem, such as a missing Claude Code CLI or blocked billing.
-If Codex is ready, you can choose it when you open a new chat.
+If another agent is ready, you can choose it when you open a new chat.
 
 With **Let Claude Code use its other sign-in methods** turned off, blocked billing means Claude Code
 is signed in to, or set up to bill, an account other than your Claude subscription. Sign in with
@@ -26,7 +26,15 @@ does not open on any OS, run `claude auth login` yourself in a terminal.
 
 ## A chat will not start or send
 
-By default, VIKI Agent runs up to 30 sessions at once, counting chats on either agent, Bots, and routines. Set **Sessions running at once** in Settings › Chat to change the limit. At the limit, close a running chat or select **Change limit** and try again.
+By default, VIKI Agent runs up to 30 sessions at once, counting chats, Bots and routines. Set **Sessions running at once** in Settings › Chat to change the limit. At the limit, close a running chat or select **Change limit** and try again.
+
+## GitHub Copilot is not ready
+
+In **Settings** › **Providers**, open **GitHub Copilot CLI setup**. Install version 1.0.127 or later. To update, run `copilot update`. Choose **Sign in with GitHub**, finish in your browser and select **Check GitHub Copilot**.
+
+If a message names a file in `.github/hooks/`, the project has a hook that could run commands outside the approval cards. Choose another agent or a project without those hooks.
+
+If Copilot fails the check that it asks before each step, try a different version. **Use versions that could not be checked** applies only when the check could not run.
 
 ## Codex is not ready
 

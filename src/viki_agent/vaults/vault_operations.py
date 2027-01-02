@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from viki_agent import osfs, protection, storage
 from viki_agent.storage import StateError
-from viki_agent.vaults.vault import excluded_part
+from viki_agent.vaults.vault import excluded_write
 from viki_agent.vaults.vault_mutation import MAX_PUBLICATION_BYTES, OrdinaryMutationRoot
 from viki_agent.vaults.vault_publication import (
     PublicationError,
@@ -129,9 +129,15 @@ def _valid_path(ref: object, *, note: bool) -> bool:
     if not isinstance(ref, str) or not 1 <= len(ref) <= 512 or any(c in ref for c in "\x00\\:"):
         return False
     parts = ref.split("/")
-    if any(part in {"", ".", ".."} or excluded_part(part, write=True) for part in parts):
+    if any(part in {"", ".", ".."} for part in parts):
         return False
     return not note or PurePosixPath(parts[-1]).suffix.casefold() == ".md"
+
+
+def _may_be_named(ref: str) -> bool:
+    """Whether a new row may name this place. An update can put a place off limits that an older row
+    names: that one stays readable, and the lease refuses to finish it."""
+    return not excluded_write(ref.split("/"))
 
 
 def _valid_step(step: OperationStep, n: int) -> bool:
@@ -236,6 +242,7 @@ class OperationJournal:
             and kind in _KINDS
             and _valid_hash(request_sha256)
             and _valid_steps(steps)
+            and all(map(_may_be_named, _held(steps)))
         ):
             # No ID on a plan refusal: it names no row.
             raise PublicationError("invalid_operation")
@@ -446,6 +453,7 @@ class RecoveryStore:
             _canonical_uuid(workspace_id)
             and kind in {"deleted", "preimage"}
             and _valid_path(ref, note=True)
+            and _may_be_named(ref)
             and len(data) <= MAX_PUBLICATION_BYTES
         ):
             raise PublicationError("invalid_recovery")

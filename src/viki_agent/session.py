@@ -116,7 +116,7 @@ from viki_agent.llm.gateway import Gateway
 from viki_agent.messaging.bot_fence import FenceResolver, WriteFence
 from viki_agent.profiles.profile_capabilities import steer_supported
 from viki_agent.protection import ProtectionError
-from viki_agent.session_temp import SessionTemp
+from viki_agent.session_temp import SessionTemp, TempFolder
 from viki_agent.state import MODEL_UNSPECIFIED, AppState, Prefs
 from viki_agent.storage import StateError, patiently
 from viki_agent.turn_input import (
@@ -658,6 +658,8 @@ class SessionActor:
         # The transcript that holds the history: a fork's source (its entries are copied into
         # the fork with the same uuids and timestamps, and the fork's own file appears late).
         self.history_source = launch.fork_of or session_id
+        # Used before, with a record that this app keeps.
+        self._recorded = native_id is not None and provider_record(provider).app_record
         # Whether the chat is older than this launch.
         self._had_turns = self.transcript_expected or native_id is not None
 
@@ -886,12 +888,13 @@ class SessionActor:
 
     @property
     def transcript_expected(self) -> bool:
-        """The CLI should already have written this session's transcript: a resumed session, a
-        fork (its history is the source's file) or a session whose process was dropped after a
-        send, which re-arms a resume. False for a brand-new session during its first process:
-        the file appears on the first turn, and a reload racing that first write must not read
-        as a missing transcript, so `_sent` is deliberately not consulted."""
-        return bool(self._launch.resume or self._launch.fork_of is not None)
+        """This session's transcript should already be there: a resumed session, a
+        fork (its history is the source's file), a session whose process was dropped after a
+        send, which re-arms a resume, or one whose record this app keeps. False for a brand-new
+        session during its first process: the file appears on the first turn, and a reload racing
+        that first write must not read as a missing transcript, so `_sent` is deliberately not
+        consulted."""
+        return bool(self._launch.resume or self._launch.fork_of is not None or self._recorded)
 
     @property
     def own_run(self) -> bool:
@@ -2780,6 +2783,10 @@ class SessionManager:
         """Install the app-owned image resolver before any image turn can start a driver."""
         self._config = replace(self._config, resolve_attachment=resolver)
 
+    @property
+    def read_image(self) -> Callable[[Attachment], Awaitable[bytes]] | None:
+        return self._config.resolve_attachment
+
     def bind_limits(self, observer: Callable[..., None]) -> None:
         """Install the plan-limit observer every later spawn's driver reports rate limits to. It
         takes the reading, and `home` when the spawn runs on an extra account's Claude home."""
@@ -2984,9 +2991,13 @@ class SessionManager:
         self._agent_grants = grants
 
     def bind_session_temp(self, temp: SessionTemp) -> None:
-        """Install the root every later spawn's private `CLAUDE_CODE_TMPDIR` folder is made in.
-        Until it is installed, no process gets one."""
+        """Install the root every later spawn's private temp folder is made in. Until it is
+        installed, no process gets one."""
         self._session_temp = temp
+
+    def temp_folder(self) -> TempFolder | None:
+        """A private folder for one process, which that process's driver releases."""
+        return None if self._session_temp is None else self._session_temp.make()
 
     def native_model(self) -> str | None:
         """The native model default for a session restricted to subscription inference."""
@@ -3069,8 +3080,7 @@ class SessionManager:
                     "This model connection is unavailable. Check Providers in Settings.",
                 ) from None
         try:
-            if self._session_temp is not None:
-                config = replace(config, session_temp=self._session_temp.make())
+            config = replace(config, session_temp=self.temp_folder())
             if (
                 launch.agent_cli
                 and self._agent_grants is not None

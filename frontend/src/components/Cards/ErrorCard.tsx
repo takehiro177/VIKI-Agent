@@ -42,6 +42,20 @@ const ERROR_COPY: Record<ChatAgent, Partial<Record<ErrorCode, ErrorCopy>>> = {
     },
   },
   codex: {},
+  copilot: {
+    not_logged_in: {
+      title: "Not signed in to GitHub Copilot",
+      line: "Sign in to GitHub Copilot in Settings › Providers, then try again.",
+    },
+    cli_missing: {
+      title: "GitHub Copilot CLI was not found",
+      line: "Install GitHub Copilot CLI, then select Check GitHub Copilot in Settings › Providers.",
+    },
+    usage_limit: {
+      title: "GitHub Copilot has reached its usage limit",
+      line: "Check your monthly allowance on GitHub.",
+    },
+  },
 };
 
 export interface ErrorCardProps {
@@ -148,7 +162,11 @@ export function RateLimitCard({
   const line = paid
     ? `${t("chat.agent.limit.paid")} ${resets}`.trim()
     : resets ||
-      (refused ? "Wait a while, then send again." : "You can continue, but the limit is near.");
+      (refused && data.kind === "monthly"
+        ? t("chat.agent.limit.monthly")
+        : refused
+          ? "Wait a while, then send again."
+          : "You can continue, but the limit is near.");
   const model = ONE_MODEL[data.kind];
   const title = paid
     ? t("chat.agent.limit.paid_title")

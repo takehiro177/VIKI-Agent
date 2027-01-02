@@ -63,6 +63,7 @@ function mount(
   limitsApi?: AccountApi,
   tools: Pick<
     AppProps,
+    | "accountApis"
     | "assets"
     | "inventoryApi"
     | "decisionApi"
@@ -181,6 +182,73 @@ test(
   },
   TEST_HANG_GUARD_MS,
 );
+
+test("a new Copilot chat uses its own models, thinking levels and permission mode", async () => {
+  const copilot = {
+    ...readyProvider(),
+    status: async (): Promise<AccountStatus> => ({
+      state: "ready",
+      models: MODELS.map((model) => ({ ...model, label: `Copilot ${model.label}` })),
+      login_pending: false,
+    }),
+    limits: vi.fn(async () => null),
+  };
+  const codex = readyProvider();
+  const { container, socket, durable } = mount(codex, [], true, undefined, {
+    accountApis: { codex, copilot },
+    shell: fakeShellApi({
+      capabilities: capabilitiesFixture({ features: { codex: true, copilot: true } }),
+      settings: settingsFixture({ "onboarding.completed": true }),
+    }),
+  });
+  const chip = () => container.querySelector(".model-chip") as HTMLElement;
+  const mode = () => container.querySelector(".mode-chip") as HTMLElement;
+  fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "GitHub Copilot" }));
+  await waitFor(() => expect(chip()?.textContent).toContain("CLI default · low"));
+  expect(mode().textContent).toContain("Ask");
+  fireEvent.click(mode());
+  const modes = within(screen.getByRole("menu"));
+  for (const label of ["Ask", "Accept edits", "Auto", "Full access"]) {
+    expect(modes.getByText(label)).toBeTruthy();
+  }
+  fireEvent.click(modes.getByText("Accept edits"));
+  fireEvent.click(chip());
+  const models = within(screen.getByRole("menu"));
+  expect(models.getByText("Copilot GPT A")).toBeTruthy();
+  expect(models.queryByText("GPT B")).toBeNull();
+  fireEvent.click(models.getByText("Copilot GPT B"));
+  fireEvent.click(chip());
+  const levels = within(screen.getByRole("menu"));
+  expect(levels.queryByText("high")).toBeNull();
+  fireEvent.click(levels.getByText("max"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "Use Copilot" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const sessionId = await waitFor(() => {
+    const pick = socket.sent.find((message) => message.type === "session.set_mode");
+    expect(pick).toMatchObject({ mode: "accept_edits", generation: GENERATION });
+    return String(pick?.session_id);
+  });
+  expect(durable.submissions).toHaveLength(0);
+  act(() => {
+    socket.receive({
+      ...frame(1, "status", { state: "idle", mode: "accept_edits" }),
+      session_id: sessionId,
+    });
+  });
+  await waitFor(() => expect(durable.submissions).toHaveLength(1));
+  expect(socket.sent.filter((message) => message.type === "session.open")).toEqual([
+    expect.objectContaining({
+      session_id: sessionId,
+      provider: "copilot",
+      expected_model: "gpt-b",
+      expected_effort: "max",
+    }),
+  ]);
+  expect(copilot.limits).not.toHaveBeenCalled();
+});
 
 test("a draft with text stays closed once its tab is closed", async () => {
   mount(readyProvider(), [sessionRow({ session_id: ID, title: "Existing chat" })]);
@@ -1300,4 +1368,90 @@ test("changing a draft's Claude account replaces the pending skill lookup withou
   await act(async () => pending.resolve(skillList("work")));
   expect(screen.getByText("/personal")).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
+});
+
+function readyCopilot(status: () => Promise<AccountStatus> = readyProvider().status) {
+  const copilot = { ...readyProvider(), status: vi.fn(status) };
+  const codex = { ...readyProvider(), status: vi.fn(readyProvider().status) };
+  const tools = {
+    accountApis: { codex, copilot },
+    shell: fakeShellApi({
+      capabilities: capabilitiesFixture({ features: { codex: true, copilot: true } }),
+      settings: settingsFixture({ "onboarding.completed": true }),
+    }),
+  };
+  return { codex, copilot, tools };
+}
+
+const chooseCopilot = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "GitHub Copilot" }));
+  await screen.findByRole("button", { name: "Agent: GitHub Copilot" });
+};
+
+const typeMessage = (value: string) => {
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  act(() => box.focus());
+  fireEvent.change(box, { target: { value, selectionStart: value.length } });
+};
+
+test("typing / in a Copilot chat that has not started reads no skill list", async () => {
+  const { tools } = readyCopilot();
+  const skills = vi.fn(async () => {
+    throw new Error("none before it runs");
+  });
+  mount(readyProvider(), [], true, undefined, {
+    ...tools,
+    inventoryApi: { get: vi.fn(), skills },
+  });
+  await chooseCopilot();
+  typeMessage("/");
+  await act(async () => {});
+  expect(skills).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Could not read skills|Reading skills/)).toBeNull();
+});
+
+test("a Copilot draft names the file that keeps it from running, on check and blocked Enter", async () => {
+  const { tools } = readyCopilot(async () => ({
+    state: "unavailable",
+    models: [],
+    login_pending: false,
+    reason: "settings",
+    config_path: "/data/copilot/other.json",
+  }));
+  const { container, durable } = mount(readyProvider(), [], true, undefined, tools);
+  await chooseCopilot();
+  const message =
+    "GitHub Copilot would use /data/copilot/other.json, which VIKI Agent did not write. Move that file away, then check GitHub Copilot again.";
+  await waitFor(() =>
+    expect(container.querySelector(".history-note")?.textContent).toContain(message),
+  );
+  typeMessage("Review my notes");
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
+  expect(container.querySelector(".composer-blocked")?.textContent).toBe(message);
+  expect(durable.submissions).toHaveLength(0);
+});
+
+test("typing @ in a Claude Code chat checks no agent that takes no work", async () => {
+  const { codex, copilot, tools } = readyCopilot();
+  mount(readyProvider(), [], true, undefined, tools);
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  typeMessage("@");
+  await waitFor(() => expect(codex.status).toHaveBeenCalled());
+  await act(async () => {});
+  expect(copilot.status).not.toHaveBeenCalled();
+});
+
+test("a Copilot chat offers no hand over in the @ menu", async () => {
+  const { tools } = readyCopilot();
+  mount(readyProvider(), [], true, undefined, tools);
+  await screen.findByRole("button", { name: "Agent: Claude Code" });
+  typeMessage("@");
+  const menu = { name: "Agents to hand work to" };
+  expect(await screen.findByRole("listbox", menu)).toBeTruthy();
+  typeMessage("");
+  await chooseCopilot();
+  typeMessage("@");
+  await act(async () => {});
+  expect(screen.queryByRole("listbox", menu)).toBeNull();
 });

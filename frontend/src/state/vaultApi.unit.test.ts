@@ -17,6 +17,7 @@ const CREDENTIALS_JSON = "." + "credentials" + ".json";
 const WRITE_SET_MEMBERS = [
   ".claude",
   ".codex",
+  ".copilot",
   ".git",
   ".viki",
   "credentials",
@@ -561,6 +562,13 @@ describe("validWriteRef", () => {
       expect(validWriteRef(`${mixed}/x.md`)).toBe(false);
       expect(validWriteRef(`sub/${mixed}/x.md`)).toBe(false);
     }
+  });
+  it("refuses an instruction file in the folder it belongs to, and only there", () => {
+    const name = "copilot-instructions.md";
+    for (const ref of [`.github/${name}`, `sub/.GitHub/${name.toUpperCase()}`])
+      expect(validWriteRef(ref)).toBe(false);
+    for (const ref of [name, `docs/${name}`, ".github/README.md", `x.github/${name}`])
+      expect(validWriteRef(ref)).toBe(true);
   });
   it("refuses bad characters, reserved leaves, device stems and malformed paths", () => {
     for (const ref of [

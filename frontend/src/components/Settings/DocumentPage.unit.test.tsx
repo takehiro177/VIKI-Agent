@@ -780,7 +780,7 @@ test("Worker chats has a shared card and saves the worker agent and permissions 
   expect([...agent.options].map((option) => option.text)).toEqual(["Claude Code", "Codex"]);
   const mode = within(card).getByRole<HTMLSelectElement>("combobox", {
     name: "Hand work to other agents",
-    description: /hand part of its work.*never Full access/i,
+    description: /Claude Code and Codex chats hand work.*never Full access/i,
   });
   expect(mode.value).toBe("off");
   expect([...mode.options].map((option) => option.text)).toEqual(["Ask", "Auto", "Off"]);
@@ -845,6 +845,54 @@ test("Chat saves the default agent and clears stale effort when switching Codex 
     fireEvent.change(select("Codex model"), { target: { value: "b" } });
   });
   expect(patch).toHaveBeenCalledWith({ "chat.codex_model": "b", "chat.codex_effort": null });
+});
+
+test("Copilot has separate model choices, Ask by default and a switch for untried versions", async () => {
+  const settings = settingsFixture();
+  const patch = vi.fn(async () => patchResult(settings));
+  render(
+    <DocumentPage
+      page="chat"
+      settings={settings}
+      headingId="heading"
+      readOnlyNoticeId={null}
+      patch={patch}
+      onConflict={vi.fn()}
+      models={{
+        copilot: [
+          {
+            value: "test",
+            label: "Test model",
+            description: "",
+            is_default: true,
+            reasoning_efforts: ["deep"],
+            default_reasoning_effort: "deep",
+          },
+        ],
+      }}
+    />,
+  );
+  const card = within(screen.getByRole("region", { name: "GitHub Copilot" }));
+  const mode = card.getByLabelText<HTMLSelectElement>("GitHub Copilot permissions");
+  expect(mode.value).toBe("ask");
+  expect([...mode.options].map((option) => option.text)).toEqual([
+    "Ask",
+    "Accept edits",
+    "Auto",
+    "Full access",
+  ]);
+  expect(card.getByRole("option", { name: "deep" })).toBeTruthy();
+  expect(screen.getByLabelText<HTMLSelectElement>("Codex model").disabled).toBe(true);
+  await act(async () =>
+    fireEvent.change(card.getByLabelText("GitHub Copilot model"), { target: { value: "test" } }),
+  );
+  expect(patch).toHaveBeenCalledWith({ "chat.copilot_model": "test", "chat.copilot_effort": null });
+  const toggle = card.getByRole<HTMLInputElement>("switch", {
+    name: "Use versions that could not be checked",
+  });
+  expect(toggle.checked).toBe(false);
+  await act(async () => fireEvent.click(toggle));
+  expect(patch).toHaveBeenCalledWith({ "chat.copilot_unchecked": true });
 });
 
 test("a second voice pick made before the first save answers keeps the first", async () => {

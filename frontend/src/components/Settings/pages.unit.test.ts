@@ -73,6 +73,7 @@ const DECISION_KEYS = [
 
 it.each(CHAT_AGENTS)("names all defaults and both agent choices for %s", (agent) => {
   for (const key of Object.values(CHAT_CAPABILITIES[agent].defaults)) {
+    if (key === null) continue;
     expect(keyLabel(key)).not.toBe(key);
     expect(keyDesc(key)).not.toBe("");
   }

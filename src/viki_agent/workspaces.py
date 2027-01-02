@@ -81,7 +81,9 @@ MAX_HOOK_FILES_READ = 64
 MAX_HOOK_BYTES = 256 * 1024
 TRUST_SETTINGS = ("settings.json", "settings.local.json")  # under `.claude/`
 INSTRUCTION_FILES = tuple(
-    name for record in PROVIDERS for name, how in record.instructions.items() if how == "base"
+    dict.fromkeys(
+        path for record in PROVIDERS for path, how in record.instructions.items() if how == "base"
+    )
 )
 _CLAUDE_MD, _AGENTS_MD = "CLAUDE.md", "AGENTS.md"
 _CLAUDE_LOCAL, _MCP_JSON = "CLAUDE.local.md", ".mcp.json"
@@ -354,7 +356,7 @@ class DenyEntry(CanonicalRoot):
 class InstructionFile:
     path: str
     bytes: int
-    sha256: str | None  # None when the file is larger than MAX_INSTRUCTION_BYTES
+    sha256: str | None  # None when larger than MAX_INSTRUCTION_BYTES, or behind a link
     head: str | None
     too_large: bool
 
@@ -774,6 +776,18 @@ def _measure_file(path: Path) -> tuple[int, str | None] | None:
     return len(data), hashlib.sha256(data).hexdigest()
 
 
+def unlinked(root: Path, name: str) -> Path | None:
+    """Where an instruction file of a folder is read, None when it is not. One in a folder of its
+    own, such as `.github`, is not when a part of that way is a link: nobody may trust the folder
+    yet, and a link can lead to another computer, which would then know who asks."""
+    place = root
+    for part in name.split("/") if "/" in name else ():
+        place /= part
+        if place.is_symlink() or place.is_junction():
+            return None
+    return root / name
+
+
 def _has_dot_git(path: Path) -> bool:
     """Whether a `.git` entry exists at `path`: a file, a folder, or a link, dangling included
     (`lstat` succeeds for a broken link where `exists()` would report nothing there)."""
@@ -875,7 +889,8 @@ def probe_git_identity(root: CanonicalRoot, *, git_available: bool, trusted: boo
 
 
 def _instruction_hashes(root: CanonicalRoot) -> dict[str, str]:
-    return instruction_hashes({name: Path(root.display, name) for name in INSTRUCTION_FILES})
+    files = {name: unlinked(Path(root.display), name) for name in INSTRUCTION_FILES}
+    return instruction_hashes({name: path for name, path in files.items() if path is not None})
 
 
 def instruction_hashes(files: Mapping[str, Path]) -> dict[str, str]:
@@ -2434,7 +2449,8 @@ class WorkspaceService:
         hidden = self._hide_previews()
         instructions = []
         for name in INSTRUCTION_FILES:
-            measured = _measure_file(display / name)
+            path = unlinked(display, name)
+            measured = (0, None) if path is None else _measure_file(path)
             if measured is None:
                 continue
             size, digest = measured
@@ -2443,8 +2459,8 @@ class WorkspaceService:
                     path=name,
                     bytes=size,
                     sha256=digest,
-                    head=None if hidden else self._head(display / name),
-                    too_large=digest is None,
+                    head=None if hidden or path is None else self._head(path),
+                    too_large=digest is None and path is not None,
                 )
             )
         key = workspace.root.key
@@ -2463,7 +2479,7 @@ class WorkspaceService:
             and any(other == key or _overlaps(key, other) for other in _place_keys(place))
         ]
         overlaps += [found for found in held if found not in overlaps]
-        required = self._acknowledgements(markers)
+        required = self._acknowledgements(markers, listed=bool(instructions))
         protected = workspace.policy == "protected"
         reason = (
             "protected_root"
@@ -2565,9 +2581,9 @@ class WorkspaceService:
         return _to_workspace(result["row"])
 
     @staticmethod
-    def _acknowledgements(markers: Mapping[str, bool]) -> list[str]:
+    def _acknowledgements(markers: Mapping[str, bool], *, listed: bool) -> list[str]:
         required = []
-        if markers["claude_md"] or markers["agents_md"]:
+        if listed or markers["claude_md"] or markers["agents_md"]:
             required.append("instructions_present")
         if markers["hooks"]:
             required.append("hooks_present")

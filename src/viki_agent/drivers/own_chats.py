@@ -34,6 +34,7 @@ from viki_agent.drivers.base import (
     StartError,
 )
 from viki_agent.drivers.claude.control import Launch
+from viki_agent.drivers.images import ReadImage
 from viki_agent.drivers.provider import Provider
 from viki_agent.events import Event, ModelOption, SessionRow, SessionsResult
 from viki_agent.llm.connections import PREFIX
@@ -81,6 +82,7 @@ class OwnHistory(Protocol):
     async def listing(self, bindings: list[ProviderSessionRow]) -> list[SessionRow]: ...
     async def page(
         self,
+        session_id: str,
         thread: str | None,
         generation: str,
         *,
@@ -88,7 +90,7 @@ class OwnHistory(Protocol):
         until: str | None,
     ) -> HistoryPage: ...
     async def whole_history(
-        self, thread: str, enough: Callable[[list[Event]], bool], seconds: float
+        self, session_id: str, thread: str, enough: Callable[[list[Event]], bool], seconds: float
     ) -> HistoryPage: ...
     async def preview_skills(self, cwd: Path) -> dict[str, object] | None: ...
 
@@ -109,6 +111,7 @@ class OwnStart:
     additional_roots: tuple[str, ...]
     check_roots: Callable[[], Awaitable[tuple[Path, ...]]]
     save_thread: Callable[[str], bool]
+    read_image: ReadImage | None
     emit: Callable[[Event], None]
 
 
@@ -169,6 +172,7 @@ class OwnChats:
 
     async def page(self, chat: SessionActor, before_uuid: str | None) -> HistoryPage:
         return await self._history.page(
+            chat.session_id,
             chat.native_id,
             chat.generation,
             before_uuid=before_uuid,
@@ -180,7 +184,7 @@ class OwnChats:
         if binding is None or binding["scope"] != self._services.scope:
             return HistoryPage([], None, "unreadable")
         return await self._history.page(
-            binding["thread_id"], session_id, before_uuid=None, until=None
+            session_id, binding["thread_id"], session_id, before_uuid=None, until=None
         )
 
     async def whole(
@@ -188,7 +192,7 @@ class OwnChats:
     ) -> HistoryPage:
         if chat.native_id is None:
             return HistoryPage([], None, "missing")
-        return await self._history.whole_history(chat.native_id, enough, seconds)
+        return await self._history.whole_history(chat.session_id, chat.native_id, enough, seconds)
 
     async def choose(
         self,
@@ -317,6 +321,9 @@ class OwnChats:
         ):
             return None
         return await self._history.preview_skills(Path(folder.display))
+
+    async def close(self) -> None:
+        return
 
     def attach_row(self, binding: ProviderSessionRow) -> SessionActor:
         """Hold a stored chat without starting it. Each start and turn asks again for the folders
@@ -770,6 +777,7 @@ def open_own(
                 effort=effort,
                 thread_id=thread_id,
                 save_thread=save_thread,
+                read_image=manager.read_image,
                 emit=emit,
                 mode=own_actor.kept_mode or mode,
                 worker=worker,

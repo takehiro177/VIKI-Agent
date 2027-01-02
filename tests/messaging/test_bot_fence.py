@@ -1604,6 +1604,18 @@ async def test_a_card_run_hook_keeps_the_plan_file_and_refuses_the_rest_of_the_h
     assert await fence.fence(other, "t", _CONTEXT) == _denied_with(MSG_CLAUDE_HOME_WRITE)
 
 
+def test_an_agents_instruction_file_counts_where_that_agent_reads_it(roots: FenceRoots) -> None:
+    for folder, tainted, card_run, refused in (
+        ("docs", True, True, None),
+        (".github", False, False, None),
+        (".github", False, True, MSG_CARD_RUN),
+        ("projects/x/.GitHub", True, False, MSG_TAINTED),
+    ):
+        target = _write(roots.vault / folder / "copilot-instructions.md")
+        got = fence_reason("Edit", target, roots, tainted=tainted, card_run=card_run)
+        assert got == refused, folder
+
+
 def test_taint_wins_over_card_run_in_the_message(roots: FenceRoots) -> None:
     for ref in CARD_RUN_PLACES:
         target = _write(roots.vault / ref)

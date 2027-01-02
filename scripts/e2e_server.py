@@ -32,6 +32,7 @@ Only `--scratch` registers and selects the vault of `VIKI_VAULT`. Any other run 
 launch and saves nothing, so the owner's app opens the vault it had selected.
 
 `--codex` adds a scripted stdio app-server to the ordinary scratch vault created by `--bots`.
+`--copilot SCRIPT` adds GitHub Copilot there, played by `tests/fake_acp.py` from that JSON script.
 
 Binds its port itself, as the launcher does, at the top of `main` once the token and flags are
 checked: before the scratch folder is cleared, the config loaded, the store opened or anything
@@ -127,9 +128,15 @@ from viki_agent.__main__ import (  # noqa: E402
 )
 from viki_agent.app.diagnostics import ProviderChecks, Readiness  # noqa: E402
 from viki_agent.catalog import Catalog  # noqa: E402
+from viki_agent.drivers.account import AskedAccount  # noqa: E402
+from viki_agent.drivers.acp import chats  # noqa: E402
 from viki_agent.drivers.claude.driver import DriverConfig  # noqa: E402
 from viki_agent.drivers.claude.transport import ChildProcess, Spawner  # noqa: E402
 from viki_agent.drivers.codex.account import CodexAccount  # noqa: E402
+from viki_agent.drivers.copilot.dialect import COPILOT_AGENT, CopilotDialect  # noqa: E402
+from viki_agent.drivers.kit.check import CheckResult  # noqa: E402
+from viki_agent.drivers.provider import AgentProvider  # noqa: E402
+from viki_agent.drivers.setup import provider_account  # noqa: E402
 from viki_agent.profiles.profile_capabilities import FIXTURE_VERSION  # noqa: E402
 from viki_agent.session import SessionManager  # noqa: E402
 from viki_agent.state import AppState, user_defaults  # noqa: E402
@@ -161,6 +168,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.codex and (not args.bots or args.port == config.PORT):
         print("--codex needs --bots and a scratch port.", file=sys.stderr)
+        return 2
+    if args.copilot and (not args.bots or args.port == config.PORT):
+        print("--copilot needs --bots and a scratch port.", file=sys.stderr)
         return 2
     if args.bots and (refusal := _bot_mode_error(args, winproc.scrub_env(os.environ))):
         print(refusal, file=sys.stderr)
@@ -354,11 +364,15 @@ def main(argv: list[str] | None = None) -> int:
         # build_services probes the executable alone, not the harness's fake-script argv.
         # Both consumers need the same reviewed test label; native init fixtures stay untouched.
         readiness.observe_version(FIXTURE_VERSION)
+    accounts: dict[AgentProvider, AskedAccount] = {}
     if args.codex:
         # CodexRPC runs "<executable> app-server" from the private data folder, including
         # account and history probes. Pin the interpreter even if a real CLI is on PATH.
         os.environ["VIKI_CODEX_CLI"] = sys.executable
         shutil.copyfile(REPO / "tests" / "fake_codex.py", cfg.data_dir / "app-server")
+        accounts["codex"] = CodexAccount(cfg.data_dir)
+    if args.copilot:
+        accounts["copilot"] = _played_copilot(args.copilot, cfg.data_dir)
     app = server.create_app(
         config=cfg,
         token=token,
@@ -386,11 +400,27 @@ def main(argv: list[str] | None = None) -> int:
         denied_roots=services.denied_roots,
         app_version=_app_version(),
         voice_worker=voice_worker,
-        provider_accounts={"codex": CodexAccount(cfg.data_dir)} if args.codex else None,
+        provider_accounts=accounts or None,
     )
     # Before the static Mount at "/", which matches everything and would answer these first.
     app.router.routes[:0] = _test_routes(token, opened, written, previews)
     return _serve(app, sock, **served)
+
+
+def _played_copilot(script: str, data_dir: Path) -> AskedAccount:
+    """GitHub Copilot with `tests/fake_acp.py` as its program. Its version counts as checked here:
+    `tests/copilot/test_checks.py` runs the check against the same program."""
+
+    async def passed(*_args: object, **_kwargs: object) -> CheckResult:
+        return CheckResult("passed")
+
+    os.environ["VIKI_COPILOT_CLI"] = sys.executable
+    arguments = ("-I", "-B", str(REPO / "tests" / "fake_acp.py"), script)
+    CopilotDialect.agent = replace(COPILOT_AGENT, arguments=arguments)
+    chats.rehearse = passed
+    account = provider_account("copilot", data_dir)
+    assert account is not None
+    return account
 
 
 def _recovery_app(
@@ -488,6 +518,12 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--codex", action="store_true", help="with --bots: use the scripted Codex app-server"
+    )
+    parser.add_argument(
+        "--copilot",
+        default="",
+        metavar="SCRIPT",
+        help="with --bots: play this JSON script (tests/fake_acp.py) as GitHub Copilot",
     )
     parser.add_argument(
         "--model-connections",

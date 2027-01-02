@@ -1,8 +1,7 @@
 /** A shared text that names Codex lists the agents, so it must name each of them. */
 import { expect, test } from "vitest";
-import updates from "../components/Settings/UpdatesCard.tsx?raw";
-import facts from "../productFacts.ts?raw";
-import { CHAT_AGENTS } from "../state/chatAgents";
+import { DATA_FLOWS, NPM_AGENTS } from "../productFacts";
+import { CHAT_AGENTS, CHAT_CAPABILITIES } from "../state/chatAgents";
 import { en } from "./index";
 
 const leavesAnAgentOut = (text: string) =>
@@ -13,17 +12,18 @@ test("a catalog text whose key names no agent names every agent or none but its 
     .filter(([key]) => !CHAT_AGENTS.some((agent) => key.includes(agent)))
     .filter(([, text]) => leavesAnAgentOut(text))
     .map(([key]) => key);
-  // Only a Codex Bot has a mode without the app's checks, so this step is about Codex alone.
-  expect(offenders).toEqual(["kanban.landing.next.unguarded"]);
+  // Bots and handovers name only the agents that can take that work.
+  expect(offenders.sort()).toEqual([
+    "kanban.landing.next.unguarded",
+    "settings.key.chat_worker_mode.desc",
+    "settings.page.bots.desc",
+  ]);
 });
 
-test.each([
-  ["UpdatesCard.tsx", updates],
-  ["productFacts.ts", facts],
-])("each sentence of %s that names Codex names every agent", (_file, source) => {
-  const sentences = (source.match(/"(?:[^"\\\n]|\\.)*"/g) ?? []).flatMap((text) =>
-    text.split(/(?<=\.)\s+/),
-  );
-  expect(sentences.filter((sentence) => sentence.includes("Codex"))).not.toEqual([]);
-  expect(sentences.filter(leavesAnAgentOut)).toEqual([]);
+test("the update notice names exactly the agents checked through npm", () => {
+  const updates = DATA_FLOWS.find(({ label }) => label === "Agent updates");
+  expect(updates?.fact).toContain(NPM_AGENTS);
+  for (const agent of CHAT_AGENTS) {
+    expect(NPM_AGENTS.includes(en[`chat.agent.${agent}`])).toBe(CHAT_CAPABILITIES[agent].npm);
+  }
 });

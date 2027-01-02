@@ -31,6 +31,10 @@ Linux: <code>curl -fsSL https://claude.ai/install.sh | bash</code>. See
 <a href="https://code.claude.com/docs/en/setup">Anthropic&#x27;s setup guide</a>.</li>
 <li><strong>Codex.</strong> Install Codex CLI 0.166.0 or later for Codex chats. See the
 <a href="https://developers.openai.com/codex/cli">Codex CLI setup guide</a>.</li>
+<li><strong>GitHub Copilot.</strong> Install <a href="https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli">GitHub Copilot CLI</a>
+1.0.127 or later. On Windows, run <code>winget install GitHub.Copilot</code>. On macOS or Linux, run
+<code>curl -fsSL https://gh.io/copilot-install | bash</code>. With npm, use <code>npm install -g @github/copilot</code>.
+If your organization provides Copilot, it must allow Copilot CLI.</li>
 <li><strong>GitHub CLI (<code>gh</code>)</strong> is optional for chat. Sign in to read a project&#x27;s GitHub issues and
 pull requests, or to let VIKI Agent push and merge proven code. Without it, you can choose
 <strong>Push, then open on GitHub</strong> for an unpublished branch.</li>
@@ -44,9 +48,10 @@ VIKI Agent <a href="security.html#codex-bot-permissions">checks their commands a
 Routines and automatic card runs use Claude Code. A card sent to a Bot chat uses that chat&#x27;s agent.</p>
 </section><section class="manual-section" aria-labelledby="what-works-on-each-platform"><h2 id="what-works-on-each-platform">What works on each platform</h2>
 <p>The app&#x27;s own actions differ by platform and by the filesystem a vault or project sits on.</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="What works on each platform table"><table><thead><tr><th>Capability</th><th>Windows 11</th><th>macOS and Linux</th></tr></thead><tbody><tr><td>Chat, note browsing and search</td><td>Yes. Readiness and setup limits apply.</td><td>Yes. Readiness and setup limits apply.</td></tr><tr><td>App code editing, worktrees, commit, integrate and push</td><td>Yes, on NTFS, under trust checks.</td><td>Partly: APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems refuse.</td></tr><tr><td>Checks and terminal</td><td>Yes, under trust and feature checks. Includes Decision&#x27;s <strong>Run my saved checks</strong>.</td><td>Yes, under trust and feature checks. Starting a terminal on Linux needs xdg-terminal-exec or x-terminal-emulator.</td></tr><tr><td>Previews</td><td>Yes, under trust and feature checks.</td><td>No.</td></tr><tr><td>Create a vault in a new or empty folder</td><td>Yes.</td><td>Yes.</td></tr><tr><td>App save, rename, move, archive, delete and recovery restore in an ordinary vault the app created</td><td>Yes, on NTFS.</td><td>APFS on macOS and ext4, XFS, Btrfs or tmpfs on Linux. Other filesystems stay read-only.</td></tr><tr><td>App writes to a protected vault or an agent&#x27;s home (<code>~/.claude</code> or <code>~/.codex</code>)</td><td>Refused by design.</td><td>Refused by design.</td></tr><tr><td>Notes backup copy</td><td>Partly: under backup checks; ordinary vaults need NTFS.</td><td>Partly: under backup checks on supported local filesystems. Protected or read-only sources use a separate path.</td></tr><tr><td>Restore a verified backup into a new read-only folder</td><td>Yes, under restore policy and path checks.</td><td>Yes, under restore policy and path checks.</td></tr><tr><td>Sign in from the app</td><td>Yes, in a separate PowerShell login console.</td><td>Yes, in a login console in your system terminal. Linux needs a supported terminal launcher, or log in with the CLI yourself.</td></tr></tbody></table></div>
+<div class="table-scroll" tabindex="0" role="region" aria-label="What works on each platform table"><table><thead><tr><th>Capability</th><th>Windows 11</th><th>macOS and Linux</th></tr></thead><tbody><tr><td>Chat, note browsing and search</td><td>Yes. Readiness and setup limits apply.</td><td>Yes. Readiness and setup limits apply.</td></tr><tr><td>App code editing, worktrees, commit, integrate and push</td><td>Yes, on NTFS, under trust checks.</td><td>Partly: APFS (macOS); ext4, XFS, Btrfs or tmpfs (Linux). Other filesystems refuse.</td></tr><tr><td>Checks and terminal</td><td>Yes, under trust and feature checks. Includes Decision&#x27;s <strong>Run my saved checks</strong>.</td><td>Yes, under trust and feature checks. Starting a terminal on Linux needs xdg-terminal-exec or x-terminal-emulator.</td></tr><tr><td>Previews</td><td>Yes, under trust and feature checks.</td><td>No.</td></tr><tr><td>Create a vault in a new or empty folder</td><td>Yes.</td><td>Yes.</td></tr><tr><td>App save, rename, move, archive, delete and recovery restore in an ordinary vault the app created</td><td>Yes, on NTFS.</td><td>APFS on macOS and ext4, XFS, Btrfs or tmpfs on Linux. Other filesystems stay read-only.</td></tr><tr><td>App writes to a protected vault or an agent&#x27;s home (<code>~/.claude</code>, <code>~/.codex</code> or <code>~/.copilot</code>)</td><td>Refused by design.</td><td>Refused by design.</td></tr><tr><td>Notes backup copy</td><td>Partly: under backup checks; ordinary vaults need NTFS.</td><td>Partly: under backup checks on supported local filesystems. Protected or read-only sources use a separate path.</td></tr><tr><td>Restore a verified backup into a new read-only folder</td><td>Yes, under restore policy and path checks.</td><td>Yes, under restore policy and path checks.</td></tr><tr><td>Sign in to Claude Code from the app</td><td>Yes, in a separate PowerShell login console.</td><td>Yes, in a login console in your system terminal. Linux needs a supported terminal launcher, or log in with the CLI yourself.</td></tr></tbody></table></div>
 <p>These limits cover the app&#x27;s own actions. Claude Code follows its own permissions and hooks, and
 Codex follows the chat&#x27;s <a href="using-the-app.html#choose-codex-permissions">Codex permissions</a>.
+Copilot starts in <a href="using-the-app.html#choose-github-copilot-permissions">Ask</a>.
 <a href="known-issues.html">Known issues</a> lists more limits.</p>
 </section><section class="manual-section" aria-labelledby="install-the-released-app"><h2 id="install-the-released-app">Install the released app</h2>
 <p>Skip the source build below and install a prebuilt release instead. The repository&#x27;s README
@@ -91,8 +96,8 @@ uv run viki-agent
 The app opens as soon as it&#x27;s ready, even if the animation is still playing.
 If <strong>Show app</strong> appears after 10 seconds, select it to use the parts that are ready
 while the rest load. If VIKI Agent can&#x27;t open, select <strong>Reload window</strong> to try again.</p>
-<p>The first launch opens the setup guide on <strong>Set up VIKI Agent</strong>. Choose <strong>Claude Code</strong> or
-<strong>Codex</strong> in the guide. You can also manage either sign-in in <strong>Settings › Providers</strong>.</p>
+<p>The first launch opens the setup guide on <strong>Set up VIKI Agent</strong>. Choose your agent
+in the guide. You can also sign in from <strong>Settings › Providers</strong>.</p>
 <ul>
 <li>For <strong>Claude Code</strong>, select <strong>Sign in</strong> for your Claude plan if prompted. The app also uses
 an API key or cloud provider you configured in Claude Code. To use a model you connected
@@ -102,6 +107,10 @@ through VIKI, open <strong>Magpie routing and providers</strong> or <strong>Dire
 ChatGPT</strong> and finish in your browser. Select <strong>Check Codex</strong> to refresh the status. The
 Codex card in <strong>Settings › Providers</strong> shows <strong>Ready</strong> when the CLI and sign-in are ready.
 This sign-in is separate from Codex in your terminal.</li>
+<li>For <strong>GitHub Copilot</strong>, select <strong>Sign in with GitHub</strong>. Copilot opens your browser.
+Finish there or select <strong>Cancel sign-in</strong> in VIKI Agent. Select <strong>Check GitHub Copilot</strong>
+to refresh the status. Copilot may already be signed in through
+<a href="security.html#github-copilot-sign-in-and-project-files">your terminal or the GitHub CLI</a>.</li>
 </ul>
 <p>A vault is a Markdown folder of what your organization knows, what it decided and why. Choose
 <strong>Create a vault</strong>, <strong>Open a folder</strong> or <strong>Set up later</strong>. Opening a folder registers it read-only
@@ -121,7 +130,7 @@ contribute notes and coordinate Bot runs.</p>
 <li><strong class="label-term">Blank folder</strong><div class="label-body">holds only a welcome note, and <code>.viki/vault.json</code> too if you tick
 <strong>Write portable metadata</strong>.</div></li>
 </ul>
-<p>Open <strong>New session</strong>, choose <strong>Claude Code</strong> or <strong>Codex</strong> beside the message box, then send a
+<p>Open <strong>New session</strong>, choose your agent beside the message box, then send a
 message. For model selection, switching agents and reviewing changes, see
 <a href="using-the-app.html#chat-and-approve-work">Chat and approve work</a>.</p>
 <h3 id="stop-and-update">Stop and update</h3>

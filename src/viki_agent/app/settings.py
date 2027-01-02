@@ -176,6 +176,8 @@ def _saved_defaults(records: Iterable[Provider]) -> dict[str, SettingSpec]:
         )
         for key in (defaults.model, defaults.effort):
             specs[key] = _spec(key, "string", None, None, "next_session", False, max_len=128)
+        if (key := defaults.unchecked) is not None:
+            specs[key] = _spec(key, "bool", None, False, "now", False)
     return specs
 
 
@@ -544,6 +546,7 @@ _KEPT_PREFIXES = ("decision.grant.", "decision.limit.", "decision.watch.")
 SAFETY_KEYS = frozenset(
     {
         *(record.defaults.mode for record in PROVIDERS),
+        *(key for record in PROVIDERS if (key := record.defaults.unchecked) is not None),
         "chat.worker_mode",
         "chat.worker_agent",
         "chat.other_sign_in",

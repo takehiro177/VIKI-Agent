@@ -20,7 +20,7 @@ export const catalog = defineCatalog({
     "settings.page.general.hint": "Names, avatars, Projects",
     "settings.page.appearance.hint": "Theme, size, motion",
     "settings.page.chat.hint": "Chat defaults and voice",
-    "settings.page.providers.hint": "Claude Code, Codex and model connections",
+    "settings.page.providers.hint": "Chat agents and model connections",
     "settings.page.workspaces.hint": "Your vault and other vaults",
     "settings.page.bots.hint": "Bot agents and project routing",
     "settings.page.persona.hint": "AGENTS.md, CLAUDE.md and Persona",
@@ -31,7 +31,7 @@ export const catalog = defineCatalog({
     "settings.page.chat.desc":
       "Set defaults for new chats and choose how you speak to VIKI and hear replies.",
     "settings.page.providers.desc":
-      "Set up Claude Code or Codex. Use Magpie or direct connections for local and hosted models in Claude Code.",
+      "Set up your chat agents. Use Magpie or direct connections for local and hosted models in Claude Code.",
     "settings.page.workspaces.desc":
       "Your vault holds your notes and is where chats start. Switch to another vault here.",
     "settings.page.bots.desc":
@@ -153,6 +153,23 @@ export const catalog = defineCatalog({
       "Start new vault and project chats with this agent. Open chats keep their agent.",
     "settings.value.chat_default_agent.claude": "Claude Code",
     "settings.value.chat_default_agent.codex": "Codex",
+    "settings.value.chat_default_agent.copilot": "GitHub Copilot",
+    "settings.key.chat_copilot_mode.label": "GitHub Copilot permissions",
+    "settings.key.chat_copilot_mode.desc":
+      "New chats start in Ask unless you choose another mode. In Auto, GitHub’s review model can approve steps outside the chat’s folders. Full access lets Copilot use your files and network without asking.",
+    "settings.value.chat_copilot_mode.ask": "Ask",
+    "settings.value.chat_copilot_mode.accept_edits": "Accept edits",
+    "settings.value.chat_copilot_mode.auto": "Auto",
+    "settings.value.chat_copilot_mode.full_access": "Full access",
+    "settings.key.chat_copilot_model.label": "GitHub Copilot model",
+    "settings.key.chat_copilot_model.desc":
+      "Choose a model from your Copilot account. Check your sign-in in Providers if the list is empty.",
+    "settings.key.chat_copilot_effort.label": "GitHub Copilot effort",
+    "settings.key.chat_copilot_effort.desc":
+      "Choose a thinking level supported by the selected Copilot model.",
+    "settings.key.chat_copilot_unchecked.label": "Use versions that could not be checked",
+    "settings.key.chat_copilot_unchecked.desc":
+      "VIKI Agent tries each new version of Copilot on this computer without using your sign-in or plan. It checks that Copilot asks before each step. A version that fails the check is never used. If the check can’t run, chats won’t start unless you turn this on.",
     "settings.key.chat_codex_mode.label": "Codex permissions",
     "settings.key.chat_codex_mode.desc":
       "Applies to new ordinary Codex chats. Workers have separate permissions. Full access lets Codex use your files and network outside the working folder without asking.",
@@ -178,18 +195,19 @@ export const catalog = defineCatalog({
       "By default, Claude Code bills chats, routines and Bots to your configured plan, API key, Anthropic Console account or cloud provider. Turn this off to allow only your Claude subscription. Chats that would bill another account won’t start. Configure sign-in in Claude Code. VIKI Agent leaves out shell variables starting with ANTHROPIC_ or CLAUDE_CODE_, including ANTHROPIC_API_KEY. Model connections are unaffected.",
     "settings.key.chat_worker_agent.label": "Worker agent",
     "settings.key.chat_worker_agent.desc":
-      "Used by the viki-agent command: Claude Code or Codex for new worker chats. Existing chats keep their agent.",
+      "The viki-agent command uses this agent for new worker chats. Existing chats keep their agent.",
     "settings.value.chat_worker_agent.claude": "Claude Code",
+    "settings.value.chat_worker_agent.copilot": "GitHub Copilot",
     "settings.value.chat_worker_agent.codex": "Codex",
     "settings.key.chat_worker_mode.label": "Hand work to other agents",
     "settings.key.chat_worker_mode.desc":
-      "Lets a chat hand part of its work to Claude Code or Codex, up to 3 at once across all chats. Ask: a card asks you before each start, and the other agent's requests come to you. Auto: a chat in Auto, Approve for me or Full access starts it without a card, and auto mode or Codex reviews the requests. The other agent works in a mode no wider than the chat's, never Full access. Codex can edit files in the folder in each of them. Worker chats from the viki-agent command follow this too.",
+      "Lets Claude Code and Codex chats hand work to each other or to another chat of their own, up to 3 at once across all chats. Ask: a card asks you before each start, and the other agent's requests come to you. Auto: a chat in Auto, Approve for me or Full access starts it without a card, and auto mode or Codex reviews the requests. The other agent works in a mode no wider than the chat's, never Full access. Codex can edit files in the folder in each of them. Worker chats from the viki-agent command follow this too.",
     "settings.value.chat_worker_mode.off": "Off",
     "settings.value.chat_worker_mode.ask": "Ask",
     "settings.value.chat_worker_mode.auto": "Auto",
     "settings.key.chat_max_live_sessions.label": "Sessions running at once",
     "settings.key.chat_max_live_sessions.desc":
-      "Claude Code and Codex share this limit (1 to 999). Chats, routines and Bots all count. Lowering the limit keeps running sessions open. New ones can start once enough have closed.",
+      "All agents share this limit (1 to 999). Chats, routines and Bots all count. Lowering the limit keeps running sessions open. New ones can start once enough have closed.",
     "settings.key.bots_daily_runs.label": "Daily automatic runs per vault",
     "settings.key.bots_daily_runs.desc":
       "Limit how many card runs the server starts in each vault per day. Resets at midnight UTC.",

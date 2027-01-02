@@ -81,6 +81,7 @@ export const catalog = defineCatalog({
     "data.location.logs": "Logs",
     "data.location.edge_profile": "Browser profile",
     "data.location.scratch": "Scratch folder",
+    "data.location.chats": "Chats that VIKI Agent keeps itself",
     "data.location.legacy_state": "Previous saved state",
     "data.location.schema": "Schema {version}",
     "data.location.count": "{count} files",

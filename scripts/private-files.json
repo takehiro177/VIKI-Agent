@@ -7,5 +7,5 @@
     "\\.(?:pem|key|p8|p12|pfx|jks|keystore|log|map)$"
   ],
   "certificate_limit": 2097152,
-  "private_directories": ["logs", "sessions", "recovery", ".claude", ".codex"]
+  "private_directories": ["logs", "sessions", "recovery", ".claude", ".codex", ".copilot"]
 }

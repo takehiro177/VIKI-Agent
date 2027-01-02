@@ -49,8 +49,8 @@ export const DOCUMENT_PAGES: readonly SettingsPage[] = ["general", "chat", "priv
 
 /** These rows share a layout on Chat. Account, worker and voice controls need the full panel. */
 export const CHAT_DEFAULTS = CHAT_AGENTS.map((agent) => {
-  const { mode, model, effort } = CHAT_CAPABILITIES[agent].defaults;
-  return { agent, keys: [mode, model, effort] };
+  const keys = Object.values(CHAT_CAPABILITIES[agent].defaults).filter((key) => key !== null);
+  return { agent, keys };
 });
 export const CLAUDE_SIGN_IN = ["chat.claude_accounts", "chat.other_sign_in"];
 export const WORKER_KEYS = ["chat.worker_mode", "chat.worker_agent"];

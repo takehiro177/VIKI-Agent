@@ -98,7 +98,7 @@ from claude_agent_sdk import HookContext, HookInput, HookJSONOutput, HookMatcher
 from claude_agent_sdk.types import HookEvent
 
 from viki_agent.app.settings import McpOff
-from viki_agent.drivers.roster import instruction_names
+from viki_agent.drivers.roster import INSTRUCTIONS, instruction_file
 from viki_agent.messaging.bot_taint import reads_mcp_resource, taint_source
 from viki_agent.messaging.push_guard import AGENT_FOLDERS, MSG_GUARD_FAILED, command_of, push_reason
 from viki_agent.messaging.shell_paths import SESSION_TMP, folder_reason, vault_reason
@@ -121,7 +121,8 @@ MCP_READS = 3
 # Seconds the push guard's check may take in its thread before the call is refused: well under
 # the SDK's 60-second hook timeout.
 GUARD_DEADLINE_S = 20.0
-INSTRUCTION_NAMES = instruction_names()
+# For commands, by name alone: one can name such a file from inside its folder.
+INSTRUCTION_NAMES = frozenset(path.rpartition("/")[2] for path in INSTRUCTIONS)
 
 MSG_BOT_MEMORY = (
     "VIKI Agent keeps Bot memory itself, so Bots don't write memory files. Say in your reply "
@@ -398,7 +399,7 @@ def _reason_for(
     if (
         _within(resolved, roots.vault / "system" / "memory")
         or not AGENT_FOLDERS.isdisjoint(parts)
-        or (parts and parts[-1] in INSTRUCTION_NAMES)
+        or instruction_file(Path(resolved).as_posix())
     ):
         return MSG_TAINTED if tainted else MSG_CARD_RUN
     return None

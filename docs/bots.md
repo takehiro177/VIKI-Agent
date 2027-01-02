@@ -1318,8 +1318,8 @@ Every Claude Code Bot chat, task thread, Bot-thread turn and routine run starts 
 Code asks VIKI Agent, through a `PreToolUse` hook, before its `Write`, `Edit`, `MultiEdit` and
 `NotebookEdit` tools run. The fence refuses a write into `memory/`, `bot-memory/` or the data
 folder's Bot memory area, and, in a marked chat, also into `system/memory/`, any `.claude`,
-`.agents` or `.codex` folder, or a file named `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md` or
-`GEMINI.md`. A task thread, check, fix or routine run that VIKI Agent started for a Kanban card is
+`.agents`, `.codex` or `.copilot` folder, or a file named `CLAUDE.md`, `CLAUDE.local.md`,
+`AGENTS.md`, `AGENTS.override.md`, `copilot-instructions.md` or `GEMINI.md`. A task thread, check, fix or routine run that VIKI Agent started for a Kanban card is
 refused the same places as a marked chat, from its first write after the run is tied to the card,
 without being marked. On Windows, it also refuses, in every chat, a target whose raw or resolved path
 carries a spelling NTFS would otherwise rewrite on creation (a stream name such as
@@ -1340,7 +1340,7 @@ expansion inside the word such as `g${x}it` or ``gi`true`t``, nested up to 8 lev
 PowerShell's typographic quotes), any switch
 that turns on Git's `ext::` transport (`protocol.ext.allow` or `protocol.allow` set to anything
 but `never`, `GIT_ALLOW_PROTOCOL` naming `ext`), a `gh` command outside a read-only list and a
-shell command naming `memory/`, `bot-memory/`, `system/memory/`, a `.claude` folder or an
+shell command naming `memory/`, `bot-memory/`, `system/memory/`, a `.claude` or `.copilot` folder or an
 instruction file; an error, a command over 100,000 characters and a check that runs past 20
 seconds refuse. In a marked chat it also refuses a shell command naming an `.agents` or `.codex`
 folder in the vault. In any other chat, a card run included, commands can read and change files

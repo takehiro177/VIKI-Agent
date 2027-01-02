@@ -12,10 +12,8 @@ import {
   useBotAgents,
 } from "./BotAgent";
 
-const codexMode = CHAT_CAPABILITIES.codex.botMode;
 const claudeMode = CHAT_CAPABILITIES.claude.botMode;
 afterEach(() => {
-  Object.assign(CHAT_CAPABILITIES.codex, { botMode: codexMode });
   Object.assign(CHAT_CAPABILITIES.claude, { botMode: claudeMode });
   cleanup();
 });
@@ -83,13 +81,17 @@ function setup(
   };
 }
 
+test("a Copilot account alone does not offer a Bot agent picker", () => {
+  expect(setup("{}", false, { copilot: account }).result.current).toBeNull();
+});
+
 test("the picker omits an agent without profiles or a Bot mode", () => {
-  Object.assign(CHAT_CAPABILITIES.codex, { botMode: null });
-  const { result } = setup("{}");
+  const { result } = setup("{}", false, { codex: account, copilot: account });
   if (!result.current) throw new Error("missing picker");
   render(<BotAgentSelect agents={result.current} id="mine" name="Helper" />);
   expect(screen.getByRole("option", { name: "Claude Code" })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: "Codex" })).toBeNull();
+  expect(screen.getByRole("option", { name: "Codex" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "GitHub Copilot" })).toBeNull();
 });
 
 test("an unavailable agent stays visible with a way back to Claude Code", async () => {

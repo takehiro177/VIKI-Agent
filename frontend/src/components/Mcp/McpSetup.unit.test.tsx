@@ -1,10 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { McpSetup } from "./McpSetup";
+import { MCP_GUIDES, McpSetup } from "./McpSetup";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it("points to the Copilot server file and leaves the managed settings and hooks alone", () => {
+  const Setup = MCP_GUIDES.copilot;
+  const { container } = render(<Setup />);
+  expect(screen.getByRole("region", { name: "GitHub Copilot MCP settings" })).toBeTruthy();
+  expect(screen.getByText("copilot/mcp-config.json")).toBeTruthy();
+  expect(container.textContent).not.toMatch(/settings\.json|viki-agent\.json/);
 });
 
 it("copies Atlassian setup for the chosen scope without executing it", async () => {

@@ -14,7 +14,6 @@ from typing import Any, cast, get_args
 
 import pytest
 
-from tests.providers.record import SAMPLE
 from viki_agent import __main__ as launcher
 from viki_agent import config, workspaces
 from viki_agent.code import git_guard, outside_worktrees
@@ -30,7 +29,7 @@ from viki_agent.vaults import vault
 REPO = Path(__file__).resolve().parents[1]
 
 # A comparison with a provider's name: on either side, as a case, or in a tuple, set or list.
-_NAME = r"""["'`](?:claude|codex)["'`]"""
+_NAME = rf"""["'`](?:{"|".join(map(re.escape, CHAT_AGENTS))})["'`]"""
 COMPARISON = re.compile(
     rf"""(?:[!=]==?|\bin)\s*(?:(?:frozenset|set|tuple)\()?\s*(?:[(\[{{][^)\]}}]*?)?{_NAME}
     |\bcase\s+[(\[]?\s*{_NAME}
@@ -123,7 +122,7 @@ def test_the_comparison_pattern_matches_what_it_should() -> None:
         assert not COMPARISON.search(text), text
 
 
-@pytest.mark.parametrize("name", ["claude", "codex"])
+@pytest.mark.parametrize("name", CHAT_AGENTS)
 def test_provider_membership_patterns_and_methods(name: str) -> None:
     for sample in (
         f'"{name}" in x',
@@ -177,6 +176,11 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
         "instructions": list(record.instructions),
         "ownAccount": record.own_account,
         "profiles": record.profiles,
+        "appRecord": record.app_record,
+        "npm": record.cli.npm is not None,
+        "appTools": record.app_tools,
+        "worker": record.worker_modes is not None,
+        "reader": record.reader_mode is not None,
         "botMode": record.bots.mode if record.bots else None,
         "modeRestarts": record.mode_restarts,
         "modeUnset": record.defaults.mode_unset,
@@ -186,6 +190,9 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
     }.items():
         field = re.search(rf"^    {key}: (.+),$", row[1], re.M)
         assert field and json.loads(field[1]) == expected, key
+    # TurnInputDriver decides whether images can be sent. Upload limits alone do not.
+    if "    images: true," in row[1]:
+        assert record.image_limits is not None
     modes = re.search(r"^    modes: \{(.*?)^    \},", row[1], re.M | re.S)
     assert modes
     reaches = dict(re.findall(r'(\w+): \{\s*reach: "(\w+)"', modes[1]))
@@ -193,10 +200,13 @@ def test_both_sides_name_the_same_chat_defaults(record: Provider) -> None:
     assert reaches == {mode: reach for mode, reach in record.modes.items() if mode != "manual"}
     defaults = re.search(r"defaults: \{([^}]+)\}", row[1])
     assert defaults
-    assert dict(re.findall(r'(\w+): "([^"]+)"', defaults[1])) == {
+    assert {
+        key: json.loads(value) for key, value in re.findall(r'(\w+): ("[^"]+"|null)', defaults[1])
+    } == {
         "mode": record.defaults.mode,
         "model": record.defaults.model,
         "effort": record.defaults.effort,
+        "unchecked": record.defaults.unchecked,
     }
 
 
@@ -204,8 +214,9 @@ def test_the_window_guards_the_same_instruction_files() -> None:
     window = (REPO / "frontend/src/state/vaultApi.ts").read_text(encoding="utf-8")
     extra = re.search(r'const GEMINI_INSTRUCTION = "([^"]+)"', window)
     assert extra
-    names = {name.lower() for record in roster.PROVIDERS for name in record.instructions}
-    assert names | {extra[1]} == vault.WRITE_ONLY_NAMES
+    declared = {path.lower() for r in roster.PROVIDERS for path in r.instructions}
+    assert declared | {extra[1]} == roster.INSTRUCTIONS
+    assert {path for path in roster.INSTRUCTIONS if "/" not in path} == vault.WRITE_ONLY_NAMES
 
 
 def test_only_a_provider_s_folder_spells_its_home() -> None:
@@ -235,31 +246,41 @@ def test_every_fixed_list_protects_each_provider_home(record: Provider) -> None:
     assert record.home in release["private_directories"]
 
 
-def test_the_deny_set_reads_the_table(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(workspaces, "PROVIDERS", (*roster.PROVIDERS, SAMPLE))
+@pytest.fixture
+def providers_with_sample() -> tuple[Provider, ...]:
+    """Only the tests that extend the roster need the sample agent."""
+    from tests.providers.record import SAMPLE
+
+    return (*roster.PROVIDERS, SAMPLE)
+
+
+def test_the_deny_set_reads_the_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, providers_with_sample: tuple[Provider, ...]
+) -> None:
+    monkeypatch.setattr(workspaces, "PROVIDERS", providers_with_sample)
     denied = workspaces.denied_roots(
         {}, data_dir=tmp_path / "data", home=tmp_path, install=tmp_path / "app"
     )
     keys = {entry.key for entry in denied}
-    for home in (".claude", ".codex", SAMPLE.home):
-        assert workspaces.root_key(tmp_path / home) in keys
+    for record in providers_with_sample:
+        assert workspaces.root_key(tmp_path / record.home) in keys
 
 
 def test_the_data_folder_stays_out_of_every_provider_home(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, providers_with_sample: tuple[Provider, ...]
 ) -> None:
-    monkeypatch.setattr(config, "PROVIDERS", (*roster.PROVIDERS, SAMPLE))
+    monkeypatch.setattr(config, "PROVIDERS", providers_with_sample)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    for home in (".claude", ".codex", SAMPLE.home):
+    for record in providers_with_sample:
         with pytest.raises(config.ConfigError):
-            config.admit_data_dir(tmp_path / home / "state", {})
+            config.admit_data_dir(tmp_path / record.home / "state", {})
     assert config.admit_data_dir(tmp_path / "elsewhere", {}) == tmp_path / "elsewhere"
 
 
 def test_exports_and_restores_stay_out_of_every_provider_home(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, providers_with_sample: tuple[Provider, ...]
 ) -> None:
-    monkeypatch.setattr(launcher, "PROVIDERS", (*roster.PROVIDERS, SAMPLE))
+    monkeypatch.setattr(launcher, "PROVIDERS", providers_with_sample)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     places = SimpleNamespace(list=lambda kind="vault": [], protected_places=lambda: [])
     roots = launcher._denied_roots(
@@ -267,4 +288,4 @@ def test_exports_and_restores_stay_out_of_every_provider_home(
         cast(Any, places),
         cast(Any, SimpleNamespace(cwd=tmp_path / "vault")),
     )
-    assert {tmp_path / home for home in (".claude", ".codex", SAMPLE.home)} <= set(roots())
+    assert {tmp_path / record.home for record in providers_with_sample} <= set(roots())

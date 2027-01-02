@@ -3,6 +3,7 @@
 ## Unreleased
 
 - In **Projects**, select **Add project…** and **From GitHub**. Pick one of your 100 most recently pushed repositories or enter its address. Choose its parent folder in **Clone into** and select **Clone**. Review the new project before you trust it.
+- Chat with **GitHub Copilot**. Sign in under **Settings › Providers**, then start a chat with it or go on with it in an existing one. New chats start in **Ask**.
 
 ## VIKI Agent 0.3.0
 

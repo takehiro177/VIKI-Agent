@@ -2,6 +2,7 @@ import type { CodexModelOption } from "../../protocol";
 import {
   type AccountAgent,
   CHAT_AGENTS,
+  CHAT_CAPABILITIES,
   type ChatAgent,
   hasOwnAccount,
 } from "../../state/chatAgents";
@@ -16,7 +17,7 @@ export interface AccountStatus {
   login_pending: boolean;
   login_failed?: boolean;
   version?: string | null;
-  reason?: "notify";
+  reason?: "notify" | "settings";
   config_path?: string;
 }
 
@@ -201,8 +202,13 @@ export function createAccountApi(
   const own = hasOwnAccount(agent);
   const timeoutMs = own ? 30_000 : 15_000;
 
-  async function request(path: string, method: "GET" | "DELETE", signal?: AbortSignal) {
-    const timeout = AbortSignal.timeout(timeoutMs);
+  async function request(
+    path: string,
+    method: "GET" | "DELETE",
+    signal?: AbortSignal,
+    waitMs = timeoutMs,
+  ) {
+    const timeout = AbortSignal.timeout(waitMs);
     const response = await fetchImpl(path, {
       method,
       headers: { authorization: `Bearer ${token}` },
@@ -263,7 +269,7 @@ export function createAccountApi(
         version,
         reason,
         config_path,
-      } = await request(path, "GET", signal);
+      } = await request(path, "GET", signal, CHAT_CAPABILITIES[agent].statusSeconds * 1000);
       const status = STATES.find((name) => name === state);
       if (
         !status ||
@@ -287,13 +293,13 @@ export function createAccountApi(
       if (
         status !== "unavailable" ||
         login_pending ||
-        reason !== "notify" ||
+        (reason !== "notify" && reason !== "settings") ||
         typeof config_path !== "string" ||
         config_path.length > 32_767 ||
         !config_path.isWellFormed() ||
         /\p{Cc}/u.test(config_path) ||
         !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(config_path) ||
-        !/[\\/]codex[\\/]config\.toml$/.test(config_path)
+        (reason === "notify" && !/[\\/]codex[\\/]config\.toml$/.test(config_path))
       )
         throw new Error("codex_invalid_response");
       return { ...account, reason, config_path };

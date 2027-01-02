@@ -195,6 +195,14 @@ def test_the_sdk_copy_is_never_the_target(tmp_path: Path, monkeypatch: pytest.Mo
         ("codex", "linux", "/h/.bun/node_modules/@openai/codex/codex", "update", "codex update"),
         ("codex", "linux", "/locked/codex", "command", ""),
         ("codex", "win32", "/locked/codex", "update", "codex update"),
+        ("copilot", "linux", "/local/bin/copilot", "update", "copilot update"),
+        (
+            "copilot",
+            "win32",
+            r"C:\U\Microsoft\WinGet\Packages\GitHub.Copilot_X\copilot.exe",
+            "command",
+            "winget upgrade --id GitHub.Copilot -e",
+        ),
     ],
 )
 def test_the_plan_follows_the_real_path(
@@ -207,6 +215,18 @@ def test_the_plan_follows_the_real_path(
 ) -> None:
     monkeypatch.setattr(os, "access", lambda path, _mode: "locked" not in str(path))
     assert cli_updates._plan(agent, real, platform) == (plan, command)
+
+
+def test_copilot_repair_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert cli_updates._repair("copilot", "/node_modules/@github/copilot/bin/copilot") == (
+        "npm install -g @github/copilot@latest"
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert cli_updates._repair("copilot", "copilot.exe") == "winget install GitHub.Copilot"
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert cli_updates._repair("copilot", "copilot") == (
+        "curl -fsSL https://gh.io/copilot-install | bash"
+    )
 
 
 async def test_a_package_manager_install_starts_nothing(rig: Rig, tmp_path: Path) -> None:

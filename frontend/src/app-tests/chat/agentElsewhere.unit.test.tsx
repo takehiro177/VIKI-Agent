@@ -84,3 +84,58 @@ test("a chat that goes on without a send of this window's keeps its tab and the 
   expect(document.querySelectorAll(".session-tab-select")).toHaveLength(1);
   await waitFor(() => expect(box().value).toBe("Do something else"));
 });
+
+test("the change line names a model as its own agent does, not as another agent does", async () => {
+  const other = "55555555-5555-4555-8555-555555555555";
+  const parts: ChatPart[] = [
+    part(CODEX, "codex"),
+    { session_id: CLAUDE, provider: "claude", model: "shared-model" },
+  ];
+  const { viki, socket } = fakeViki();
+  render(
+    <App
+      viki={viki}
+      rest={fakeRest({
+        sessions: [
+          sessionRow({ session_id: CLAUDE, title: "Plan the trip", provider: "claude", parts }),
+          sessionRow({ session_id: other, title: "Code chat", provider: "codex" }),
+        ],
+      })}
+      durable={fakeDurable()}
+      organization={{ list: async () => [], patch: vi.fn(), remove: vi.fn() }}
+    />,
+  );
+  act(() => socket.open());
+  // A Codex chat of its own, open in this window, calls the same model something else.
+  fireEvent.click(await screen.findByText("Code chat"));
+  act(() => {
+    socket.receive(
+      frame(other, 1, "session.started", {
+        provider: "codex",
+        model: "shared-model",
+        models: [{ value: "shared-model", label: "Codex's own name" }],
+        mode: "ask",
+        effort: "low",
+        commands: [],
+        agents: [],
+        cli_version: "0.166.0",
+        resumed: true,
+      } as never),
+    );
+  });
+  fireEvent.click(screen.getByText("Plan the trip"));
+  act(() =>
+    socket.receive(
+      frame(CLAUDE, 1, "user.message", {
+        text: "Go on",
+        at: AT,
+        command: "",
+        earlier: { messages: [], left_out: 0 },
+      } as never),
+    ),
+  );
+  expect(await screen.findByText(/took over from Codex/)).toHaveProperty(
+    "textContent",
+    "Claude Code, with shared-model, took over from Codex.",
+  );
+});

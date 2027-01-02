@@ -23,9 +23,15 @@ from tests.app import test_codex_account as account_frames
 from tests.conversations.test_session import interrupt_ack, interrupt_in
 from tests.drivers import test_claude_app_tools as claude_tools
 from tests.drivers import test_codex_app_tools as codex_tools
+from tests.drivers.acp import test_driver as copilot_frames
 from viki_agent import protection, winproc
 from viki_agent.app.settings import McpOff
+from viki_agent.drivers import setup
 from viki_agent.drivers.account import AccountWindow, AskedAccount
+from viki_agent.drivers.acp import driver as acp_driver
+from viki_agent.drivers.acp.account import AcpAccount
+from viki_agent.drivers.acp.dialect import AUTH_REQUIRED
+from viki_agent.drivers.acp.driver import AcpDriver
 from viki_agent.drivers.app_tools import AppTools
 from viki_agent.drivers.base import (
     AgentDriver,
@@ -48,6 +54,12 @@ from viki_agent.drivers.codex import account as codex_account
 from viki_agent.drivers.codex import driver as codex_driver
 from viki_agent.drivers.codex import transport as codex_transport
 from viki_agent.drivers.codex.driver import CodexDriver
+from viki_agent.drivers.copilot.dialect import COPILOT_AGENT, CopilotDialect
+from viki_agent.drivers.kit import rpc
+from viki_agent.drivers.kit.chat_log import ChatLogs
+from viki_agent.drivers.kit.check import CheckResult, VersionChecks
+from viki_agent.drivers.kit.home import PrivateHome
+from viki_agent.drivers.own_chats import OwnStart
 from viki_agent.drivers.setup import provider_account
 from viki_agent.events import (
     AgentProvider,
@@ -58,6 +70,7 @@ from viki_agent.events import (
     TurnDone,
 )
 from viki_agent.messaging.bot_fence import FenceRoots, WriteFence
+from viki_agent.session_temp import SessionTemp
 
 from replay import (
     SID,
@@ -82,7 +95,9 @@ STEER = "22222222-2222-4222-8222-222222222222"
 RESETS_AT = 1_800_000_000
 LATE = out({"type": "fake.sleep", "s": SOON_S})
 
-Gap = Literal["record", "failure reason", "copy", "question"]
+Gap = Literal[
+    "record", "failure reason", "copy", "question", "bots", "work", "app tools", "reset time"
+]
 Heard = Literal[
     "targets turn", "prompt", "answer", "choice", "result", "stop", "model", "chat", "folder"
 ]
@@ -98,6 +113,7 @@ class Turn:
     checked Bot's turn."""
 
     says: str = "Done."
+    follow_up: str | None = None  # a reply the agent starts when its background work ends
     late: bool = False
     asks: str | None = None
     question: Question | None = None
@@ -134,6 +150,7 @@ class Chat:
     start: Literal["new", "saved", "copy", "gone", "silent"] = "new"
     folder: Path | None = None
     stays: bool = False
+    change_model: bool = False
     tools: AppTools | None = None
     check_roots: Callable[[], Awaitable[tuple[Path, ...]]] | None = None
 
@@ -153,6 +170,7 @@ class Run:
         self.overdue: list[str] = []  # requests still waiting when a turn ended
         self._spawner = FakeSpawner(self.script, **options)
         self._changed = asyncio.Event()
+        self.paused = asyncio.Event()
 
     def emit(self, event: Event) -> None:
         self.events.append(event)
@@ -178,7 +196,15 @@ class Run:
 
     async def spawn(self, argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> FakeChild:
         self.started_in = cwd
-        return await self._spawner(argv, cwd, env)
+        child = await self._spawner(argv, cwd, env)
+
+        def pause(_seconds: float, resume: Callable[[], None]) -> None:
+            # Let the test press Stop between the prompt and the first reply frame.
+            self.paused.set()
+            asyncio.get_running_loop().call_soon(resume)
+
+        child.process.replayer._schedule = pause
+        return child
 
     @property
     def child(self) -> FakeChild:
@@ -208,12 +234,13 @@ class Account:
     opened: list[str]
     login_started: Callable[[], bool]
     complete: Callable[[], None]
-    wait_closed: Callable[[], Awaitable[bool]]
+    wait_closed: Callable[[], Awaitable[object]]
     closed: Callable[[], bool]
 
 
 class Agent(ABC):
     name: ClassVar[AgentProvider]
+    follows_up: ClassVar[bool] = False  # background work can start another reply
     mode: ClassVar[str]  # the permission mode in which it asks before a command
     offers: ClassVar[frozenset[type]]  # the optional protocols of `drivers/base.py`
     gaps: ClassVar[Mapping[Gap, str]]  # what it cannot do, and why
@@ -439,7 +466,43 @@ class ClaudeAgent(Agent):
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
 
 
-class CodexAgent(Agent):
+class ThreadAgent(Agent):
+    """An agent that gives the app a thread to save and takes numbered requests."""
+
+    gone = SendError
+    disk_full = False
+
+    @abstractmethod
+    def _script(self, chat: Chat) -> Iterator[Entry]: ...
+
+    def play(self, chat: Chat) -> Run:
+        self.records: list[str] = []
+        self._numbers = itertools.count(1)
+        run = Run(self, self._script(chat), ignore_eof=chat.stays)
+        self._patch.setattr(winproc, "spawn", run.spawn)
+        return run
+
+    def save(self, thread: str) -> bool:
+        if self.disk_full:
+            raise OSError("synthetic: the disk is full")
+        self.records.append(thread)
+        return True
+
+    def misheard(self, run: Run) -> list[Frame]:
+        # Frames have no `type`, so the replay engine lets any of them pass for the next.
+        wanted = [entry["frame"] for entry in run.script if entry["dir"] == "in"]
+        pairs = itertools.zip_longest(run.received, wanted)
+        return [got for got, want in pairs if got is not None and not _holds(got, want)]
+
+    def _call(self, method: str, *reply: Entry | Frame, **params: object) -> Iterator[Entry]:
+        """A call with at least these parameters, then whole entries or the numbered answer."""
+        number = next(self._numbers)
+        yield expect({"id": number, "method": method, **({"params": params} if params else {})})
+        for item in reply:
+            yield item if "dir" in item else out({"id": number, **item})
+
+
+class CodexAgent(ThreadAgent):
     name = "codex"
     mode = "ask"
     offers = frozenset(
@@ -448,9 +511,7 @@ class CodexAgent(Agent):
     gaps = {
         "copy": "the app copies only Claude Code chats",
     }
-    gone = SendError
     policy = "on-request"
-    disk_full = False
 
     def account(self, says: AccountScript) -> Account:
         script = account_frames.Script(
@@ -506,25 +567,17 @@ class CodexAgent(Agent):
         return {}
 
     def start(self, chat: Chat) -> Run:
-        home = self._root / "data" / "codex"
-        protection.create_private_directory(home.parent)
+        self.home = self._root / "data" / self.name
+        protection.create_private_directory(self.home.parent)
         folder = chat.folder or self.folder
-        run = Run(self, self._script(chat, home), ignore_eof=chat.stays)
-        self.records: list[str] = []
-
-        def save(thread: str) -> None:
-            if self.disk_full:
-                raise OSError("synthetic: the disk is full")
-            self.records.append(thread)
-
-        self._patch.setattr(winproc, "spawn", run.spawn)
+        run = self.play(chat)
         run.driver = CodexDriver(
             self._root / "codex.exe",
             folder,
-            home=home,
+            home=self.home,
             model=None,
             thread_id=THREAD if chat.start in ("saved", "gone") else None,
-            save_thread=save,
+            save_thread=self.save,
             emit=run.emit,
             mode=self.mode,
             app_tools=chat.tools,
@@ -568,18 +621,14 @@ class CodexAgent(Agent):
     def folders(self, run: Run) -> list[str | Path]:
         return run.heard("folder")
 
-    def misheard(self, run: Run) -> list[Frame]:
-        # Codex frames have no `type`, so the replay engine lets any of them pass for the next.
-        wanted = [entry["frame"] for entry in run.script if entry["dir"] == "in"]
-        pairs = itertools.zip_longest(run.received, wanted)
-        return [got for got, want in pairs if got is not None and not _holds(got, want)]
-
-    def _script(self, chat: Chat, home: Path) -> Iterator[Entry]:
-        self._numbers = itertools.count(1)
+    def _script(self, chat: Chat) -> Iterator[Entry]:
         if chat.start == "silent":
             yield from self._call("initialize")
             return
-        server = {"userAgent": f"viki-agent/{codex_transport.MIN_VERSION}", "codexHome": str(home)}
+        server = {
+            "userAgent": f"viki-agent/{codex_transport.MIN_VERSION}",
+            "codexHome": str(self.home),
+        }
         yield from self._call("initialize", {"result": server})
         yield expect({"method": "initialized"})
         account = {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}
@@ -616,14 +665,6 @@ class CodexAgent(Agent):
             yield from self._call("mcpServerStatus/list", {"result": {"data": []}})
         for number, turn in enumerate(chat.turns, 1):
             yield from self._turn(turn, number)
-
-    def _call(self, method: str, *reply: Entry | Frame, **params: object) -> Iterator[Entry]:
-        """A call from the driver with at least these `params`, then what Codex sends: whole
-        entries as they are, and the answer under the call's own number."""
-        number = next(self._numbers)
-        yield expect({"id": number, "method": method, **({"params": params} if params else {})})
-        for item in reply:
-            yield item if "dir" in item else out({"id": number, **item})
 
     def _turn(self, turn: Turn, number: int) -> Iterator[Entry]:
         def tell(method: str, **params: object) -> Entry:
@@ -741,5 +782,304 @@ class CodexBotAgent(CodexAgent):
         return {"bot_prompt": "Review notes.", "guard": fence}
 
 
-AGENTS: tuple[type[Agent], ...] = (ClaudeAgent, CodexAgent)
+class CopilotAgent(ThreadAgent):
+    name = "copilot"
+    follows_up = True
+    mode = "ask"
+    offers = frozenset({TurnInputDriver, TurnChoiceDriver, PermissionDetailsDriver, SteerDriver})
+    gaps = {
+        "bots": "the driver cannot apply a Bot's prompt and write fence",
+        "work": "the driver refuses both workers and read-only checks",
+        "app tools": "the app has no tool server on Copilot's pipe",
+        "copy": "Copilot can load a session but the app cannot fork it",
+        "reset time": "the monthly quota error gives no reset time",
+    }
+    version = "1.0.129"
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+        super().__init__(monkeypatch, root)
+        for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"):
+            monkeypatch.setenv(key, str(root / "unused"))
+
+    def account(self, says: AccountScript) -> Account:
+        data = self._root / "data"
+        protection.create_private_directory(data)
+        cli = None if says == "no CLI" else self._root / "copilot.exe"
+        self._patch.setattr(setup, "find_copilot", lambda: cli)
+        service = provider_account(self.name, data)
+        assert isinstance(service, AcpAccount)
+        opened: list[str] = []
+        self._patch.setattr(winproc, "open_external", opened.append)
+        children: list[FakeChild] = []
+        login: list[FakeChild] = []
+
+        async def spawn(
+            argv: list[str], *, cwd: Path, env: Mapping[str, str], pipes: bool = True
+        ) -> FakeChild:
+            assert cli and argv[0] == str(cli) and env["COPILOT_HOME"] == str(data / self.name)
+            if pipes:
+                assert tuple(argv[1:]) == COPILOT_AGENT.arguments
+                ready = says == "ready" or (bool(login) and login[-1].process.returncode == 0)
+                child = FakeChild(list(self._probe(ready)), argv, cwd=cwd)
+            else:
+                assert argv[1:] == ["login", "--web-flow"]
+                # Copilot itself opens the browser.
+                opened.append(argv[-1])
+                child = FakeChild([], argv, cwd=cwd)
+                login.append(child)
+            children.append(child)
+            return child
+
+        async def wait_closed() -> None:
+            if service._login is not None:
+                await service._login
+
+        self._patch.setattr(winproc, "spawn", spawn)
+        return Account(
+            service=service,
+            version=self.version,
+            models=[
+                CodexModelOption(value="auto", label="Auto", is_default=True),
+                CodexModelOption(value="large", label="Large"),
+            ],
+            windows=None,
+            opened=opened,
+            login_started=lambda: bool(login),
+            complete=lambda: login[-1].process.exit(0),
+            wait_closed=wait_closed,
+            closed=lambda: all(child.released for child in children),
+        )
+
+    def _probe(self, ready: bool) -> Iterator[Entry]:
+        self._numbers = itertools.count(1)
+        yield from self._hello()
+        if not ready:
+            yield from self._call(
+                "session/new", {"error": {"code": AUTH_REQUIRED, "message": "Sign in"}}
+            )
+            return
+        session = {"sessionId": copilot_frames.SESSION, **self._options()}
+        yield from self._call("session/new", {"result": session})
+        for model in copilot_frames.MODELS:
+            yield from self._set("model", model["value"])
+
+    def start(self, chat: Chat) -> Run:
+        run = self.play(chat)
+        data = self._root / "data"
+        protection.create_private_directory(data)
+        temp = SessionTemp(data / "temp").make()
+        assert temp is not None
+        cli = self._root / "copilot.exe"
+        cli.touch()
+        start = OwnStart(
+            cli=cli,
+            cwd=chat.folder or self.folder,
+            thread_id=copilot_frames.SESSION if chat.start in ("saved", "gone") else None,
+            model=None,
+            effort=None,
+            mode=self.mode,
+            worker=False,
+            reader=False,
+            bot_prompt=None,
+            guard=None,
+            app_tools=chat.tools,
+            additional_roots=(),
+            check_roots=chat.check_roots or _folders,
+            save_thread=self.save,
+            read_image=None,
+            emit=run.emit,
+        )
+        run.driver = AcpDriver(
+            CopilotDialect,
+            start,
+            home=PrivateHome(data, self.name, COPILOT_AGENT.unwanted_settings),
+            temp=temp,
+            record=ChatLogs(data / "chats" / self.name, COPILOT_AGENT.record).log(CHAT),
+            checks=VersionChecks(data / "checks.json", _passed, lambda: False),
+            known_models=list,
+        )
+        return run
+
+    def hurry(self) -> None:
+        self._patch.setattr(acp_driver, "START_TIMEOUT_S", SOON_S)
+        self._patch.setattr(acp_driver, "STOP_WAIT_S", SOON_S)
+        self._patch.setattr(rpc, "CLOSE_GRACE_S", SOON_S)
+
+    def chat_id(self, run: Run) -> str:
+        return copilot_frames.SESSION
+
+    def folders(self, run: Run) -> list[str | Path]:
+        return [run.started_in, *run.heard("folder")]
+
+    def heard(self, frame: Frame) -> Iterator[tuple[Heard, Any]]:
+        method, params = frame.get("method"), frame.get("params", {})
+        if "sessionId" in params:
+            yield "chat", params["sessionId"]
+        if "cwd" in params:
+            yield "folder", params["cwd"]
+        if method in ("session/prompt", "_session/steering"):
+            yield "prompt", params["prompt"][0]["text"]
+        if method == "_session/steering":
+            # It names no turn. Copilot adds the message to the open prompt or refuses it.
+            yield "targets turn", True
+        if method == "session/set_config_option" and params["configId"] == "model":
+            yield "model", params["value"]
+        if method == "session/cancel":
+            yield "stop", None
+        if method is None:
+            result = frame["result"]
+            if "content" in result:
+                assert result["action"] == "accept"
+                yield "choice", result["content"]["pick"]
+            elif result["outcome"]["outcome"] == "selected":
+                option = result["outcome"]["optionId"]
+                assert option in ("allow_once", "reject_once")
+                yield "answer", option == "allow_once"
+
+    def _hello(self) -> Iterator[Entry]:
+        hello = {"protocolVersion": 1, "agentInfo": {"version": self.version}}
+        yield from self._call("initialize", {"result": hello}, protocolVersion=1)
+
+    def _options(self) -> Frame:
+        return {
+            "configOptions": [
+                {
+                    "id": "mode",
+                    "currentValue": "https://agentclientprotocol.com/protocol/session-modes#agent",
+                },
+                {"id": "allow_all", "currentValue": "off"},
+                {"id": "model", "currentValue": "auto", "options": copilot_frames.MODELS},
+            ]
+        }
+
+    def _set(self, key: str, value: str) -> Iterator[Entry]:
+        options = self._options()
+        for option in options["configOptions"]:
+            if option["id"] == key:
+                option["currentValue"] = value
+        yield from self._call(
+            "session/set_config_option",
+            {"result": options},
+            configId=key,
+            value=value,
+            sessionId=copilot_frames.SESSION,
+        )
+
+    def _script(self, chat: Chat) -> Iterator[Entry]:
+        if chat.start == "silent":
+            yield from self._call("initialize")
+            return
+        yield from self._hello()
+        session = copilot_frames.SESSION
+        if chat.start == "gone":
+            missing = {"code": -32602, "message": "No such session"}
+            yield from self._call("session/load", {"error": missing}, sessionId=session)
+            return
+        if chat.start == "saved":
+            yield from self._call("session/load", {"result": self._options()}, sessionId=session)
+        else:
+            yield from self._call(
+                "session/new", {"result": {"sessionId": session, **self._options()}}
+            )
+        for option in self._options()["configOptions"][:2]:
+            yield from self._set(option["id"], option["currentValue"])
+        if chat.change_model:
+            yield from self._set("model", "large")
+        for number, turn in enumerate(chat.turns, 1):
+            yield from self._turn(turn, f"ask-{number}")
+
+    def _turn(self, turn: Turn, ask: str) -> Iterator[Entry]:
+        session = copilot_frames.SESSION
+
+        def event(kind: str, **data: object) -> Entry:
+            params = {"sessionId": session, "type": kind, "data": data}
+            return out({"method": copilot_frames.EVENT, "params": params})
+
+        def say(text: str) -> Entry:
+            content = {"type": "text", "text": text}
+            update = {"sessionUpdate": "agent_message_chunk", "content": content}
+            return out(
+                {"method": "session/update", "params": {"sessionId": session, "update": update}}
+            )
+
+        prompt = next(self._numbers)
+        yield expect({"method": "session/prompt", "id": prompt, "params": {"sessionId": session}})
+        if turn.late:
+            yield LATE
+        yield event("user.message")
+        yield event("assistant.turn_start")
+        yield say(turn.says)
+        if turn.uses or turn.asks is not None:
+            tool, arguments = {
+                "command": ("powershell", {"command": turn.asks or "git status"}),
+                "edit": ("edit", {"path": "note.md", "old_str": "a", "new_str": "b"}),
+                "web": ("web_search", {"query": "notes"}),
+                "MCP": ("list", {}),
+            }[turn.uses or "command"]
+            server = {"mcpServerName": "notes"} if turn.uses == "MCP" else {}
+            yield event(
+                "tool.execution_start", toolCallId=ask, toolName=tool, arguments=arguments, **server
+            )
+        if turn.asks is not None:
+            options = [{"kind": k, "optionId": k} for k in ("allow_once", "reject_once")]
+            params = {"sessionId": session, "toolCall": {"toolCallId": ask}, "options": options}
+            yield out({"id": ask, "method": "session/request_permission", "params": params})
+        if question := turn.question:
+            field = {
+                "title": question.header,
+                "type": "string",
+                "oneOf": [
+                    {"const": o.label, "title": o.label, "description": o.description}
+                    for o in question.options
+                ],
+            }
+            form = {
+                "sessionId": session,
+                "mode": "form",
+                "message": question.question,
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {"pick": field},
+                    "required": ["pick"],
+                },
+            }
+            yield out({"id": ask, "method": "elicitation/create", "params": form})
+        if turn.waits_for_answer:
+            yield expect({"id": ask})
+        if turn.steer:
+            outcome = "injected" if turn.steer == "takes" else "promptRequired"
+            yield from self._call(
+                "_session/steering", {"result": {"outcome": outcome}}, sessionId=session
+            )
+        if turn.ends in ("stopped", "ignores stop"):
+            yield expect({"method": "session/cancel", "params": {"sessionId": session}})
+            if turn.asks is not None:
+                yield expect({"id": ask, "result": {"outcome": {"outcome": "cancelled"}}})
+        if turn.ends in ("never", "ignores stop"):
+            return
+        if turn.ends in ("failed", "signed out", "limit"):
+            kind = {"failed": "query", "signed out": "authentication", "limit": "quota"}
+            yield event("session.error", errorType=kind[turn.ends], message="raw provider detail")
+        if turn.follow_up:
+            yield event("assistant.idle")
+            yield event("assistant.turn_start")
+            yield say(turn.follow_up)
+        yield out(
+            {
+                "id": prompt,
+                "result": {"stopReason": "cancelled" if turn.ends == "stopped" else "end_turn"},
+            }
+        )
+
+
+async def _folders() -> tuple[Path, ...]:
+    return ()
+
+
+async def _passed(cli: Path, version: str) -> CheckResult:
+    assert version == CopilotAgent.version
+    return CheckResult("passed")
+
+
+AGENTS: tuple[type[Agent], ...] = (ClaudeAgent, CodexAgent, CopilotAgent)
 KINDS = (*AGENTS, CodexBotAgent)

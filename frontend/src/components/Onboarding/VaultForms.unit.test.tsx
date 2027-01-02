@@ -1318,7 +1318,7 @@ describe("Open: a vault select's 409 acknowledgement_required shows the checklis
 
     const firstUse = screen.getByRole("button", { name: "Use this folder" });
     expect(firstUse.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(screen.getByLabelText(/CLAUDE\.local\.md or AGENTS\.md/));
+    fireEvent.click(screen.getByLabelText(/CLAUDE\.md or AGENTS\.md/));
     expect(firstUse.getAttribute("aria-disabled")).toBe("false");
     fireEvent.click(firstUse);
     await flush();

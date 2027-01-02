@@ -58,6 +58,10 @@ const FORGET_STUCK_CONFIRM =
 const STAGE_NOTE = "A hidden temporary file may remain in the vault.";
 const BACKUP_NOTE = "A backup of the previous version may remain in the vault.";
 const withNotes = (head: string, ...notes: string[]) => [head, ...notes].join(" ");
+// Where a deleted note can go back to: its place or, where an agent keeps its files now, the vault's
+// top folder. Nowhere for Bot memory.
+const restorePlace = (ref: string) =>
+  /^bot-memory\//i.test(ref) ? undefined : [ref, ref.split("/").pop()].find(validWriteRef);
 // The record is already gone, so the list is refreshed instead of retried.
 const GONE = ["unknown_publication", "unknown_operation", "recovery_missing"];
 // An outcome the client cannot know: the retry keeps its command id to get the real answer.
@@ -204,8 +208,8 @@ export function RecoveryPanel({
     }
   }
 
-  // The deleted note goes back to the ref it was deleted from; the server refuses a taken one.
-  const restore = (entry: RecoveryEntry) =>
+  // The server refuses a place that is taken.
+  const restore = (entry: RecoveryEntry, to: string) =>
     run(async () => {
       if (policyRevision === undefined || rootPhysicalId === undefined) return;
       const held = commands.current.get(entry.recovery_id) ?? crypto.randomUUID();
@@ -219,7 +223,7 @@ export function RecoveryPanel({
             rootPhysicalId,
             kind: "restore",
             recoveryId: entry.recovery_id,
-            to: entry.ref,
+            to,
           },
           held,
         );
@@ -230,7 +234,11 @@ export function RecoveryPanel({
       commands.current.delete(entry.recovery_id);
       if (outcome.status === "done") {
         setEntries((rows) => rows?.filter((row) => row.recovery_id !== entry.recovery_id) ?? null);
-        setMessage("Restored the deleted note to its original location.");
+        setMessage(
+          to === entry.ref
+            ? "Restored the deleted note to its original location."
+            : tf("vault.recovery.restored_elsewhere", { to }),
+        );
       } else setMessage(notDone(outcome));
     });
 
@@ -323,26 +331,36 @@ export function RecoveryPanel({
             <p>There are no deleted notes to restore.</p>
           ) : null}
           <ul>
-            {deleted.map((entry) => (
-              <li key={entry.recovery_id}>
-                <span className="recovery-ref">{entry.ref}</span>
-                <span className="recovery-meta">
-                  {formatBytes(entry.byte_size)} · Expires {expiryDay(entry.expires_at)}
-                </span>
-                {validWriteRef(entry.ref) ? (
-                  <button
-                    type="button"
-                    className="btn alt sm"
-                    disabled={busy}
-                    onClick={() => void restore(entry)}
-                  >
-                    Restore
-                  </button>
-                ) : (
-                  <span className="recovery-meta">{t("vault.recovery.bot_memory_read_only")}</span>
-                )}
-              </li>
-            ))}
+            {deleted.map((entry) => {
+              const place = restorePlace(entry.ref);
+              return (
+                <li key={entry.recovery_id}>
+                  <span className="recovery-ref">{entry.ref}</span>
+                  <span className="recovery-meta">
+                    {formatBytes(entry.byte_size)} · Expires {expiryDay(entry.expires_at)}
+                  </span>
+                  {place !== undefined && place !== entry.ref ? (
+                    <span className="recovery-meta">
+                      {tf("vault.recovery.restores_elsewhere", { to: place })}
+                    </span>
+                  ) : null}
+                  {place !== undefined ? (
+                    <button
+                      type="button"
+                      className="btn alt sm"
+                      disabled={busy}
+                      onClick={() => void restore(entry, place)}
+                    >
+                      Restore
+                    </button>
+                  ) : (
+                    <span className="recovery-meta">
+                      {t("vault.recovery.bot_memory_read_only")}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
           <p className="recovery-meta">
             Restoring here brings one deleted note back from the app's storage location. It's

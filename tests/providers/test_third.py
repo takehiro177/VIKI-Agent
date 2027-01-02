@@ -20,6 +20,9 @@ def test_a_third_agent_passes_the_same_tests(tmp_path: Path) -> None:
             "tests.providers.third",
             "-p",
             "no:cacheprovider",
+            # The ACP sample needs the extra provider table installed by this child.
+            "-o",
+            "python_files=test_*.py *_test.py acp.py",
             "-k",
             "sample",
             "--basetemp",

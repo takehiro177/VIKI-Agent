@@ -16,6 +16,16 @@ class AccountStatus:
     login_failed: bool = False
 
 
+@dataclass(frozen=True, kw_only=True)
+class AccountHeldUp(AccountStatus):
+    """A settings file keeps the agent from running until the user changes it or moves it away:
+    `notify` has Codex run a program, `settings` is one that this app did not write."""
+
+    state: Literal["unavailable"] = "unavailable"
+    reason: Literal["notify", "settings"]
+    config_path: str
+
+
 class AccountWindow(TypedDict):
     id: str
     utilization: float | None

@@ -31,13 +31,13 @@ from anyio.to_thread import run_sync
 from viki_agent import osfs
 from viki_agent.app.exports import denied_destination, is_device_or_unc
 from viki_agent.domain import Workspace
+from viki_agent.drivers.roster import instruction_file
 from viki_agent.vaults.vault import (
     BACKUP_PREFIX,
     MAX_NOTE_BYTES,
     MAX_VISITED_ITEMS,
     NOTE_SUFFIXES,
     STAGE_PREFIX,
-    WRITE_ONLY_NAMES,
     VaultError,
     _is_reparse,
     _unsafe_name,
@@ -199,9 +199,7 @@ class VaultBackupService:
         return BackupPreview(
             files=len(plan.refs),
             bytes=plan.bytes,
-            instruction_files=tuple(
-                ref for ref in plan.refs if PurePosixPath(ref).name.casefold() in WRITE_ONLY_NAMES
-            ),
+            instruction_files=tuple(filter(instruction_file, plan.refs)),
             skipped=plan.skipped,
             local_recovery=local,
         )

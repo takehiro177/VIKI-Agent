@@ -335,7 +335,8 @@ async def test_no_tools_when_it_is_off_or_nobody_is_ready(
     chat.setting = "ask"
     chat.service.loaded.clear()
     await chat.app.refresh(CHAT)
-    assert all(chat.app.for_chat(CHAT, agent) is not None for agent in CHAT_AGENTS)
+    for agent in CHAT_AGENTS:
+        assert (chat.app.for_chat(CHAT, agent) is not None) == provider(agent).app_tools
     assert chat.checks == [False] and chat.service.loaded == []
     with monkeypatch.context() as other:  # an agent whose driver takes no app tools
         without = replace(provider("codex"), app_tools=False)

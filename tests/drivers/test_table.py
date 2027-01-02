@@ -37,6 +37,9 @@ CLAIMS = (
     "skills",
     "modeRestarts",
     "fork",
+    "appTools",
+    "worker",
+    "reader",
     "transcriptSearch",
     "connectedModels",
 )
@@ -62,6 +65,9 @@ def row_faults(agent: type[Agent], row: dict[str, Any]) -> set[str]:
         "skills": (row["skills"] == "text") is (SkillsDriver in agent.offers),
         "modeRestarts": row["modeRestarts"] is (ModeDriver not in agent.offers),
         "fork": row["fork"] is ("copy" not in agent.gaps),
+        "appTools": row["appTools"] is ("app tools" not in agent.gaps),
+        "worker": row["worker"] is ("work" not in agent.gaps),
+        "reader": row["reader"] is ("work" not in agent.gaps),
     }
     return {key for key, true in holds.items() if not true}
 

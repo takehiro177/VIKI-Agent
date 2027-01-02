@@ -52,7 +52,7 @@ export const catalog = defineCatalog({
     "llm.reopen": "Reopen chat",
     "llm.setup": "Choose a model provider",
     "llm.help":
-      "“Use for new chats” selects Claude Code and the chosen model. To chat through Magpie or a direct connection, use Claude Code 2.1.281 or later. Codex uses its own sign-in and models.",
+      "“Use for new chats” selects Claude Code and the chosen model. To chat through Magpie or a direct connection, use Claude Code 2.1.281 or later. Other agents use their own sign-ins and models.",
     "llm.add": "Add connection",
     "llm.name": "Connection name",
     "llm.url": "API base URL",

@@ -189,7 +189,8 @@ class FakeCodex:
 def _open(ws: WebSocketTestSession, sid: str, **fields: Any) -> dict[str, Any]:
     request = ident()
     ws.send_json({"type": "session.open", "session_id": sid, "request_id": request, **fields})
-    frame = recv(ws, HANG_GUARD_S)
+    while not (frame := recv(ws, HANG_GUARD_S))["request_id"]:
+        pass  # for every window, whenever it comes
     if frame["type"] == "session.snapshot":
         frame = recv(ws, HANG_GUARD_S)
         assert frame["type"] == "session.synced"
@@ -1335,10 +1336,12 @@ async def test_two_codex_chats_opening_together_both_get_history(
 
     monkeypatch.setattr(service, "_read", read)
     async with asyncio.timeout(HANG_GUARD_S):
-        first = asyncio.create_task(service.page(NATIVE_ID, ident(), before_uuid=None, until=None))
+        first = asyncio.create_task(
+            service.page("chat", NATIVE_ID, ident(), before_uuid=None, until=None)
+        )
         await started.wait()
         asyncio.get_running_loop().call_soon(release.set)
-        second = await service.page(other, ident(), before_uuid=None, until=None)
+        second = await service.page("other", other, ident(), before_uuid=None, until=None)
         pages = [await first, second]
     assert [page.status for page in pages] == ["complete", "complete"]
     assert [e.text for page in pages for e in page.events if isinstance(e, TextDone)] == [
@@ -1355,7 +1358,7 @@ async def test_codex_reports_busy_when_the_history_wait_expires(
     monkeypatch.setattr(service, "_read", read)
     monkeypatch.setattr(codex, "HISTORY_WAIT_S", 0)
     async with service._history:
-        page = await service.page(NATIVE_ID, ident(), before_uuid=None, until=None)
+        page = await service.page("chat", NATIVE_ID, ident(), before_uuid=None, until=None)
         assert page.status == "busy"
         read.assert_not_awaited()
 
