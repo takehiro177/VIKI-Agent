@@ -2087,6 +2087,7 @@ RIGHT_TO_SKIP = {
     "junctions are Windows only",
     "mode bits stop no Windows user, no root",
     "opens a real Terminal window: macOS CI only",
+    "this system cannot set a link's own time",
     "root bypasses the mode bits",
     # A run that someone has to ask for.
     "VIKI_VOICE_CUDA_DIR names no cuda folder",
