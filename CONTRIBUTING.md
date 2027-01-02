@@ -17,6 +17,9 @@ does not require a CLA.
   rules", names them. A test that fails and then passes when rerun alone is reported as flaky and
   does not fail the check, for the stages the check reruns (the top of `scripts/check.py` lists
   them). If three or more tests pass only on a rerun, run each alone three times before merging.
+- For an early answer on the Python tests, push a branch named `shards/<name>`, or start the
+  **Test shards** workflow from the Actions tab. It runs them in eight parts on GitHub's Windows
+  runners. A pushed branch is public, and the run does not replace the checks above.
 - After editing a page under `docs/`, run `npm --prefix frontend run build:docs` and commit the
   rebuilt pages in `docs/manual/`. The full check runs `check:docs` to catch a stale manual.
 - The Linux check uses the merge base of your branch and `public/main` if that ref exists,

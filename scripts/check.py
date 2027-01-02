@@ -5,6 +5,7 @@
     uv run --directory <repo> python scripts/check.py --py       # Python only
     uv run --directory <repo> python scripts/check.py --fe       # frontend only
     uv run --directory <repo> python scripts/check.py --since <ref>  # window-only: fewer tests
+    uv run --directory <repo> python scripts/check.py --py --shard 1/8  # one part of pytest
 
 The frontend lane (`--fe`, and the frontend half of `--parallel`) also runs desktop's own `lint`
 and `test` npm scripts. Its npm scripts include `check:docs`, which fails when the generated
@@ -104,6 +105,12 @@ changed path, a path outside the window, no test file selected, or an unreadable
 line says which.
 The Linux runner (Docker) never passes `--since` and runs everything.
 
+`--shard I/N` (with `--py` alone) runs one pytest stage on part I of the test files cut in N, and
+no ruff or pyright: one part proves nothing alone. The parts are balanced by the seconds in
+`scripts/shard_weights.json`; a file missing there counts as a median one. The workflow
+`.github/workflows/test-shards.yml` runs the parts side by side on GitHub's Windows runners. It is
+not a merge gate.
+
 Output contract, read by `scripts/linux_results.py` `_python_failures` from the last non-empty
 line of the Linux runner's `python.log` (the output of `--py`): the last line is exactly
 `FAILED: <labels joined by ", ">` or `All checks passed.`. A label is a stage's command text, so
@@ -122,6 +129,7 @@ import re
 import shlex
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -160,6 +168,8 @@ WINDOW_ROOTS = ("frontend/", "docs/")  # a change only here (and in root *.md fi
 # Words a test or a script it reaches uses to name a file a window-only change may touch.
 SELECT_TOKENS = re.compile(r"frontend|desktop|docs|CHANGELOG|README|ls-files")
 SINCE_LIST = CHECK_DIR / "pytest-since.txt"  # read at call time: tests move CHECK_DIR
+SHARD_LIST = CHECK_DIR / "pytest-shard.txt"
+SHARD_WEIGHTS = REPO / "scripts" / "shard_weights.json"  # seconds per test file, as last measured
 FE_SCRIPTS = [  # frontend/package.json; check:docs fails on a stale generated manual
     "lint",
     "typecheck",
@@ -975,6 +985,37 @@ def _since_selection(ref: str, root: Path = REPO) -> list[str] | None:
     return selected
 
 
+def _shard_spec(text: str) -> tuple[int, int]:
+    part, _, whole = text.partition("/")
+    if not (part.isdecimal() and whole.isdecimal() and 1 <= int(part) <= int(whole)):
+        raise argparse.ArgumentTypeError(f"{text!r} is not I/N with 1 <= I <= N")
+    return int(part), int(whole)
+
+
+def _shard_files(part: int, whole: int, files: list[str], seconds: dict[str, float]) -> list[str]:
+    """The test files of one part: the longest first, each to the part with the least time."""
+    usual = statistics.median(seconds.values()) if seconds else 1.0
+    parts: list[list[str]] = [[] for _ in range(whole)]
+    loads = [0.0] * whole
+    for name in sorted(files, key=lambda name: (-seconds.get(name, usual), name)):
+        least = loads.index(min(loads))
+        parts[least].append(name)
+        loads[least] += seconds.get(name, usual)
+    return sorted(parts[part - 1])
+
+
+def _shard_checks(part: int, whole: int) -> list[str]:
+    files = _shard_files(part, whole, _test_files(REPO), _read_json(SHARD_WEIGHTS) or {})
+    if not files:  # pytest given no file would run them all
+        return [f"no test file in shard {part}/{whole}"]
+    listing = CHECK_DIR / SHARD_LIST.name
+    listing.parent.mkdir(exist_ok=True)
+    listing.write_text("".join(f"{rel}\n" for rel in files), encoding="utf-8")
+    _echo(f"[SHARD] {part}/{whole}: {len(files)} test files, ruff and pyright not run\n")
+    cmd = [*PY_CHECKS[-1], "--junitxml=.check/pytest.xml", f"@.check/{SHARD_LIST.name}"]
+    return _run_checks([(cmd, " ".join(cmd))], REPO, None)
+
+
 def _python_commands(selection: list[str] | None = None) -> list[tuple[list[str], str]]:
     if selection is not None:  # the files are in SINCE_LIST; a short label keeps FAILED: readable
         cmd = [*PY_CHECKS[-1], "--junitxml=.check/pytest.xml", f"@.check/{SINCE_LIST.name}"]
@@ -1146,6 +1187,12 @@ def main() -> int:
         " files and skips ruff and pyright",
     )
     parser.add_argument(
+        "--shard",
+        type=_shard_spec,
+        metavar="I/N",
+        help="with --py: run only part I of N of the Python tests",
+    )
+    parser.add_argument(
         "--require-env",
         action="store_true",
         help="fail when a test was skipped because of this computer (the release gate)",
@@ -1153,6 +1200,9 @@ def main() -> int:
     args = parser.parse_args()
     if args.since is not None and args.fe and not args.py:
         parser.error("--since needs the Python lane")
+    alone = args.py and not (args.fe or args.parallel or args.since is not None)
+    if args.shard is not None and not alone:
+        parser.error("--shard goes with --py and no --fe, --parallel or --since")
     if args.py or not args.fe:
         narrowing = _narrowing_option(os.environ.get("PYTEST_ADDOPTS", ""))
         if narrowing is not None:
@@ -1175,7 +1225,9 @@ def _check(args: argparse.Namespace) -> int:
     _reset_check_dir()
     selection = _since_selection(args.since) if args.since is not None else None
     failed: list[str] = []
-    if both and args.parallel:
+    if args.shard is not None:
+        failed += _shard_checks(*args.shard)
+    elif both and args.parallel:
         npm = shutil.which("npm")
         stopped = Event()
         with ThreadPoolExecutor(max_workers=2) as pool:

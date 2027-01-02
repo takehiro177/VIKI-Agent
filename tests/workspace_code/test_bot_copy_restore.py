@@ -36,7 +36,9 @@ def _plant(folder: Path, marker: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for name in HOOKS:
         hook = folder / name
-        hook.write_bytes(f"#!/bin/sh\necho {name} >> '{marker.as_posix()}'\n".encode())
+        # Newer Git adds a "preparing" call to reference-transaction: not counted.
+        line = f"[ \"$1\" = preparing ] || echo {name} >> '{marker.as_posix()}'"
+        hook.write_bytes(f"#!/bin/sh\n{line}\n".encode())
         hook.chmod(0o755)
 
 

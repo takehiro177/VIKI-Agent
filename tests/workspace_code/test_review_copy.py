@@ -563,6 +563,8 @@ def test_a_file_swapped_between_the_look_and_the_read_is_not_taken(
             path.write_bytes(text.encode())
             os.utime(path, ns=(1_700_000_000 * 10**9, 1_700_000_000 * 10**9))
             continue
+        if os.utime not in os.supports_follow_symlinks:
+            pytest.skip("this system cannot set a link's own time")
         try:
             path.symlink_to(text)
         except OSError:
@@ -614,6 +616,22 @@ def test_a_tracked_file_in_a_folder_that_cannot_be_read_is_named(tmp_path: Path)
 
     assert held == {"a.txt": b"one\n"}
     assert _named(changes, "Not in this copy") == ["shut/x.txt"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "read", "written"),
+    [
+        ("win32", "\\\\?\\C:\\a\\b.txt", "C:/a/b.txt"),
+        ("win32", "\\\\?\\UNC\\host\\share\\b", "//host/share/b"),
+        ("win32", "..\\b.txt", "../b.txt"),
+        ("linux", "a\\b", "a\\b"),
+    ],
+)
+def test_a_links_target_is_written_as_git_writes_it(
+    platform: str, read: str, written: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(review_copy.sys, "platform", platform)
+    assert review_copy._as_git_writes(read) == written
 
 
 @pytest.mark.parametrize("kind", ["link", "text"])

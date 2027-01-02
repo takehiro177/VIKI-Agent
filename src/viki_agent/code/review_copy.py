@@ -405,13 +405,23 @@ def _room(copy: Path, path: str) -> Iterator[None]:
             raise
 
 
+def _as_git_writes(target: str) -> str:
+    """A link's target as Git stores it. Windows gives an absolute one with its long-path prefix
+    and backslashes; elsewhere a backslash is part of a name."""
+    if sys.platform != "win32":
+        return target
+    if target.startswith("\\\\?\\UNC\\"):
+        target = "\\\\" + target[8:]
+    return target.removeprefix("\\\\?\\").replace("\\", "/")
+
+
 def _read(look: _Look, path: str) -> bytes:
     """A file's bytes, or for a link its target's name: a link is never followed. `OSError` unless
     it is the very file `look` saw, so none is read through a link that has since taken its place
     or the place of a folder above it."""
     where, stamp = _at(look.root, path), look.files[path]
     if stat.S_ISLNK(stamp.kind):
-        target = os.fsencode(os.readlink(where))
+        target = os.fsencode(_as_git_writes(os.readlink(where)))
         if _stamp(os.lstat(where)) == stamp:
             return target
     else:
