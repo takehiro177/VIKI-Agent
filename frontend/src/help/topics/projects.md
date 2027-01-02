@@ -9,7 +9,7 @@ Select **Add project…** and choose a source.
 - **Folder on this computer** opens the system picker when you select **Add project…**.
 - **From GitHub** downloads a repository into a new folder. Pick one of your 100 most recently pushed repositories. Type in **Repository** to filter the list. To see the list, sign in to the GitHub CLI with `gh auth login`. You can enter `owner/name` or a GitHub address even without the list. In **Clone into**, type the parent folder or choose **Browse…**. Check the path beside **Folder**, then select **Clone**.
 
-You can close the dialog and reopen **Add project…** to check progress or see the result. **Cancel** stops the download or file writing until **Adding project** begins.
+You can close the dialog and reopen **Add project…** to check progress or see the result. A result you've seen is gone the next time. **Cancel** stops the download or file writing until **Adding project** begins.
 
 VIKI uses Git to clone the project and check its identity. Until you trust a project, VIKI starts no session there. Choose **Trust…** to review its permissions. Trust a project only if you're willing to run its commands yourself.
 In a window narrower than 800 pixels, the page you open replaces the tree. **← Projects** brings the tree back.

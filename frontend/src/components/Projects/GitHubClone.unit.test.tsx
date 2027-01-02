@@ -72,7 +72,7 @@ async function setup(
       />
     </FolderPickerProvider>
   );
-  const view = render(dialog(true));
+  let view = render(dialog(true));
   await act(async () => {});
   return {
     api,
@@ -86,6 +86,12 @@ async function setup(
     open: (value: boolean, list = projects) =>
       act(async () => {
         view.rerender(dialog(value, list));
+      }),
+    // What leaving the Projects view and coming back does to the dialog.
+    remount: () =>
+      act(async () => {
+        view.unmount();
+        view = render(dialog(true));
       }),
   };
 }
@@ -174,6 +180,44 @@ test("closing keeps polling, refreshes once and reopening restores the result an
   expect(onClose).toHaveBeenCalledTimes(2);
 });
 
+test.each([
+  ["done", done],
+  ["failed", { ...job, phase: "failed", code: "clone_failed", kept: false }],
+  ["cancelled", { ...job, phase: "cancelled", code: "cancelled", kept: false }],
+])("a %s result closed from view is not shown again", async (_phase, finished) => {
+  const { open } = await setup(finished);
+  expect(button("From GitHub").getAttribute("aria-pressed")).toBe("true");
+  await open(false);
+  await open(true);
+  await tick();
+  expect(button("Folder on this computer").getAttribute("aria-pressed")).toBe("true");
+  await click("From GitHub");
+  expect(screen.queryByText(job.repository)).toBeNull();
+  expect(screen.queryByText(/Added|couldn't clone|Cancelled/)).toBeNull();
+});
+
+test("a seen result stays gone after the Projects view was left", async () => {
+  const { remount } = await setup(done);
+  await remount();
+  await tick();
+  expect(button("Folder on this computer").getAttribute("aria-pressed")).toBe("true");
+  await click("From GitHub");
+  expect(screen.queryByText(job.repository)).toBeNull();
+});
+
+test("a result seen before switching source stays gone, and the next clone shows", async () => {
+  const { status, open } = await setup(done);
+  await click("Folder on this computer");
+  await open(false);
+  await open(true);
+  expect(button("Folder on this computer").getAttribute("aria-pressed")).toBe("true");
+  await open(false);
+  status.clone = { ...job, clone_id: "11111111-1111-4111-8111-111111111111" };
+  await open(true);
+  expect(button("From GitHub").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText(/Downloading/)).toBeTruthy();
+});
+
 test("returning to Projects uses the current trust state without refreshing a listed clone again", async () => {
   const { onAdded } = await setup(done, true, [{ ...done.workspace, policy: "ordinary" }]);
   expect(screen.queryByRole("button", { name: "Trust…" })).toBeNull();
@@ -222,7 +266,6 @@ test.each([
     expect(screen.getByText(/repo Added/)).toBeTruthy();
     await open(true, [workspace]);
     expect(button(action)).toBeTruthy();
-    await open(false, []);
     await open(true, []);
     expect(screen.getByText(job.destination)).toBeTruthy();
     expect(screen.queryByRole("button", { name: action })).toBeNull();

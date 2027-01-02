@@ -4,8 +4,11 @@ import type { CommandState } from "../../commands";
 import { t } from "../../i18n/t";
 import { useModalFocus } from "../Dialog/useModalFocus";
 import { AddFolders } from "./AddFolders";
-import { GitHubClone, useProjectClone } from "./GitHubClone";
+import { GitHubClone, running, useProjectClone } from "./GitHubClone";
 import "./Projects.css";
+
+// The finished clone each window client last showed. Leaving Projects unmounts the dialog.
+const shownClones = new WeakMap<ShellApi, string>();
 
 export interface AddProjectDialogProps {
   open?: boolean;
@@ -29,12 +32,24 @@ export function AddProjectDialog({
   onTrust,
   onClose,
 }: AddProjectDialogProps): ReactElement | null {
-  const clone = useProjectClone(api, open, projects ?? [], onAdded);
+  const observed = useProjectClone(api, open, projects ?? [], onAdded);
+  // A finished clone the dialog showed is not shown again once the dialog has closed.
+  const [seen, setSeen] = useState(() => api && shownClones.get(api));
+  const latest = observed.status?.clone;
+  const clone =
+    observed.status && latest && latest.clone_id === seen
+      ? { ...observed, status: { ...observed.status, clone: null } }
+      : observed;
   const [source, setSource] = useState<"local" | "github" | null>(null);
   const github = source ? source === "github" : !!clone.status?.clone;
   useEffect(() => {
-    if (!open) setSource(null);
-  }, [open]);
+    if (!open) {
+      setSource(null);
+      setSeen(api && shownClones.get(api));
+    } else if (api && github && latest && !running(latest)) {
+      shownClones.set(api, latest.clone_id);
+    }
+  }, [api, open, github, latest]);
   const dialogRef = useRef<HTMLDivElement>(null);
   const noInitialFocus = useRef<HTMLElement>(null);
   const headingId = useId();
