@@ -41,7 +41,7 @@ BODY_TIMEOUT_S = 5.0
 MEASURE_MAX_ENTRIES = 20_000
 MEASURE_TIMEOUT_S = 2.0
 MEASURE_TOTAL_TIMEOUT_S = 10.0  # every item of one document together; the client waits 30 s
-_FIXED_MEASURES = 5  # logs, Edge profile, scratch, provider home and assets
+_FIXED_MEASURES = 6  # logs, Edge profile, scratch, chats, provider home and assets
 _VALID_RESET_CATEGORIES = {
     "settings",
     "drafts",
@@ -161,6 +161,9 @@ class LocationsService:
         logs_size, logs_partial = _measure(logs_dir, timeout_s=budget)
         edge_size, edge_partial = _measure(edge_dir, timeout_s=budget)
         scratch_size, scratch_partial = _measure(scratch_dir, timeout_s=budget)
+        # This app's own records, for the agents that keep none it could read.
+        chats_dir = self._data_dir / "chats"
+        chats_size, chats_partial = _measure(chats_dir, timeout_s=budget)
         claude_size, claude_partial = _measure(self._claude_home, timeout_s=budget)
         assets_root = self._data_dir / "assets"
         assets_size, assets_partial = _measure(assets_root, timeout_s=budget)
@@ -202,6 +205,18 @@ class LocationsService:
                             "in_use": self._scratch_in_use(),
                             "shared": True,
                         },
+                        *(
+                            [
+                                {
+                                    "kind": "chats",
+                                    "path": str(chats_dir),
+                                    "bytes": chats_size,
+                                    "partial": chats_partial,
+                                }
+                            ]
+                            if chats_dir.is_dir()
+                            else []
+                        ),
                         {
                             "kind": "legacy_state",
                             "path": str(legacy_path),

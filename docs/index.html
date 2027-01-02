@@ -271,8 +271,8 @@
           </article>
           <article class="feature" id="feature-one-chat-two-agents">
             <div class="feature-copy">
-            <h3>One chat, two agents</h3>
-            <p>Change between Claude Code and Codex without starting over. It stays one chat, a line shows where the agent changed, and the next agent gets what it has not seen. When an agent stops at its usage limit, one button moves the chat to the other.</p>
+            <h3>Change agents in one chat</h3>
+            <p>Switch between Claude Code, Codex and GitHub Copilot without starting over. It stays one chat, a line shows where the agent changed, and the next agent gets what it has not seen. When an agent stops at its usage limit, choose another agent to continue.</p>
             <a href="manual/docs/using-the-app.html#choose-an-agent">Choose an agent</a>
             </div>
             <figure class="feature-shot"><img src="assets/readme-features/one-chat.poster.jpg" alt="One chat answered by Claude Code and then by Codex. A line shows where the agent changed, each reply names its agent, and the sidebar row carries both logos." width="960" height="600" loading="lazy"></figure>
@@ -311,7 +311,7 @@
             <div><dt>A supported desktop</dt><dd>Windows 11, macOS on Apple silicon, or Linux (x86_64 or aarch64) with glibc 2.28 or later and X11 or Wayland</dd></div>
             <div><dt>Build tools</dt><dd>Python 3.14 or newer, uv, Node.js 24 and npm</dd></div>
             <div><dt>A window to run in</dt><dd>A Chromium-family browser, or VIKI Agent’s own Electron window</dd></div>
-            <div><dt>Claude Code or Codex</dt><dd>Claude Code comes with <code>uv sync</code>. For Codex, install Codex CLI 0.166.0 or later. Sign in to one, or to both so they can work together</dd></div>
+            <div><dt>Chat agents</dt><dd>Claude Code comes with <code>uv sync</code>. For Codex, install Codex CLI 0.166.0 or later. For GitHub Copilot, install GitHub Copilot CLI 1.0.127 or later</dd></div>
           </dl>
           <div class="terminal"><p class="terminal-bar">PowerShell or a shell, from the repository root</p><pre><code><span class="comment"># 1  Install the locked Python dependencies</span>
 uv sync
@@ -326,7 +326,7 @@ uv run viki-agent</code></pre></div>
 
         <h3 class="sub-title">Then</h3>
         <ol class="then-row">
-          <li><span class="then-num">1</span><div><strong>Set up an agent</strong><p>In the setup guide, choose <strong>Claude Code</strong> or <strong>Codex</strong> and sign in to it. For Codex, use <strong>Sign in with ChatGPT</strong>. Sign in to both, here or later in <strong>Settings › Providers</strong>, to let them hand each other work.</p></div></li>
+          <li><span class="then-num">1</span><div><strong>Set up an agent</strong><p>In the setup guide, choose <strong>Claude Code</strong>, <strong>Codex</strong> or <strong>GitHub Copilot</strong> and sign in. To let Claude Code and Codex hand each other work, set up both here or later in <strong>Settings › Providers</strong>.</p></div></li>
           <li><span class="then-num">2</span><div><strong>Create or open a vault</strong><p>Choose <strong>Start with VIKI</strong> for a vault with templates, skills and a Bot team, or open your clone of an organization’s vault. Then open <strong>New session</strong> and choose your agent beside the message box.</p></div></li>
           <li><span class="then-num">3</span><div><strong>Turn on Proactive VIKI</strong><p>Under <strong>Decision</strong>, choose what VIKI watches and what it may start. The optional <strong>Decision model</strong>, which rates what it notices, has its own saved key.</p></div></li>
         </ol>

@@ -262,11 +262,11 @@ const ASK: Readonly<Record<string, Key>> = {
   Bash: "live_now.ask.run",
   PowerShell: "live_now.ask.run",
   Shell: "live_now.ask.run",
-  "Codex command": "live_now.ask.run",
   Read: "live_now.ask.read",
   Edit: "live_now.ask.change",
   NotebookEdit: "live_now.ask.change",
   Write: "live_now.ask.write",
+  Search: "live_now.ask.search",
   Grep: "live_now.ask.search",
   Glob: "live_now.ask.search",
   WebFetch: "live_now.ask.open",
@@ -284,8 +284,8 @@ const ASK: Readonly<Record<string, Key>> = {
 export function approvalLine(requests: readonly PermissionRequestedData[]): string {
   const first = requests.at(0);
   if (!first) return "";
-  const known = ASK[first.tool];
-  // An MCP tool is `mcp__server__name`; a Codex command's summary is its folder.
+  // A host command's summary is its folder. An MCP tool is `mcp__server__name`.
+  const known = first.host_command !== undefined ? "live_now.ask.run" : ASK[first.tool];
   let what = known
     ? (first.host_command ?? first.summary)
     : first.tool.replace(/^mcp__/, "").replace("__", " · ");

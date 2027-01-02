@@ -18,7 +18,7 @@ The card shows a command on the lines it was written on. A character that hides 
 
 ## Plans and questions
 
-Claude Code and Codex can both ask on a question card. Codex can ask even in Default mode. The card has no countdown. If the agent asks in the chat instead, reply there.
+Your agent can ask on a question card. If no choices appear, select **Other**, type your answer and choose **Submit**. Codex can ask even in Default mode. The card has no countdown. If the agent asks in the chat instead, reply there.
 
 A plan card asks **Proceed with this plan?** Choose **Approve** to exit plan mode and continue, or **Keep planning** to keep going. When a plan's text has a **Details** heading, the card folds that heading and what follows it behind a closed disclosure you open yourself; a plan with none shows in full, as before. A question card lists its choices as buttons. Pick one (or several, where the question allows it), change your picks as often as you like, then choose **Submit**; or use **Other** to answer in your own words.
 
@@ -36,13 +36,22 @@ When the window is too narrow to dock the right sidebar, the **VIKI panel** togg
 
 ## Proposed changes
 
-In a protected vault, a note edit offers **Propose** instead of a direct save. A reply can also offer **Propose this skill**, or, for one of Decision's own questions, **Propose this wording**. Approving a note edit or skill proposal creates a draft for you to review and send. A skill for `.claude/skills/` opens in Claude Code even if Codex is your default agent. Approving a question proposal is different: it applies the new wording right away, with no chat draft.
+In a protected vault, a note edit offers **Propose** instead of a direct save. A reply can also offer **Propose this skill**, or, for one of Decision's own questions, **Propose this wording**. Approving a note edit or skill proposal creates a draft for you to review and send. A skill for `.claude/skills/` opens in Claude Code even if you chose another default agent. Approving a question proposal is different: it applies the new wording right away, with no chat draft.
 
 Decision can also raise a vault-change proposal on its own, before any reply offers one, to link two notes, mark an older one as replaced, or archive a project's ticked tasks. **Approve** makes a chat draft of that one edit, and nothing in the vault changes until you send it. Once a draft has been made, the same row instead offers **Draft again**, opening another copy of it. **Reject**, with an optional reason, withdraws the proposal, and the vault is not changed.
 
 ## Permission modes
 
 A new Claude Code chat starts in the mode set by **Claude Code permissions** in **Settings** › **Chat**, or by a profile's own **Permission mode** setting. To switch an open chat, use the mode chip in its header; a profile's chat keeps its profile's mode. **Manual** asks before edits and commands that Claude Code's settings do not allow. Reading files in the chat's folders does not need a card. **Accept edits** lets Claude edit files and run `rm`, `mv`, `cp` and `sed` in those folders without asking. **Auto** lets Claude Code's own classifier review actions first; a request it still makes arrives as a card. **Plan** has VIKI plan first, for you to approve before it acts. See [Claude Code's permission guide](https://code.claude.com/docs/en/permissions) for the rest.
+
+Set **GitHub Copilot permissions** in **Settings** › **Chat**. Changing the mode between turns restarts Copilot for the same chat.
+
+- **Ask** is the default. Copilot can read files in this chat’s folders. VIKI Agent asks before edits, shell commands, web requests and calls to MCP servers.
+- **Accept edits** also allows ordinary file edits in those folders. Commands still ask.
+- **Auto** lets GitHub’s review model decide what can run, including changes outside the chat’s folders. VIKI Agent asks you about steps it turns down.
+- **Full access** lets Copilot use files, commands and the network with your account’s permissions without asking.
+
+Copilot commands run without a sandbox. Check each command before you allow it. It may change files outside the project.
 
 Set **Codex permissions** for ordinary chats in **Settings** › **Chat**. Change the current chat's choice in its header between turns. In an ordinary chat, choose how much access to give Codex.
 

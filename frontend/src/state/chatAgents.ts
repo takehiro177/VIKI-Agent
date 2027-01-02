@@ -20,8 +20,14 @@ interface ChatMode {
 /** One agent's row of the table below. */
 export interface AgentRow {
   setupUrl: string;
+  npm: boolean;
   ownAccount: boolean;
-  defaults: { mode: string; model: string; effort: string };
+  planUsage: boolean;
+  otherDeclines: boolean;
+  appTools: boolean;
+  worker: boolean;
+  reader: boolean;
+  defaults: { mode: string; model: string; effort: string; unchecked: string | null };
   images: boolean;
   instructions: readonly string[];
   transcriptSearch: boolean;
@@ -31,12 +37,20 @@ export interface AgentRow {
   botMode: string | null;
   detailedContext: boolean;
   mcp: "folder" | "profile";
+  /** Whether a running chat reports its MCP servers, tools and skills to the window. */
+  listsServers: boolean;
   modes: Record<string, ChatMode>;
   modeUnset: string | null;
   modeUnread: string | null;
   modeRestarts: boolean;
   steersByTurn: boolean;
   skills: "commands" | "text";
+  /** Whether the skill list can be read before the agent runs. */
+  skillsBeforeStart: boolean;
+  /** Whether VIKI Agent keeps the chat's record itself, not the agent. */
+  appRecord: boolean;
+  /** How long the window waits to hear whether it is signed in: a little longer than the server. */
+  statusSeconds: number;
   notes: boolean;
   replyTimes: boolean;
 }
@@ -46,11 +60,18 @@ export const CHAT_CAPABILITIES = {
   claude: {
     instructions: ["CLAUDE.md", "CLAUDE.local.md"],
     setupUrl: "https://code.claude.com/docs/en/setup",
+    npm: true,
     ownAccount: false,
+    otherDeclines: true,
+    planUsage: true,
+    appTools: true,
+    worker: true,
+    reader: true,
     defaults: {
       mode: "chat.default_mode",
       model: "chat.default_model",
       effort: "chat.default_effort",
+      unchecked: null,
     },
     images: true,
     transcriptSearch: true,
@@ -60,6 +81,7 @@ export const CHAT_CAPABILITIES = {
     botMode: null,
     detailedContext: true,
     mcp: "folder",
+    listsServers: true,
     modes: {
       default: {
         reach: "ask",
@@ -91,17 +113,27 @@ export const CHAT_CAPABILITIES = {
     modeRestarts: false,
     steersByTurn: false,
     skills: "commands",
+    skillsBeforeStart: true,
+    appRecord: false,
+    statusSeconds: 15,
     notes: true,
     replyTimes: false,
   },
   codex: {
     instructions: ["AGENTS.md", "AGENTS.override.md"],
     setupUrl: "https://developers.openai.com/codex/cli",
+    npm: true,
     ownAccount: true,
+    otherDeclines: false,
+    planUsage: true,
+    appTools: true,
+    worker: true,
+    reader: true,
     defaults: {
       mode: "chat.codex_mode",
       model: "chat.codex_model",
       effort: "chat.codex_effort",
+      unchecked: null,
     },
     images: false,
     transcriptSearch: false,
@@ -111,6 +143,7 @@ export const CHAT_CAPABILITIES = {
     botMode: "full_access",
     detailedContext: false,
     mcp: "profile",
+    listsServers: true,
     modes: {
       ask: {
         reach: "ask",
@@ -136,6 +169,72 @@ export const CHAT_CAPABILITIES = {
     modeRestarts: true,
     steersByTurn: true,
     skills: "text",
+    skillsBeforeStart: true,
+    appRecord: false,
+    statusSeconds: 30,
+    notes: false,
+    replyTimes: true,
+  },
+  copilot: {
+    instructions: ["AGENTS.md", ".github/copilot-instructions.md"],
+    setupUrl:
+      "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+    npm: true,
+    ownAccount: true,
+    otherDeclines: false,
+    planUsage: false,
+    appTools: false,
+    worker: false,
+    reader: false,
+    defaults: {
+      mode: "chat.copilot_mode",
+      model: "chat.copilot_model",
+      effort: "chat.copilot_effort",
+      unchecked: "chat.copilot_unchecked",
+    },
+    images: true,
+    transcriptSearch: false,
+    connectedModels: false,
+    fork: false,
+    profiles: false,
+    botMode: null,
+    detailedContext: false,
+    mcp: "profile",
+    listsServers: false,
+    modes: {
+      ask: {
+        reach: "ask",
+        name: "settings.value.chat_copilot_mode.ask",
+        detail: "copilot.mode.ask",
+        botDetail: null,
+      },
+      accept_edits: {
+        reach: "edits",
+        name: "settings.value.chat_copilot_mode.accept_edits",
+        detail: "copilot.mode.accept_edits",
+        botDetail: null,
+      },
+      auto: {
+        reach: "auto",
+        name: "settings.value.chat_copilot_mode.auto",
+        detail: "copilot.mode.auto",
+        botDetail: null,
+      },
+      full_access: {
+        reach: "full",
+        name: "settings.value.chat_copilot_mode.full_access",
+        detail: "copilot.mode.full_access",
+        botDetail: null,
+      },
+    },
+    modeUnset: "ask",
+    modeUnread: "ask",
+    modeRestarts: true,
+    steersByTurn: true,
+    skills: "commands",
+    skillsBeforeStart: false,
+    appRecord: true,
+    statusSeconds: 95,
     notes: false,
     replyTimes: true,
   },

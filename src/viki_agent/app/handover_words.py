@@ -77,6 +77,7 @@ RefusalCode = Literal[
     "not_allowed",
     "plan_mode",
     "agent_not_ready",
+    "cannot_take",
     "agent_limit",
     "no_such_model",
     "full",
@@ -119,6 +120,10 @@ REFUSALS: dict[RefusalCode, str] = {
     "agent_not_ready": (
         "{agent} is not installed or not signed in. Do the work yourself. If the user asked for "
         "{agent}, tell them instead."
+    ),
+    "cannot_take": (
+        "{agent} cannot take this kind of work in VIKI Agent. Do the work yourself. If the user "
+        "asked for {agent}, tell them instead."
     ),
     "agent_limit": (
         "{agent} is at its usage limit{until}. Do the work yourself. If the user asked for "

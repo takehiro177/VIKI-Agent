@@ -110,7 +110,7 @@ async function openChat(
     shell?: ReturnType<typeof fakeShellApi>;
     vaultApi?: VaultApi;
     strict?: boolean;
-    provider?: "codex";
+    provider?: "codex" | "copilot";
   } = {},
 ) {
   const rest = fakeRest({
@@ -142,7 +142,8 @@ async function openChat(
   await act(async () => {
     fireEvent.click(row);
   });
-  if (options.provider === "codex") {
+  const provider = options.provider;
+  if (provider) {
     act(() =>
       socket.receive({
         v: 2,
@@ -151,7 +152,7 @@ async function openChat(
         generation: GENERATION,
         request_id: "",
         seq: 0,
-        data: { provider: "codex", mode: "ask" },
+        data: { provider, mode: "ask" },
       }),
     );
   }
@@ -236,6 +237,7 @@ test("a finished reply with a successful vault Read shows its source chip", asyn
 test.each([
   ["Claude Code", undefined, true],
   ["Codex, whose reads are not reported", "codex", false],
+  ["GitHub Copilot", "copilot", false],
 ] as const)(
   "a finished %s reply with no vault note read: the No vault sources badge",
   async (_agent, provider, shown) => {
@@ -398,6 +400,25 @@ test.each(["ordinary", "protected", "existing_readonly"] as const)(
     ).toBe(true);
   },
 );
+
+test("Copilot offers its four modes and waits for the server to change one", async () => {
+  const { socket } = await openChat({ provider: "copilot" });
+  fireEvent.click(screen.getByRole("button", { name: "Mode: Ask. Change mode" }));
+  const menu = within(screen.getByRole("menu"));
+  expect(menu.getAllByRole("menuitem")).toHaveLength(4);
+  for (const label of ["Ask", "Accept edits", "Auto", "Full access"])
+    expect(menu.getByText(label)).toBeTruthy();
+  expect(menu.getByText(/GitHub’s review model/)).toBeTruthy();
+  fireEvent.click(menu.getByText("Accept edits"));
+  await waitFor(() =>
+    expect(socket.sent).toContainEqual(
+      expect.objectContaining({ type: "session.set_mode", session_id: SID, mode: "accept_edits" }),
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Mode: Ask. Change mode" })).toBeTruthy();
+  act(() => socket.receive(frame(1, "status", { state: "idle", mode: "accept_edits" })));
+  expect(screen.getByRole("button", { name: "Mode: Accept edits. Change mode" })).toBeTruthy();
+});
 
 test("a protected vault's Save as note drops a chat draft instead of the Vault editor", async () => {
   const { shell } = workspaceShell({ policy: "protected", root_physical_id: "12:34" });

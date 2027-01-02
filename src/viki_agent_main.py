@@ -34,6 +34,8 @@ def main(argv: Sequence[str]) -> int:
         from viki_agent.media.media_worker import main as worker_main
     elif name == "voice-pack-setup":
         from viki_agent.voice.voice_pack_setup import main as worker_main
+    elif name == "agent-hook":
+        from viki_agent.drivers.kit.hook_client import main as worker_main
     else:
         return UNKNOWN_WORKER_EXIT
     return worker_main(rest)

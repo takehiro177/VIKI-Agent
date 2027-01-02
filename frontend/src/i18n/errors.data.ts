@@ -10,7 +10,7 @@ export const catalog = defineCatalog({
     "error.invalid_kind": "Unknown export kind.",
     "error.invalid_include": "Unknown export option.",
     "error.denied_destination":
-      "Exports cannot be written inside a vault, the app data folder, ~/.claude or ~/.codex.",
+      "Exports cannot be written inside a vault, the app data folder, ~/.claude, ~/.codex or ~/.copilot.",
     "error.preview_expired": "The preview expired; run it again.",
     "error.exists": "A file already exists at that path.",
     "error.invalid_format": "Not a VIKI settings export.",
@@ -30,7 +30,7 @@ export const catalog = defineCatalog({
     "error.import.newer_format": "Written by a newer version; cannot be applied.",
 
     "error.backup.denied_destination":
-      "Backups cannot go inside a vault, the app data folder, ~/.claude or ~/.codex.",
+      "Backups cannot go inside a vault, the app data folder, ~/.claude, ~/.codex or ~/.copilot.",
     "error.backup.invalid_path":
       "Enter the full path of an existing folder. Relative, device and network paths are not accepted.",
     "error.backup.too_large":

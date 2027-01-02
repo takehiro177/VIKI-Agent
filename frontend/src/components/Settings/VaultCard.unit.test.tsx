@@ -528,7 +528,7 @@ test("Change vault…'s select 409 carries the union across two rounds, so a new
 
   const firstUse = await screen.findByRole("button", { name: "Use this folder" });
   expect(firstUse.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(screen.getByLabelText(/CLAUDE\.local\.md or AGENTS\.md/));
+  fireEvent.click(screen.getByLabelText(/CLAUDE\.md or AGENTS\.md/));
   expect(firstUse.getAttribute("aria-disabled")).toBe("false");
   fireEvent.click(firstUse);
 

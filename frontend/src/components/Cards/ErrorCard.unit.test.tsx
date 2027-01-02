@@ -34,6 +34,18 @@ function showError(
   return container.querySelector(".error-card") as HTMLElement;
 }
 
+test.each([
+  ["not_logged_in", "Sign in to GitHub Copilot in Settings › Providers"],
+  ["cli_missing", "Install GitHub Copilot CLI"],
+  ["bad_request", "Project hook in .github/hooks/on-start.json"],
+] as const)("Copilot shows the remedy for %s", (code, line) => {
+  const message = "Project hook in .github/hooks/on-start.json";
+  const { container } = render(
+    <ErrorCard agent="copilot" data={{ code, message, recoverable: false }} />,
+  );
+  expect(container.querySelector(".error-line")?.textContent).toContain(line);
+});
+
 test("forced_stop names the kill and what to check, with no button even though it is recoverable and a retry is offered", () => {
   const card = showError("forced_stop", true, vi.fn());
   expect(card.querySelector(".chip")?.textContent).toBe("Error");

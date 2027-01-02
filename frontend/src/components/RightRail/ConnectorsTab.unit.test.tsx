@@ -720,3 +720,28 @@ test("another agent's chat that has not started names that agent", () => {
     row.mcp = mcp;
   }
 });
+
+test.each([
+  ["a running chat", CHAT],
+  ["a chat not yet started", NONE],
+])("Copilot in %s: its servers are not listed and nothing is read", async (_name, subject) => {
+  const get = vi.fn();
+  render(
+    <ConnectorsTab
+      active
+      agent="copilot"
+      subject={subject}
+      inventoryApi={{ get }}
+      skills={<p>skills-slot</p>}
+    />,
+  );
+  await settle();
+  expect(
+    screen.getByText(
+      "GitHub Copilot's MCP servers are not listed here. Select MCP settings to see where to add them.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Send a message|Could not read/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(get).not.toHaveBeenCalled();
+});

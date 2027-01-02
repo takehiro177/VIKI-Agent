@@ -1,20 +1,26 @@
 """The same window contract for every chat provider in this interpreter."""
 
-from dataclasses import fields
+import asyncio
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 
 from tests.conversations.test_codex_sessions import _history, _mutate, _open
-from tests.profiles.test_profile_launch_api import AUTH, WRITE, authed, ident
+from tests.drivers.agents import AGENTS, Chat, ThreadAgent, Turn
+from tests.profiles.test_profile_launch_api import AUTH, HANG_GUARD_S, WRITE, authed, ident
 from tests.providers.stage import Stage, event, opened, sent
 from viki_agent.conversations.drafts import DraftService
-from viki_agent.drivers.base import PermissionAnswer, QuestionAnswer
+from viki_agent.drivers.acp.driver import AcpDriver
+from viki_agent.drivers.base import PermissionAnswer, QuestionAnswer, TurnInputDriver
 from viki_agent.drivers.claude.record import CLAUDE
+from viki_agent.drivers.kit.check import VersionChecks
 from viki_agent.drivers.own_chats import OwnStart
 from viki_agent.drivers.provider import CHAT_AGENTS, AgentProvider
 from viki_agent.drivers.roster import provider
+from viki_agent.events import TurnDone
 
 
 @pytest.fixture
@@ -170,7 +176,9 @@ def test_a_question_is_answered_from_the_window(stage: Stage, agent: AgentProvid
 
 
 @pytest.mark.parametrize("agent", [agent for agent in CHAT_AGENTS if provider(agent).own_account])
-def test_a_start_uses_everything_it_is_given(stage: Stage, agent: AgentProvider) -> None:
+def test_a_start_uses_everything_it_is_given(
+    stage: Stage, agent: AgentProvider, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with stage.client() as client, authed(client) as ws:
         chat = opened(ws, agent)
         event(ws, sent(ws, chat, "Hello"), "turn.done")
@@ -182,6 +190,29 @@ def test_a_start_uses_everything_it_is_given(stage: Stage, agent: AgentProvider)
                 reads.add(name)
                 return getattr(start, name)
 
-        # Construct the real driver but never open it.
-        factory(cast(OwnStart, Observed()))
-        assert {field.name for field in fields(OwnStart)} <= reads
+        driver = factory(cast(OwnStart, Observed()))
+        if isinstance(driver, AcpDriver):
+            # ACP keeps the start and reads some fields only when the first prompt goes out.
+            kind = next(kind for kind in AGENTS if kind.name == agent)
+            assert issubclass(kind, ThreadAgent)
+            script = kind(monkeypatch, tmp_path)
+            run = script.play(Chat((Turn(),)))
+            run.driver = driver
+            start = replace(start, emit=run.emit, save_thread=script.save)
+            monkeypatch.setattr(VersionChecks, "admit", AsyncMock(return_value=None))
+
+            async def send() -> None:
+                try:
+                    async with asyncio.timeout(HANG_GUARD_S):
+                        await run.open()
+                        await run.send("Hello")
+                        assert (await run.until(TurnDone)).status == "success"
+                finally:
+                    async with asyncio.timeout(HANG_GUARD_S):
+                        await driver.close()
+
+            ws.portal.call(send)
+        required = {field.name for field in fields(OwnStart)}
+        if not isinstance(driver, TurnInputDriver):
+            required.remove("read_image")
+        assert required <= reads

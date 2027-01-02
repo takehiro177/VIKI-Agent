@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DATA_FLOWS } from "../productFacts";
+import { CHAT_AGENTS, CHAT_CAPABILITIES } from "../state/chatAgents";
 import {
   askText,
   HELP_GROUPS,
@@ -298,4 +299,11 @@ describe("askText", () => {
     const text = askText({ title: "T", excerpt: "```js\ncode\n```", question: "Q?" });
     expect(text).toContain("````\n```js\ncode\n```\n````");
   });
+});
+
+it("names every agent that takes images where getting started offers pasting one", () => {
+  const page = HELP_TOPICS.find((t) => t.id === "getting-started")?.body ?? "";
+  const line = page.split("\n").find((text) => text.includes("paste an image")) ?? "";
+  for (const agent of CHAT_AGENTS.filter((id) => CHAT_CAPABILITIES[id].images))
+    expect(line).toContain(agent === "claude" ? "Claude Code" : "Copilot");
 });

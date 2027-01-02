@@ -132,6 +132,7 @@ class Rig:
         winproc.git(source, "init", "-q", "-b", "main")
         if files:
             for name, value in files.items():
+                (source / name).parent.mkdir(parents=True, exist_ok=True)
                 (source / name).write_text(value, encoding="utf-8")
             winproc.git(source, "add", "-A")
             if symlink:
@@ -875,6 +876,30 @@ def test_clone_reads_history_once_before_publish(rig: Rig, monkeypatch: pytest.M
     assert row.identity.instruction_hashes == normal.instruction_hashes != {}
 
 
+def test_a_clone_is_known_by_the_instruction_files_a_project_is(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ("AGENTS.md", ".github/copilot-instructions.md")
+    local(monkeypatch, rig.bare({name: f"for {name}" for name in names}))
+    rig.start()
+    assert rig.result()["phase"] == "done"
+    (row,) = rig.spaces.list(kind="code")
+    assert set(row.identity.instruction_hashes) == set(names)
+    assert row.identity.instruction_hashes == workspaces._instruction_hashes(row.root)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX link expansion")
+def test_a_linked_folder_of_instructions_is_checked_but_is_no_part_of_the_projects(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/copilot-instructions.md").write_text("words", encoding="utf-8")
+    (tmp_path / ".github").symlink_to("docs")
+    found = clone._checked(tmp_path, ".github/copilot-instructions.md")
+    assert found == tmp_path / "docs/copilot-instructions.md"
+    assert clone._check_links(tmp_path) == {}
+
+
 def test_protocol_lookup_uses_short_timeout(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     run = MagicMock(side_effect=TimeoutError)
     rig.service._gh = clone.GhCli(store_at(rig.root), MagicMock(), run=run)
@@ -1049,6 +1074,8 @@ def test_swapped_after_download_never_published_or_deleted(
         ".viki",
         ".viki/vault.json",
         ".viki/deep/config",
+        ".github",
+        ".github/copilot-instructions.md",
         "claude.md",
         ".Claude/settings.json",
     ],

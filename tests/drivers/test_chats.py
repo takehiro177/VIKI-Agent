@@ -140,7 +140,9 @@ def test_a_chat_is_found_only_for_its_own_agent(store: SessionStore) -> None:
 async def test_window_page_stops_at_the_start_of_this_launch(store: SessionStore) -> None:
     catalog = Mock(spec=Catalog)
     history = Mock(spec=CodexConversations)
-    chat = Mock(history_source="parent", since=SINCE, native_id="thread", generation="g")
+    chat = Mock(
+        session_id="chat", history_source="parent", since=SINCE, native_id="thread", generation="g"
+    )
     claude = ClaudeChats(
         Mock(),
         catalog,
@@ -153,17 +155,17 @@ async def test_window_page_stops_at_the_start_of_this_launch(store: SessionStore
     await claude.page(chat, "cursor")
     catalog.history.assert_called_once_with("parent", before_uuid="cursor", until=SINCE)
     await CodexChats(store, history, SCOPE).page(chat, "cursor")
-    history.page.assert_awaited_once_with("thread", "g", before_uuid="cursor", until=SINCE)
+    history.page.assert_awaited_once_with("chat", "thread", "g", before_uuid="cursor", until=SINCE)
 
 
 async def test_whole_stops_at_the_cumulative_quote_byte_budget(store: SessionStore) -> None:
     history = Mock(spec=CodexConversations)
     chats = CodexChats(store, history, SCOPE)
-    chat = Mock(provider="codex", native_id="thread")
+    chat = Mock(provider="codex", session_id="chat", native_id="thread")
     await ChatReader(lambda _: chats)._stored(chat, 7.5)
     history.whole_history.assert_awaited_once()
-    thread, enough, seconds = history.whole_history.await_args.args
-    assert (thread, seconds) == ("thread", 7.5)
+    session_id, thread, enough, seconds = history.whole_history.await_args.args
+    assert (session_id, thread, seconds) == ("chat", "thread", 7.5)
     assert not enough([UserMessage(text="x" * MAX_QUOTE_BYTES)])
     assert enough([UserMessage(text="y")])
 
@@ -189,7 +191,9 @@ async def test_worker_last_page_refuses_another_scope(store: SessionStore) -> No
     )
     history.page.assert_not_awaited()
     await CodexChats(store, history, SCOPE).last_page("worker")
-    history.page.assert_awaited_once_with("thread", "worker", before_uuid=None, until=None)
+    history.page.assert_awaited_once_with(
+        "worker", "thread", "worker", before_uuid=None, until=None
+    )
 
 
 async def test_rows_report_the_cut_after_4096_bindings(store: SessionStore) -> None:

@@ -1274,3 +1274,21 @@ test("a reply cut by the snapshot shows where words are missing until the whole 
   view = applyEnvelope(view, live(4, "text.done", "Start, middle and end"));
   expect(text(view)).toEqual(["Start, middle and end"]);
 });
+
+test("a reply that the agent began itself stands apart in the history too", () => {
+  const view = applyHistoryPage(emptyView(SID), {
+    events: [
+      ...userTurn,
+      { type: "text.done", data: { block_id: "a", text: "Started it" } },
+      { type: "turn.done", data: { status: "error", usage, duration_ms: 1 } },
+      { type: "turn.started", data: { turn_id: "t2" } },
+      { type: "text.done", data: { block_id: "b", text: "It is done" } },
+      { type: "turn.done", data: { status: "success", usage, duration_ms: 1 } },
+    ],
+    next_before_uuid: null,
+  } as unknown as HistoryPage["data"]);
+  expect(view.turns.map((turn) => [turn.user?.text, turn.status, turn.blocks.length])).toEqual([
+    ["hi", "error", 1],
+    [undefined, "success", 1],
+  ]);
+});

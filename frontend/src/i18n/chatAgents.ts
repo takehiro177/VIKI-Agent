@@ -3,19 +3,34 @@ import { defineCatalog } from "./defineCatalog";
 export const catalog = defineCatalog({
   en: {
     "chat.agent.claude": "Claude Code",
+    "chat.agent.copilot": "GitHub Copilot",
     "chat.agent.codex": "Codex",
     "chat.agent.short.claude": "Claude",
+    "chat.agent.short.copilot": "Copilot",
     "chat.agent.short.codex": "Codex",
     "chat.agent.excerpt_note.claude":
       "Content Claude Code loads automatically, such as CLAUDE.md, is not shown here.",
     "chat.agent.excerpt_note.codex":
       "This count excludes instructions Codex reads, such as AGENTS.md.",
+    "chat.agent.excerpt_note.copilot":
+      "This count excludes instructions GitHub Copilot reads, such as AGENTS.md.",
+    "copilot.mode.ask": "Read files in this chat’s folders. Ask before edits and commands.",
+    "copilot.mode.accept_edits":
+      "Read and edit ordinary files in this chat’s folders. Ask before running commands.",
+    "copilot.mode.auto":
+      "Let GitHub’s review model decide what can run. VIKI Agent asks you about steps it turns down.",
+    "copilot.mode.full_access":
+      "Use files, commands and the network without asking, even outside this chat’s folders.",
     // The help names the model default and both role controls.
     "chat.agent.bot.default.codex": "Codex default",
     "chat.agent.bot.role.codex": "Use this role in Codex",
     "chat.agent.bot.open.codex": "Open Codex chat",
     "chat.agent.bot.hint.codex":
       "New Codex Bot chats start with Full access. Codex can edit files, run commands and use the network without asking. Change permissions in the chat header.",
+    "chat.agent.bot.default.copilot": "GitHub Copilot default",
+    "chat.agent.bot.role.copilot": "Use this role in GitHub Copilot",
+    "chat.agent.bot.open.copilot": "Open GitHub Copilot chat",
+    "chat.agent.bot.hint.copilot": "GitHub Copilot can't run Bots.",
     "chat.agent.bot.unavailable": "{agent} is unavailable in this window.",
     "chat.agent.bot.no_models": "No {agent} models found.",
     "chat.agent.bot.review": "{agent} uses this Bot’s saved instructions and team list.",
@@ -26,14 +41,17 @@ export const catalog = defineCatalog({
     "chat.agent.waiting.turn": "Waiting for {agent} to accept your message.",
     "chat.agent.waiting.step": "Waiting — {agent} reads this after its current step.",
     "chat.agent.waiting.held": "Waiting — goes to {agent} when this reply ends.",
+    "chat.agent.account.sign_in.copilot": "Sign in with GitHub",
     "chat.agent.account.sign_in.codex": "Sign in with ChatGPT",
     "chat.agent.account.sign_in_again": "Sign in again",
     "chat.agent.account.cancel": "Cancel sign-in",
     // Written out, one per agent: the help names these buttons (helpDrift).
     "chat.agent.account.check.claude": "Check Claude Code",
+    "chat.agent.account.check.copilot": "Check GitHub Copilot",
     "chat.agent.account.check.codex": "Check Codex",
     "chat.agent.account.checking": "Checking {agent}…",
     "chat.agent.account.unknown": "{agent} status is unknown.",
+    "chat.agent.account.guide.copilot": "GitHub Copilot CLI setup",
     "chat.agent.account.guide.codex": "Codex CLI setup",
     "chat.agent.account.install": "Install or update the {agent} CLI, then check {agent}.",
     "chat.agent.account.missing": "CLI not found",
@@ -43,6 +61,8 @@ export const catalog = defineCatalog({
     "chat.agent.account.unavailable": "Unavailable",
     "chat.agent.account.notify":
       "{agent} can't start: its settings file in VIKI Agent's data folder names a program to run after each turn. Remove the notify line from {path}, then try again.",
+    "chat.agent.account.settings":
+      "{agent} would use {path}, which VIKI Agent did not write. Move that file away, then check {agent} again.",
     "chat.agent.account.browser":
       "Use your browser to finish signing in. VIKI Agent is checking for completion.",
     "chat.agent.account.error.check":
@@ -52,17 +72,21 @@ export const catalog = defineCatalog({
     "chat.agent.account.error.cancel": "Couldn't cancel sign-in. Check its status to continue.",
     "chat.agent.account.about.codex":
       "Codex keeps a separate sign-in and chat history for VIKI Agent.",
+    "chat.agent.account.about.copilot":
+      "By default, Copilot keeps its sign-in in this computer’s credential store. It may share it with Copilot in a terminal. Without its own sign-in, it uses the GitHub CLI (gh) sign-in. VIKI Agent keeps Copilot’s settings, hooks, servers and chats in a private folder under app data. Your terminal settings don’t apply here. Copilot still reads AGENTS.md, .github/copilot-instructions.md, .github/instructions and skills in .github, .agents and .claude in the project. It also reads skills in folders above the project.",
     "chat.agent.account.pending": "Sign-in in progress",
     "chat.agent.label": "Agent: {agent}",
     "chat.agent.row": "{now} now, {before} before",
     "chat.agent.choose": "Choose an agent",
     "chat.agent.continue.claude": "Continue with Claude Code",
+    "chat.agent.continue.copilot": "Continue with GitHub Copilot",
     "chat.agent.continue.codex": "Continue with Codex",
     "chat.agent.continue_detail":
       "This chat goes on here with {agent}, which gets the text it has not seen.",
     "chat.agent.new": "New chat with {agent}",
     "chat.agent.limit.title": "{agent} has reached its usage limit",
     "chat.agent.limit.title_model": "{agent} has reached its usage limit for {model}",
+    "chat.agent.limit.monthly": "Your monthly allowance is used up. The reset time is unknown.",
     "chat.agent.limit.kept": "What it did so far is kept.",
     "chat.agent.limit.paid":
       "You reached your plan's limit, so this chat goes on with paid extra usage.",

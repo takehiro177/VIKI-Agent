@@ -94,6 +94,7 @@ type McpRead =
   | { kind: "loading" }
   | { kind: "ready"; rows: McpServerRow[]; sessionId: string }
   | { kind: "not-started" }
+  | { kind: "unlisted" }
   | { kind: "failed" };
 
 export interface ConnectorsBot {
@@ -156,6 +157,12 @@ function McpBody({
           {CHAT_CAPABILITIES[agent].mcp === "profile"
             ? `Send a message to see this ${agentLabel(agent)} chat’s servers.`
             : notRunningText(agent)}
+        </p>
+      );
+    case "unlisted":
+      return (
+        <p className="rail-empty">
+          {`${agentLabel(agent)}'s MCP servers are not listed here. Select MCP settings to see where to add them.`}
         </p>
       );
     case "failed":
@@ -280,6 +287,11 @@ export function ConnectorsTab({
   // biome-ignore lint/correctness/useExhaustiveDependencies: see the lines above.
   useEffect(() => {
     if (!active || !inventoryApi || isThread) return undefined;
+    if (!CHAT_CAPABILITIES[agent].listsServers) {
+      setNative(null);
+      setRead({ kind: "unlisted" });
+      return undefined;
+    }
     if (sessionId === null) {
       setRead({ kind: "not-started" });
       return undefined;
@@ -319,7 +331,7 @@ export function ConnectorsTab({
       },
     );
     return () => controller.abort();
-  }, [active, sessionId, inventoryApi, attempt, refreshKey, isThread]);
+  }, [active, sessionId, agent, inventoryApi, attempt, refreshKey, isThread]);
 
   const rows =
     inventoryApi && read.kind === "ready" && read.sessionId === sessionId

@@ -320,6 +320,7 @@ def test_journal_refuses_every_excluded_name_and_non_markdown_leaf(tmp_path: Pat
             for parent in ("", "sub/", "a/b/")
             for leaf in ("/n.md", "")
         ),
+        ".github/copilot-instructions.md",
         ".md",
         "..md",
         "notes/.MD",

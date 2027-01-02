@@ -16,7 +16,7 @@ from typing import Any, Literal, TypeGuard
 from urllib.parse import parse_qs, urlsplit
 
 from viki_agent import protection, winproc
-from viki_agent.drivers.account import AccountStatus, AccountUsage, AccountWindow
+from viki_agent.drivers.account import AccountHeldUp, AccountStatus, AccountUsage, AccountWindow
 from viki_agent.drivers.codex.transport import (
     MIN_VERSION,
     CodexRPC,
@@ -34,12 +34,6 @@ _FIVE_HOURS = 5 * 60
 _WEEK_MINUTES = 7 * 24 * 60
 _MAX_RESET_S = 253402300799
 _LOG = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True, kw_only=True)
-class _NotifyStatus(AccountStatus):
-    reason: Literal["notify"] = "notify"
-    config_path: str
 
 
 def _limits(result: dict[str, Any]) -> AccountUsage | None:
@@ -236,7 +230,7 @@ class CodexAccount:
                 return AccountStatus("outdated")
             config = self._cwd / "codex" / "config.toml"
             if exc.notify_path == config:
-                return _NotifyStatus("unavailable", config_path=str(config))
+                return AccountHeldUp(reason="notify", config_path=str(config))
             return AccountStatus("unavailable")
         except OSError, protection.ProtectionError, TimeoutError:
             return AccountStatus("unavailable")

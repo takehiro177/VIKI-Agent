@@ -865,3 +865,36 @@ test("the chat's own Send does nothing while its list split runs", async () => {
   expect(app.durable.submissions).toEqual([]);
   expect(app.socket.sent.some((message) => message.type === "turn.send")).toBe(false);
 });
+
+test("Bot settings offers a Bot's role only to agents that take Bots", async () => {
+  window.sessionStorage.setItem("viki.view", JSON.stringify({ view: "bots" }));
+  const account = {
+    status: async () => ({ state: "ready" as const, models: [], login_pending: false }),
+    limits: async () => null,
+    startLogin: vi.fn(),
+    cancelLogin: vi.fn(),
+  };
+  const { profiles, launch, shell } = setup({ accountApis: { codex: account, copilot: account } });
+  launch.capabilities = vi.fn(() => new Promise<never>(() => {}));
+  shell.data.capabilities.features = { codex: true, copilot: true };
+  profiles.get = vi.fn().mockResolvedValue({
+    profile_id: PROFILE,
+    revision: 1,
+    current_revision: 1,
+    state_revision: 1,
+    created_at: STAMP,
+    updated_at: STAMP,
+    archived: false,
+    document,
+  });
+  await settled();
+  await click("Bot settings");
+  await settled();
+  const profileList = within(screen.getByRole("navigation", { name: "Active profiles" }));
+  await act(async () =>
+    fireEvent.click(profileList.getByRole("button", { name: /Planner.*revision 1/ })),
+  );
+  await settled();
+  expect(screen.getByText("Use this role in Codex")).toBeTruthy();
+  expect(screen.queryByText("Use this role in GitHub Copilot")).toBeNull();
+});

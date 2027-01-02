@@ -59,6 +59,18 @@ test("app-data rows show a localised schema, count, in-use and shared chips", as
   expect(screen.getByText("Shared")).toBeTruthy();
 });
 
+test("the chats that this app keeps itself are listed once there are any", async () => {
+  const api = fakeShellApi({ locations: locationsFixture() });
+  api.data.locations.categories[1] = {
+    id: "app_data",
+    items: [{ kind: "chats", path: "D:\\AppData\\chats", bytes: 4_096, partial: false }],
+  };
+  mount(api);
+  await flush();
+  expect(screen.getByText("Chats that VIKI Agent keeps itself")).toBeTruthy();
+  expect(screen.getByText("4.0 KB")).toBeTruthy();
+});
+
 test("a provider row with a null path and read_by_app false says so", async () => {
   const api = fakeShellApi({ locations: locationsFixture() });
   mount(api);

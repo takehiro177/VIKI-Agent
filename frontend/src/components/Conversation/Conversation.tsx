@@ -360,7 +360,7 @@ const quotes = (turn: Turn | undefined): turn is Turn & Required<Pick<Turn, "ear
 function ChangeLine({ change, modelName }: { change: AgentChange; modelName: ModelName }) {
   const from = agentLabel(change.from);
   const to = agentLabel(change.to);
-  const model = change.model ? modelName(change.model) : "";
+  const model = change.model ? modelName(change.model, change.to) : "";
   return (
     <div className="agent-change">
       <span aria-hidden="true" className="agent-change-line">
@@ -379,7 +379,7 @@ function ChangeLine({ change, modelName }: { change: AgentChange; modelName: Mod
   );
 }
 
-type ModelName = (model: string) => string;
+type ModelName = (model: string, agent: AgentChange["to"]) => string;
 
 /** What stands where one agent took over from another. In place of a part that cannot be read
  * stands what the next agent was told of it, which its first message keeps. */

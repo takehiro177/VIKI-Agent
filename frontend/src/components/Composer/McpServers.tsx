@@ -238,6 +238,8 @@ function McpServersDialog({
 }: McpServersDialogProps): ReactElement {
   const heading = useId();
   const profile = CHAT_CAPABILITIES[agent].mcp === "profile";
+  // An agent that lists no servers is never asked: its dialog is only where they are set up.
+  const listed = CHAT_CAPABILITIES[agent].listsServers;
   const Guide = MCP_GUIDES[agent];
   const notRunning = profile
     ? `Send a message to start ${agentLabel(agent)} and see this chat's MCP servers.`
@@ -305,22 +307,22 @@ function McpServersDialog({
     // business, and must not leave its switches locked or show its errors.
     setPending(false);
     setRowErrors({});
-    if (sessionId === null) {
+    if (sessionId === null || !listed) {
       controllerRef.current?.abort();
       setLoad({ kind: "idle" });
       return;
     }
     runLoad(sessionId);
-  }, [sessionId, runLoad]);
+  }, [sessionId, listed, runLoad]);
 
   const wasRunning = useRef(running);
   useEffect(() => {
-    if (wasRunning.current && !running && sessionId && !pending) {
+    if (wasRunning.current && !running && listed && sessionId && !pending) {
       setRowErrors({}); // what a reply held up can be tried again
       runLoad(sessionId);
     }
     wasRunning.current = running;
-  }, [running, sessionId, pending, runLoad]);
+  }, [running, listed, sessionId, pending, runLoad]);
 
   // Closing the dialog unmounts it (the button below holds `open` state): this abort is what
   // "closing aborts the GET" means in practice, on top of the per-call abort runLoad does for a
@@ -462,7 +464,7 @@ function McpServersDialog({
           </span>
         </button>
       </div>
-      {!setup ? (
+      {listed && !setup ? (
         <div className="mcp-servers-toolbar">
           <input
             ref={filterRef}
@@ -487,11 +489,24 @@ function McpServersDialog({
           </button>
         </div>
       ) : null}
-      <div className="mcp-servers-list">{setup ? <Guide start={start} /> : body()}</div>
-      <button type="button" className="btn alt sm" onClick={() => setSetup(!setup)}>
-        {t(setup ? "mcp.setup.back" : "mcp.setup.title")}
-      </button>
-      {!setup ? (
+      <div className="mcp-servers-list">
+        {!listed ? (
+          <>
+            <p role="status">{`${agentLabel(agent)}'s MCP servers are not listed here.`}</p>
+            <Guide start={start} />
+          </>
+        ) : setup ? (
+          <Guide start={start} />
+        ) : (
+          body()
+        )}
+      </div>
+      {listed ? (
+        <button type="button" className="btn alt sm" onClick={() => setSetup(!setup)}>
+          {t(setup ? "mcp.setup.back" : "mcp.setup.title")}
+        </button>
+      ) : null}
+      {listed && !setup ? (
         <p className="mcp-servers-note">
           {profile
             ? `${agentLabel(agent)} uses VIKI Agent's own profile. You can inspect tools and refresh here. Change server settings in the profile.`

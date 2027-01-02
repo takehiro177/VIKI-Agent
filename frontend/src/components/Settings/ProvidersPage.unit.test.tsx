@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CheckResult } from "../../clients/app/shellApi";
 import { ShellApiError } from "../../clients/app/shellApi";
@@ -432,7 +432,7 @@ test("the page has no Add an MCP server panel; the chat's MCP dialog keeps it", 
   expect(screen.queryByRole("region", { name: "Where to put .mcp.json" })).toBeNull();
 });
 
-test("both agents share the same facts and their own checks above the Git card", () => {
+test("the available agents show the same facts and their own checks above the Git card", () => {
   const check = vi.fn();
   const signIn = vi.fn();
   const { container } = render(
@@ -478,6 +478,48 @@ test("both agents share the same facts and their own checks above the Git card",
   expect(signIn).toHaveBeenCalledTimes(1);
 });
 
+test("Copilot opens sign-in, waits for the browser and offers cancellation without sign-out", () => {
+  const signIn = vi.fn();
+  const cancel = vi.fn();
+  const page = (pending: boolean, ready = false) => (
+    <ProvidersPage
+      store={fakeStore(vi.fn())}
+      snapshot={snapshotFixture()}
+      onOpenUrl={vi.fn()}
+      accounts={{
+        copilot: {
+          status: {
+            state: ready ? "ready" : "signed_out",
+            models: [],
+            login_pending: pending,
+            version: "1.0.127",
+          },
+          busy: false,
+          error: null,
+          signIn,
+          cancel,
+          check: vi.fn(),
+        },
+      }}
+    />
+  );
+  const { rerender } = render(page(false));
+  const card = screen.getByRole("region", { name: "GitHub Copilot" });
+  expect(card.querySelector('img[src$="/copilot.svg"]')).toBeTruthy();
+  expect(card.querySelector('img[src$="/copilot-dark.svg"]')).toBeTruthy();
+  expect(card.textContent).toContain("credential store");
+  expect(card.textContent).toContain("GitHub CLI (gh)");
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+  expect(signIn).toHaveBeenCalledOnce();
+  rerender(page(true));
+  expect(screen.getByText(/Use your browser to finish signing in/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel sign-in" }));
+  expect(cancel).toHaveBeenCalledOnce();
+  rerender(page(false, true));
+  expect(screen.queryByRole("button", { name: /sign out/i })).toBeNull();
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+});
+
 test("with read-only settings the default agent names the notice as its reason", () => {
   const settings = settingsFixture({}, { read_only: true, reason: "corrupt" });
   const snapshot = snapshotFixture({ settings, settingsStatus: "ready" });
@@ -487,15 +529,18 @@ test("with read-only settings the default agent names the notice as its reason",
   expect(select.getAttribute("aria-describedby")).toContain(READ_ONLY_NOTICE_ID);
 });
 
-test("Providers saves the same agent key as Chat without changing model routes", async () => {
-  const store = fakeStore(vi.fn());
-  const snapshot = snapshotFixture({ settings: settingsFixture(), settingsStatus: "ready" });
-  render(<ProvidersPage snapshot={snapshot} store={store} onOpenUrl={vi.fn()} />);
-  const select = screen.getByLabelText("Default chat agent") as HTMLSelectElement;
-  expect(select.value).toBe("claude");
-  fireEvent.change(select, { target: { value: "codex" } });
-  await waitFor(() => expect(store.patch).toHaveBeenCalledWith({ "chat.default_agent": "codex" }));
-});
+test.each(["codex", "copilot"])(
+  "Providers saves %s as the default agent without changing model routes",
+  async (agent) => {
+    const store = fakeStore(vi.fn());
+    const snapshot = snapshotFixture({ settings: settingsFixture(), settingsStatus: "ready" });
+    render(<ProvidersPage snapshot={snapshot} store={store} onOpenUrl={vi.fn()} />);
+    const select = screen.getByLabelText("Default chat agent") as HTMLSelectElement;
+    expect(select.value).toBe("claude");
+    fireEvent.change(select, { target: { value: agent } });
+    await waitFor(() => expect(store.patch).toHaveBeenCalledWith({ "chat.default_agent": agent }));
+  },
+);
 
 const idleApi = {
   status: async () => ({ running: false, agents: [] }),
@@ -515,7 +560,7 @@ function olderSnapshot(source: "installed" | "bundled"): ShellSnapshot {
   });
 }
 
-test("with Update all, an older CLI points at the card under the two agent cards", async () => {
+test("with Update all, an older CLI points at the card under the agent cards", async () => {
   const { container } = render(
     <ProvidersPage
       store={fakeStore(vi.fn())}
@@ -555,4 +600,37 @@ test("without the API there is no Update all card", () => {
     <ProvidersPage store={fakeStore(vi.fn())} snapshot={snapshotFixture()} onOpenUrl={() => {}} />,
   );
   expect(screen.queryByRole("region", { name: "Update agents" })).toBeNull();
+});
+
+test("Copilot kept from running by a file names it and offers no setup guide", () => {
+  render(
+    <ProvidersPage
+      store={fakeStore(vi.fn())}
+      snapshot={snapshotFixture()}
+      onOpenUrl={vi.fn()}
+      accounts={{
+        copilot: {
+          status: {
+            state: "unavailable",
+            models: [],
+            login_pending: false,
+            reason: "settings",
+            config_path: "/data/copilot/other.json",
+          },
+          busy: false,
+          error: null,
+          signIn: vi.fn(),
+          cancel: vi.fn(),
+          check: vi.fn(),
+        },
+      }}
+    />,
+  );
+  const card = within(screen.getByRole("region", { name: "GitHub Copilot" }));
+  expect(
+    card.getByText(
+      "GitHub Copilot would use /data/copilot/other.json, which VIKI Agent did not write. Move that file away, then check GitHub Copilot again.",
+    ),
+  ).toBeTruthy();
+  expect(card.queryByRole("button", { name: "GitHub Copilot CLI setup" })).toBeNull();
 });

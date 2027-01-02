@@ -511,10 +511,10 @@ button.settings-pill {
   min-width: 0;
 }
 
-/* Align permissions, model and effort across both agents when the cards sit side by side. */
+/* Align permissions, model and effort across agents when the cards sit side by side. */
 .chat-defaults .settings-card {
   display: grid;
-  grid-row: span 4;
+  grid-row: span 5;
   grid-template-rows: subgrid;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -541,6 +541,7 @@ button.settings-pill {
 }
 
 .provider-profile {
+  overflow-wrap: anywhere;
   color: var(--t2);
 }
 

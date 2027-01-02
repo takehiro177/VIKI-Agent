@@ -35,7 +35,7 @@ describe("UseAcknowledgement", () => {
     expect(screen.getByRole("group", { name: "Before chats run in this folder" })).toBeTruthy();
     expect(
       screen.getByLabelText(
-        "It has CLAUDE.md, CLAUDE.local.md or AGENTS.md instructions. Chats here follow them.",
+        "It has instructions for chat agents, such as CLAUDE.md or AGENTS.md. Chats here follow them.",
       ),
     ).toBeTruthy();
     expect(
@@ -65,7 +65,7 @@ describe("UseAcknowledgement", () => {
     const use = screen.getByRole("button", { name: "Use this folder" });
     expect(use.getAttribute("aria-disabled")).toBe("true");
 
-    fireEvent.click(screen.getByLabelText(/CLAUDE\.local\.md or AGENTS\.md/));
+    fireEvent.click(screen.getByLabelText(/CLAUDE\.md or AGENTS\.md/));
     expect(use.getAttribute("aria-disabled")).toBe("true");
 
     fireEvent.click(screen.getByLabelText(/Git repository/));

@@ -289,3 +289,6 @@ class ChatProvider(Protocol):
         rooted: bool,
         chat: SessionActor | None,
     ) -> dict[str, object] | None: ...
+    async def close(self) -> None:
+        """End what a starting chat may wait for, so that the chats can be closed."""
+        ...

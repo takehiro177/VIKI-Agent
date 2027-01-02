@@ -1339,7 +1339,7 @@ test("a chat whose agent changed says who took over, and names the agent of each
       {...changed()}
       nowMs={NOW}
       onOpenUrl={vi.fn()}
-      modelName={(model) => (model === "gpt" ? "GPT-6.3 Astra" : model)}
+      modelName={(model, agent) => (agent === "codex" && model === "gpt" ? "GPT-6.3 Astra" : model)}
     />,
   );
   expect(

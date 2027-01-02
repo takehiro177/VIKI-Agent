@@ -27,6 +27,7 @@ const WHERE_NOTES = ["code", "added", "new_chat", "switches", "profile"] as cons
 export const MCP_GUIDES: Record<ChatAgent, ComponentType<{ start?: McpStart | undefined }>> = {
   claude: McpSetup,
   codex: CodexMcpSetup,
+  copilot: CopilotMcpSetup,
 };
 
 /** Setup commands are copied for the user's terminal; this view starts no process. */
@@ -124,6 +125,19 @@ export function McpSetup({ start }: { start?: McpStart | undefined }) {
           className="btn alt sm"
         />
       </div>
+    </section>
+  );
+}
+
+function CopilotMcpSetup() {
+  const heading = useId();
+  return (
+    <section className="mcp-setup" aria-labelledby={heading}>
+      <h3 id={heading}>GitHub Copilot MCP settings</h3>
+      <p>
+        Add servers you trust to <code>copilot/mcp-config.json</code> in the VIKI Agent data folder.
+        Start a new Copilot chat to use them. These settings apply across projects.
+      </p>
     </section>
   );
 }

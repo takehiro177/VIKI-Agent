@@ -14,6 +14,7 @@ import pytest
 
 import viki_agent_main
 from viki_agent import compiled, winproc
+from viki_agent.drivers.kit import hook_client
 from viki_agent.media import media_worker
 from viki_agent.voice import voice_pack_setup, voice_worker
 
@@ -21,6 +22,7 @@ _WORKER_MODULES = {
     "voice": voice_worker,
     "media": media_worker,
     "voice-pack-setup": voice_pack_setup,
+    "agent-hook": hook_client,
 }
 
 

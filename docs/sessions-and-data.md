@@ -1,6 +1,6 @@
 # Sessions and data
 
-VIKI Agent shows conversations from Claude Code and Codex. Each agent stores its own history.
+Reopen a chat from the sidebar to see its history. Each agent keeps its own sessions.
 VIKI Agent keeps chat preferences and recovery records separately.
 
 ## Conversations and local state
@@ -28,9 +28,19 @@ For Between chats, VIKI Agent also reads Claude Code's list of running sessions 
 
 Codex stores its sign-in and chats under `codex/` in the app data folder. VIKI reads the history
 through the installed Codex CLI. Reopen a Codex chat from the sidebar to resume its thread.
-When you change the agent of a chat, each agent's history holds the part it answered. VIKI Agent
-shows the parts as one chat. It records their ids, order, times, agents and models, and no
-message text.
+
+GitHub Copilot keeps its settings, hooks, servers and sessions in `<data>/copilot`, where
+`<data>` is the app data folder. Keep server settings in `mcp-config.json` there. VIKI Agent
+writes `settings.json` and `hooks/viki-agent.json` itself. See
+[Copilot sign-in and project files](security.md#github-copilot-sign-in-and-project-files).
+
+To show history without starting Copilot, VIKI Agent also keeps a private chat record in
+`<data>/chats/copilot`. It writes each message before sending it. If the record cannot be
+written, the chat stops. Check **Send history** before trying again.
+
+When you change agents, each agent’s history holds the part it answered. VIKI Agent shows
+the parts as one chat. The links between parts hold ids, order, times, agents and models.
+The message text stays in the chat records.
 
 Work a chat [hands to another agent](using-the-app.md#hand-work-to-another-agent) is a chat of its own
 in that agent's history. VIKI Agent adds a record of ids, times and how the work ended, without
@@ -39,11 +49,12 @@ the task, title or result.
 ### The app's own data folder
 
 The app's own data folder holds `app.sqlite3`, images used by drafts and submitted turns, logs,
-a browser profile, `session-tmp/`, the private temp folders of running Claude processes, and
+a browser profile, `session-tmp/`, the private temp folders of running Claude Code and Copilot processes, and
 `review-runs/`, the copies that [checks](using-the-app.md#have-a-change-checked) read. The
 **Data locations** view shows the paths of your vaults, the database and its backups, images, logs,
-the browser profile, the scratch folder and Claude Code's folder. It does not list `session-tmp/`,
-`review-runs/`, Codex's `codex/` or Magpie's `magpie/`, which are in the same app data folder.
+the browser profile, the scratch folder, the chats VIKI Agent keeps itself and Claude Code's folder.
+It does not list `session-tmp/`, `review-runs/`, `codex/`, `copilot/` or `magpie/` in the same app
+data folder.
 
 The database holds vault and project registrations, settings, session labels and bookmarks, sealed drafts
 and submitted text, recorded card answers, queues, routines, task records, Bot usage counts and
@@ -63,7 +74,7 @@ Default app-data folders are:
 | macOS | `~/Library/Application Support/viki-agent` |
 | Linux | `$XDG_DATA_HOME/viki-agent`, or `~/.local/share/viki-agent` when `XDG_DATA_HOME` is unset or relative |
 
-`VIKI_DATA_DIR` can select another app-data folder, outside vaults, `~/.claude` and `~/.codex`.
+`VIKI_DATA_DIR` can select another app-data folder, outside vaults, `~/.claude`, `~/.codex` and `~/.copilot`.
 
 To make a cold copy:
 
@@ -153,7 +164,7 @@ delete it yourself while VIKI Agent is closed.
 
 ## Finding and exporting a conversation
 
-Browse the sidebar to open a Claude Code or Codex chat. Use `Ctrl`+`K` (⌘+`K` on macOS) to
+Browse the sidebar to open a chat. Use `Ctrl`+`K` (⌘+`K` on macOS) to
 search Claude Code transcripts.
 
 - **Search covers:** session titles, your messages and finished replies.
@@ -180,8 +191,8 @@ The Data view's vault backup copies a vault's notes, not every file in it.
   text may be only there. Resolve the save under **Recovery** in the Vault view, then back up again.
 - **Limits:** a backup holds at most 2,000 notes and 256 MB, from a vault of at most 20,000 files
   and folders. A larger vault is refused; nothing is copied.
-- **Destination:** must be outside registered vaults, the app data folder, `~/.claude` and
-  `~/.codex`.
+- **Destination:** must be outside registered vaults, the app data folder, `~/.claude`,
+  `~/.codex` and `~/.copilot`.
 - **Protection:** the backup is not encrypted, and a folder on the same disk does not protect
   against losing that disk.
 - **Restore:** verifies a backup into a new folder and registers it read-only. It does not
@@ -216,7 +227,8 @@ Choose the categories to reset and type `RESET` to confirm. The result lists eac
 separately. A refusal for one category leaves any completed resets in effect.
 
 - **Settings** removes saved model connections and their API keys and resets other preferences
-  to their defaults. It keeps permission modes, your Claude accounts and where each is used, the
+  to their defaults. It keeps permission modes, the switch for unchecked Copilot versions,
+  your Claude accounts and where each is used, the
   choice in **Let Claude Code use its other sign-in methods**, whether idle worktrees are cleaned
   up, Never send rules, the send level, what Decision watches, its permissions and limits, and
   paused routines. It also keeps which agent runs worker chats and each Bot, Bot task limits, the
@@ -234,8 +246,9 @@ separately. A refusal for one category leaves any completed resets in effect.
   bookmarks, is outside these Reset categories. Use **Delete all decision history** or delete
   chosen rows under **Data** on the **Decision** page to clear Decision data.
 
-Reset does not erase Claude Code transcripts or registered vaults. Codex keeps its native chat
-history as well. Reset does not undo changes already made to files in a vault. It leaves the
+Reset does not erase Claude Code transcripts or registered vaults. It also keeps other agents’
+chat histories, including Copilot’s private records. Reset does not undo changes already made
+to files in a vault. It leaves the
 database copies that updates made in the app-data folder (`app.sqlite3.v<N>-backup-<id>.sqlite3`),
 and those still hold what the app stored at that time. Delete them yourself to remove it there too.
 

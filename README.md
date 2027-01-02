@@ -361,11 +361,11 @@ finds and can change nothing.
 <tr>
 <td width="50%" valign="middle">
 
-### One chat, two agents
+### Change agents in one chat
 
-Change between Claude Code and Codex without starting over. It stays one chat, a line shows
+Switch between Claude Code, Codex and GitHub Copilot without starting over. It stays one chat, a line shows
 where the agent changed, and the next agent gets what it has not seen. When an agent stops at its
-usage limit, one button moves the chat to the other.
+usage limit, choose another agent to continue.
 
 [Choose an agent](docs/using-the-app.md#choose-an-agent)
 
@@ -433,7 +433,7 @@ A card shows the whole message, and one click sends it. **Between chats**, in th
 
 ## Supported agents
 
-Choose **Claude Code** or **Codex** beside the message box in a new chat. Both use the same
+Choose **Claude Code**, **Codex** or **GitHub Copilot** beside the message box. They share the
 conversation view, vault and project controls, and tool activity.
 [Choose an agent](docs/using-the-app.md#choose-an-agent) says what carries over when you change.
 
@@ -483,6 +483,9 @@ in **Settings › Chat**. Ordinary Codex chats and Codex Bot chats default to **
 even in protected and read-only vaults. Codex can use your account’s files and network without
 asking. Choose **Ask for approval** or **Approve for me** to start ordinary chats in a sandbox.
 Codex workers always start in a sandbox.
+
+For GitHub Copilot, select **Sign in with GitHub** in **Settings › Providers**.
+New Copilot chats start in **Ask**.
 See the [chat and permission guide](docs/using-the-app.md#chat-and-approve-work).
 
 ## Download
@@ -519,8 +522,8 @@ uv run viki-agent
 
 You need Python 3.14 or newer, uv, Node.js 24 with npm and a Chromium-family browser, on Windows 11,
 Apple-silicon macOS or Linux (x86_64 or aarch64, glibc 2.28 or later). A source checkout runs the
-Claude Code that `uv sync` installs. To use Codex, install Codex CLI 0.166.0 or later. Sign in
-to both agents to let them work together. For
+Claude Code that `uv sync` installs. For Codex, install Codex CLI 0.166.0 or later. For GitHub
+Copilot, install GitHub Copilot CLI 1.0.127 or later. For
 Magpie, run `uv run python scripts/prepare_magpie.py` once.
 [Full setup](docs/getting-started.md) covers the optional Electron window and the drives that note
 saves, worktrees and Git actions need.

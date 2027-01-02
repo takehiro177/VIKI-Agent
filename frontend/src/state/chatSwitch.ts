@@ -69,7 +69,7 @@ export function reportedMode(mode: string) {
   return mode === "manual" ? "default" : mode;
 }
 
-/** Either agent's control receipt can beat the status stream. Only an explicit mode
+/** An agent's control receipt can beat the status stream. Only an explicit mode
  * report confirms or contradicts the choice. Ignore unrelated activity while waiting. */
 export async function confirmMode(viki: Viki, id: string, mode: string): Promise<boolean> {
   const view = () => viki.store.getSnapshot().sessions[id];

@@ -1,4 +1,4 @@
-/** A chat stopped at its usage limit: one card, one button that arms the other agent, nothing
+/** A chat stopped at its usage limit: one card, a button for each alternative, nothing
  * sent. */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -70,6 +70,7 @@ afterEach(() => {
 
 interface Setup {
   codex?: AccountStatus["state"];
+  copilot?: AccountStatus["state"];
   codexSpent?: boolean;
   claudeReady?: boolean;
   claudeSpent?: boolean;
@@ -84,7 +85,7 @@ interface Setup {
   noWords?: boolean;
 }
 
-async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
+async function stopped(agent: keyof typeof OTHER | "copilot", setup: Setup = {}) {
   const { viki, socket } = fakeViki();
   const durable = fakeDurable();
   if (setup.beside) {
@@ -129,6 +130,12 @@ async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
     resets_at: null,
     windows: setup.codexSpent ? [{ id: "five_hour", utilization: 100 / 100, resets_at: null }] : [],
   }));
+  const copilotApi: AskedAccountApi = {
+    status: async () => ({ state: setup.copilot ?? "ready", models: MODELS, login_pending: false }),
+    limits: vi.fn(async () => null),
+    startLogin: vi.fn(),
+    cancelLogin: vi.fn(),
+  };
   const codexProviderApi: AskedAccountApi = {
     status,
     limits,
@@ -207,7 +214,11 @@ async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
       })}
       durable={durable}
       organization={{ list: async () => [], patch: vi.fn(), remove: vi.fn() }}
-      accountApis={{ codex: codexProviderApi, claude: { limits: get, startLogin: vi.fn() } }}
+      accountApis={{
+        copilot: copilotApi,
+        codex: codexProviderApi,
+        claude: { limits: get, startLogin: vi.fn() },
+      }}
       vaultApi={{} as VaultApi}
       excerpts={{
         excerpt: async () => ({
@@ -229,7 +240,7 @@ async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
       profileLaunchApi={{ capabilities: vi.fn(), models: vi.fn(), prepare: vi.fn(), inspect }}
       shell={fakeShellApi({
         capabilities: capabilitiesFixture({
-          features: { codex: true },
+          features: { codex: true, copilot: !!setup.copilot || agent === "copilot" },
           workspace: {
             active: { ...vault, id: vault.workspace_id, kind: "vault", layout: "unknown" },
             chat_only: false,
@@ -281,7 +292,7 @@ async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
       session_id: ID,
     } as Envelope);
   act(() => {
-    if (agent === "codex")
+    if (agent !== "claude")
       socket.receive({
         v: 2,
         type: "session.synced",
@@ -289,23 +300,27 @@ async function stopped(agent: keyof typeof OTHER, setup: Setup = {}) {
         generation: GENERATION,
         request_id: "",
         seq: 0,
-        data: { provider: "codex", model: "gpt-a", effort: "low" },
+        data: { provider: agent, model: "gpt-a", effort: "low" },
       });
     if (setup.noWords) event(1, "turn.started", { turn_id: "own" });
     else event(1, "user.message", { text: "Long job", command: "", at: "" });
-    event(2, "rate_limit", { status: "rejected", kind: "five_hour", resets_at: 0 });
+    event(2, "rate_limit", {
+      status: "rejected",
+      kind: agent === "copilot" ? "monthly" : "five_hour",
+      resets_at: 0,
+    });
     event(3, "turn.done", {
       status: setup.status ?? "error",
       duration_ms: 1,
       context_percent: null,
       usage: { input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0 },
     });
-    if (agent === "codex")
+    if (agent !== "claude")
       event(4, "error", { code: "usage_limit", message: "Usage limit", recoverable: false });
   });
-  const name = agent === "codex" ? "Codex" : "Claude Code";
+  const name = t(`chat.agent.${agent}`);
   await screen.findByText(tf("chat.agent.limit.title", { agent: name }), {}, wait);
-  return { socket, durable, limits, get, viki, status };
+  return { socket, durable, limits, get, viki, status, copilotApi };
 }
 
 const OTHER = { codex: "Claude Code", claude: "Codex" } as const;
@@ -334,6 +349,43 @@ test.each(["codex", "claude"] as const)(
     expect(screen.getByText(goesOn(agent))).toBeTruthy();
     expect(durable.submissions).toHaveLength(0);
     expect(socket.sent.filter((message) => message.type === "session.open")).toHaveLength(opened);
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test(
+  "a monthly Copilot stop shows one card with no invented reset or plan meter",
+  async () => {
+    const { copilotApi } = await stopped("copilot");
+    await screen.findByRole("button", { name: "Continue with Codex" }, wait);
+    expect(screen.getByRole("button", { name: "Continue with Claude Code" })).toBeTruthy();
+    expect(document.querySelectorAll(".error-card")).toHaveLength(1);
+    expect(screen.getByText(/monthly allowance.*reset time is unknown/)).toBeTruthy();
+    expect(copilotApi.limits).not.toHaveBeenCalled();
+  },
+  TEST_HANG_GUARD_MS,
+);
+
+test.each(["missing", "signed_out", "ready"] as const)(
+  "a stopped chat offers Copilot according to its account (%s)",
+  async (copilot) => {
+    const { copilotApi } = await stopped("claude", { copilot });
+    await button("claude");
+    const name = "Continue with GitHub Copilot";
+    if (copilot === "missing") {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+      return;
+    }
+    const go = await screen.findByRole("button", { name }, wait);
+    expect(go.getAttribute("aria-disabled")).toBe(copilot === "ready" ? null : "true");
+    fireEvent.click(go);
+    if (copilot === "ready") {
+      expect(
+        screen.getByText(tf("chat.agent.next_mode", { agent: "GitHub Copilot", mode: "Ask" })),
+      ).toBeTruthy();
+      expect(box().value).toBe(DRAFT);
+    } else expect(box().value).toBe("");
+    expect(copilotApi.limits).not.toHaveBeenCalled();
   },
   TEST_HANG_GUARD_MS,
 );

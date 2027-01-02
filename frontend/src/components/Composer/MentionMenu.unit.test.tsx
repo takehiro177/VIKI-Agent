@@ -217,6 +217,9 @@ test("who is offered: by the setting, the kind of chat and what each agent can d
     { agent: "codex" },
   ]);
   expect(handOverAgents("claude", { claude: undefined })).toEqual([{ agent: "claude" }]);
+  expect(handOverAgents("claude", { claude: undefined, copilot: undefined })).toEqual([
+    { agent: "claude" },
+  ]);
 
   const claude: ProviderReadiness = {
     cli: "ready",
@@ -236,6 +239,7 @@ test("who is offered: by the setting, the kind of chat and what each agent can d
   expect(claudeBlockedReason({ ...claude, billing: "blocked" })).toContain("Not ready");
   expect(accountBlockedReason("ready")).toBeUndefined();
   expect(accountBlockedReason(undefined)).toBeUndefined();
+  expect(accountBlockedReason("outdated")).toBe("Not ready. Check Providers in Settings.");
   expect(accountBlockedReason("missing")).toBe("Not installed");
   expect(accountBlockedReason("signed_out")).toBe("Not signed in");
 });

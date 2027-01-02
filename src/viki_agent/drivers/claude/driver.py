@@ -82,6 +82,7 @@ from viki_agent.drivers.cards import (
     MAX_PERMISSION_BYTES,
     MAX_QUESTION_BYTES,
     card_json,
+    tool_question,
 )
 from viki_agent.drivers.claude.app_server import MSG_NOT_OWN, AppServer
 from viki_agent.drivers.claude.app_server import PREFIX as APP_PREFIX
@@ -96,7 +97,6 @@ from viki_agent.drivers.claude.mapper import (
     _arguments,
     _vault_relative,
     _workflow_description,
-    tool_question,
     tool_row,
 )
 from viki_agent.drivers.claude.plan_limits import plan_limit_reading

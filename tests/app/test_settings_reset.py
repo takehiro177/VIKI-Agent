@@ -15,6 +15,7 @@ from viki_agent.storage import SessionStore, StateError
 EXPECTED = frozenset(
     {
         *(record.defaults.mode for record in PROVIDERS),
+        *(key for record in PROVIDERS if (key := record.defaults.unchecked) is not None),
         "chat.worker_mode",
         "privacy.hide_previews",
         "chat.other_sign_in",
@@ -62,6 +63,8 @@ def test_reset_keeps_only_the_stored_limits_and_removes_connections(tmp_path: Pa
     kept.update(
         {
             "chat.codex_mode": "ask",
+            "chat.copilot_mode": "accept_edits",
+            "chat.copilot_unchecked": True,
             "routines.paused": True,
             "bots.manual_vaults": json.dumps([CID_B]),
             "decision.never_send": '["#private"]',
@@ -89,6 +92,8 @@ def test_reset_keeps_only_the_stored_limits_and_removes_connections(tmp_path: Pa
     after = service.reset(CID_A).document
     assert after.values == kept
     assert service.chat_mode("codex") == "ask"
+    assert service.chat_mode("copilot") == "accept_edits"
+    assert service.flag("chat.copilot_unchecked") is True
     assert service.flag("workbench.worktree_cleanup") is False
     assert service.claude_account_picks() == {f"bot:{CID_B}": "default"}
     assert service.reset(CID_A).document == after

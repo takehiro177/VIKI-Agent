@@ -48,12 +48,16 @@ def test_saved_defaults_use_the_records_keys_and_modes() -> None:
         effort="chat.sample_effort",
         mode_unset="review",
         mode_unread="review",
+        unchecked=None,
     )
     record = replace(CODEX, defaults=defaults, modes={"review": "ask", "edit": "edits"})
     specs = settings_module._saved_defaults((record,))
     assert tuple(specs) == (defaults.mode, defaults.model, defaults.effort)
     assert specs[defaults.mode].allowed == ("review", "edit")
     assert specs[defaults.mode].default == "review"
+    checked = replace(record, defaults=replace(defaults, unchecked="chat.sample_unchecked"))
+    switch = settings_module._saved_defaults((checked,))["chat.sample_unchecked"]
+    assert (switch.kind, switch.default, switch.applies) == ("bool", False, "now")
 
 
 def test_codex_unset_mode_matches_driver_default() -> None:
@@ -3116,6 +3120,28 @@ def test_bots_max_tasks_service_is_one_when_read_only_or_store_fails(
             store, "get_settings", lambda: (_ for _ in ()).throw(StateError("unavailable"))
         )
         assert service.max_tasks() == 1
+
+
+def test_copilot_starts_checked_in_ask_and_is_not_a_worker(tmp_path: Path) -> None:
+    from viki_agent.app.agent_api import SAFETY_SETTINGS
+
+    service = _service(_store(tmp_path))
+    assert service.chat_mode("copilot") == "ask"
+    assert service.flag("chat.copilot_unchecked") is False
+    assert {"chat.copilot_mode", "chat.copilot_unchecked"} <= SAFETY_SETTINGS
+    values = {
+        "chat.default_agent": "copilot",
+        "chat.copilot_mode": "auto",
+        "chat.copilot_model": "test-model",
+        "chat.copilot_effort": "high",
+    }
+    service.patch(CID_A, 0, values)
+    reopened = _service(_store(tmp_path))
+    assert values.items() <= reopened.read().effective.items()
+    assert reopened.chat_mode("copilot") == "auto"
+    with pytest.raises(SettingsError) as failure:
+        reopened.patch(CID_B, 1, {"chat.worker_agent": "copilot"})
+    assert failure.value.fields == {"chat.worker_agent": "not_allowed"}
 
 
 def test_chat_agent_defaults_are_separate_from_claude_preferences(tmp_path: Path) -> None:

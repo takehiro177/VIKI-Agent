@@ -27,6 +27,7 @@ CLAUDE = Provider(
         effort="chat.default_effort",
         mode_unset=None,
         mode_unread=None,
+        unchecked=None,
     ),
     worker_modes={"ask": "manual", "auto": "auto"},
     reader_mode="manual",
@@ -45,6 +46,7 @@ CLAUDE = Provider(
     forks=True,
     own_account=False,
     profiles=True,
+    app_record=False,
     bots=None,
     mode_restarts=False,
 )

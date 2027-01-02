@@ -15,22 +15,21 @@ from typing import Any, NamedTuple
 
 from viki_agent import protection
 from viki_agent.catalog import (
-    HISTORY_PAGE_BYTES,
+    PAGE_TURNS,
     TITLE_LEN,
     UNREAD,
     HistoryPage,
     history_page_bytes,
 )
-from viki_agent.conversations.continuation import MARKER_V1, MARKER_V2
-from viki_agent.conversations.handovers import shown_preview
 from viki_agent.drivers.codex.driver import history_events
 from viki_agent.drivers.codex.inventory import skill_inventory, skill_list_params
 from viki_agent.drivers.codex.transport import CodexRPC, CodexRPCError, find_cli
+from viki_agent.drivers.kit import chat_log
+from viki_agent.drivers.kit.chat_log import preview as _preview
 from viki_agent.events import (
     Event,
     HandoverReturned,
     SessionRow,
-    TextDone,
     TurnDone,
     TurnStarted,
     UserMessage,
@@ -42,50 +41,23 @@ _LIST_DEADLINE_S = 5.0
 _LIST_MAX_PAGES = 41  # Up to 4,096 bindings.
 _LIST_TOTAL_S = 30.0
 HISTORY_WAIT_S = 20.0
-_TURN_LIMIT = 20
-_CURSOR_LIMIT = 256
 _PAGE_DEADLINE_S = 30.0
 # Smaller reads are tried in turn when an answer is over the transport's frame limit.
 _ITEM_LIMITS = (100, 25, 5, 1)
 # A thread without item pages ("legacy") is read in whole turns. The CLI re-reads the whole
 # thread on every call, so ask for many turns at once.
-_WHOLE_TURN_LIMITS = (_TURN_LIMIT, 5, 1)
+_WHOLE_TURN_LIMITS = (PAGE_TURNS, 5, 1)
 _SUMMARY_LIMITS = (100, 20, 5, 1)
 # One such turn over the transport's limit is read again, alone, under this one.
 _LARGE_FRAME = 64 * 1024 * 1024
 # A very large legacy thread is slow to answer however little is asked. While a page is empty,
 # one more try is made only with time for this many of its slowest read: the try and the summary.
 _RESERVE_READS = 2.5
-_SHORTENED = (
-    "Note from VIKI Agent: this reply could not be shown in full. Only your first "
-    "message and the last answer are shown here. The steps and any messages in between are "
-    "left out."
-)
-# Leave room for the cursor and counters that travel beside a page's events.
-_EVENT_BYTES = HISTORY_PAGE_BYTES - 4096
 _HISTORY_METHODS = ("thread/turns/list", "thread/items/list")
 _MESSAGES = ("userMessage", "agentMessage", "plan")
 _ENDED = ("completed", "failed", "interrupted")
 
 _log = logging.getLogger(__name__)
-
-
-def _one_line(value: object) -> str:
-    return " ".join(value[:512].split())[:160] if isinstance(value, str) else ""
-
-
-def _preview(value: object) -> str:
-    # Native previews may already be a single line, or cut midway through a quotation.
-    text = shown_preview(value)[:512] if isinstance(value, str) else ""
-    for marker in (
-        MARKER_V1.strip(),
-        MARKER_V2.strip(),
-        "Selected projects for this conversation:",
-        "[vault excerpt]",
-        "[voice] Start your final reply",
-    ):
-        text = text.partition(marker)[0]
-    return _one_line(text)
 
 
 def _iso(value: object, fallback: str) -> str:
@@ -168,19 +140,10 @@ def _slim(parts: list[_Part], room: int) -> tuple[list[_Part], int]:
     return kept[::-1], omitted
 
 
-def _ends(parts: list[_Part]) -> list[_Part]:
-    """The first message and the last answer, as in Codex's own summary of a turn."""
-    began = (UserMessage, HandoverReturned)
-    asked = [p for p in parts if any(isinstance(e, began) for e in p.events)]
-    answered = [p for p in parts if any(isinstance(e, TextDone) for e in p.events)]
-    return [*asked[:1], *answered[-1:]]
-
-
-def _shortened(head: dict[str, Any], parts: list[_Part]) -> list[_Part]:
-    """Say where a summary left things out. How much it left out is not known."""
-    note: list[Event] = [TextDone(block_id=f"{head.get('id')}-shortened", text=_SHORTENED)]
-    at = len(parts) - 1 if len(parts) > 1 else len(parts)
-    return [*parts[:at], _Part(note, history_page_bytes(note) - 1, True), *parts[at:]]
+def _shortened(head: dict[str, Any], parts: list[_Part], *, for_page: bool = True) -> list[_Part]:
+    events = [event for part in parts for event in part.events]
+    kept = chat_log.shortened(head["id"], events, for_page=for_page)
+    return [_Part(kept, history_page_bytes(kept) - 1, True)]
 
 
 def _turn_events(frame: list[Event], parts: list[_Part]) -> list[Event]:
@@ -413,7 +376,7 @@ class CodexConversations:
 
     def _display_row(self, row: ProviderSessionRow, thread: dict[str, Any]) -> SessionRow:
         preview = _preview(thread.get("preview"))
-        name = _one_line(thread.get("name"))
+        name = chat_log.one_line(thread.get("name"))
         previous = self._listed.get(row["thread_id"] or "")
         if not (name or preview) and previous and previous.session_id == row["session_id"]:
             return previous
@@ -424,7 +387,7 @@ class CodexConversations:
             first_prompt=preview,
             entrypoint="viki-agent",
             modified=_iso(thread.get("updatedAt"), row["created_at"]),
-            cli_version=_one_line(thread.get("cliVersion")),
+            cli_version=chat_log.one_line(thread.get("cliVersion")),
             other=False,
             provider="codex",
         )
@@ -451,6 +414,7 @@ class CodexConversations:
 
     async def page(
         self,
+        session_id: str,
         thread: str | None,
         generation: str,
         *,
@@ -496,13 +460,13 @@ class CodexConversations:
             next_uuid = str(uuid.uuid5(uuid.UUID(generation), next_cursor))
             self._cursors[next_uuid] = (thread, generation, next_cursor)
             self._cursors.move_to_end(next_uuid)
-            if len(self._cursors) > _CURSOR_LIMIT:
+            if len(self._cursors) > chat_log.CURSOR_LIMIT:
                 self._cursors.popitem(last=False)
         events = _flatten(reading.newest_first)
         return HistoryPage(events, next_uuid, omitted_steps=reading.omitted)
 
     async def whole_history(
-        self, thread: str, enough: Callable[[list[Event]], bool], seconds: float
+        self, session_id: str, thread: str, enough: Callable[[list[Event]], bool], seconds: float
     ) -> HistoryPage:
         """A chat's messages as one page, for a quote of them.
 
@@ -595,7 +559,9 @@ class CodexConversations:
             # Off the loop: a turn can hold tens of thousands of steps.
             read = await asyncio.to_thread(_by_turn, turns)
             if shortened and turns:
-                parts = _shortened(turns[0], await _parts(turns[0], turns[0].get("items") or []))
+                parts = _shortened(
+                    turns[0], await _parts(turns[0], turns[0].get("items") or []), for_page=False
+                )
                 read[0] = _turn_events(history_events([{**turns[0], "items": []}]), parts)
             for events in read:
                 reading.newest_first.append(events)
@@ -616,11 +582,11 @@ class CodexConversations:
         view, taken = "notLoaded", 0
         first = reading.cursor is None
         pace, turn_pace = _Pace(), _Pace(_WHOLE_TURN_LIMITS)
-        while taken < _TURN_LIMIT:
+        while taken < PAGE_TURNS:
             # A batch the page ends inside takes a second read to name the place. Short of
             # time, ask for one turn, whose own answer names it.
             batch = view == "full" and not reading.hurried()
-            limit = min(turn_pace.limit, _TURN_LIMIT - taken) if batch else 1
+            limit = min(turn_pace.limit, PAGE_TURNS - taken) if batch else 1
             params = {
                 "threadId": thread,
                 "cursor": reading.cursor,
@@ -665,13 +631,13 @@ class CodexConversations:
                     and (frame := history_events([{**turn, "items": []}]))
                 ):
                     later = bool(reading.newest_first or added)
-                    room = _EVENT_BYTES - used - history_page_bytes(frame)
+                    room = chat_log.EVENT_BYTES - used - history_page_bytes(frame)
                     items = turn.get("items")
                     parts: list[_Part] | None
                     if view == "full" or items:
                         parts = await _parts(turn, items or [])
                         if shortened:
-                            parts = _shortened(turn, parts)
+                            parts = await asyncio.to_thread(_shortened, turn, parts)
                     else:
                         try:
                             parts, omitted = await self._items(
@@ -685,9 +651,9 @@ class CodexConversations:
                     if parts is None or (later and sum(p.size for p in parts) > room):
                         full, omitted = True, 0  # This turn starts the next page.
                         break
-                    # Messages are never cut, so a page's first turn can hold too many.
+                    # Even without steps the first turn can be larger than a page.
                     if not shortened and sum(p.size for p in parts if p.message) > room:
-                        parts, omitted = _shortened(turn, _ends(parts)), 0
+                        parts, omitted = await asyncio.to_thread(_shortened, turn, parts), 0
                     parts, slimmed = _slim(parts, room)
                     omitted += slimmed
                     events = _turn_events(frame, parts)

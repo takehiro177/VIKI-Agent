@@ -142,7 +142,7 @@ import type { TriageChoice } from "./components/Captures/triage";
 import {
   AccountControls,
   AccountMessage,
-  accountNotifyMessage,
+  accountFileMessage,
 } from "./components/Cards/AccountSignIn";
 import { AgentContinuation } from "./components/Cards/AgentContinuation";
 import { BlockedCard } from "./components/Cards/BlockedCard";
@@ -470,6 +470,7 @@ import {
   runsProfile,
   sessionAgent,
   useAgentDrafts,
+  viewAgent,
 } from "./state/chatAgents";
 import {
   confirmMode,
@@ -921,7 +922,7 @@ export interface AppProps {
   profileApi?: ProfileApi;
   nativeAssetsApi?: NativeAssetsApi;
   inventoryApi?: InventoryApi;
-  /** Optional folder-scoped controls for Claude Code. Both agents use inventoryApi. */
+  /** Optional folder-scoped controls for Claude Code. Agents can report tools through inventoryApi. */
   mcpServersApi?: McpServersApi;
   /** A subagent run's own transcript: the run list's Peek and its rows' time and tokens. Without
    * it the rows render with no Peek and no reads. */
@@ -1118,7 +1119,9 @@ function historyErrorCopy(
     case "busy":
       return "Loading past conversations is busy right now. Try again in a moment.";
     case "transcript_missing":
-      return `Can't find the conversation record. ${agentLabel(agent)} may have deleted it or moved it.`;
+      return CHAT_CAPABILITIES[agent].appRecord
+        ? "Can't find this chat's record. It may have been deleted or moved."
+        : `Can't find the conversation record. ${agentLabel(agent)} may have deleted it or moved it.`;
     case "tail_budget":
       return "Older conversations can't be shown because the record is too large.";
     case "unavailable":
@@ -3647,7 +3650,7 @@ export function App({
       (((nav.view === "settings" && nav.page === "bots") ||
         (nav.view === "bots" && botsSection === "profiles")) &&
         botsRunOn(shellSnapshot, agent)) ||
-      (nav.view === "chat" && mentioning) ||
+      (nav.view === "chat" && mentioning && CHAT_CAPABILITIES[agent].worker) ||
       (nav.view === "chat" &&
         (selectedAgent === agent ||
           (selectedId !== null && nextAgents.get(selectedId)?.agent === agent) ||
@@ -3661,6 +3664,7 @@ export function App({
   }
   const accounts: Record<AccountAgent, AgentAccount> = {
     codex: useAgentAccount(accountApi("codex"), watchAccount("codex"), authError("codex")),
+    copilot: useAgentAccount(accountApi("copilot"), watchAccount("copilot"), authError("copilot")),
   };
   const selectedAccount = hasOwnAccount(selectedAgent) ? accounts[selectedAgent] : undefined;
   const handOverReasons: Partial<Record<ChatAgent, string | undefined>> = {
@@ -8370,7 +8374,8 @@ export function App({
               startBlocked(other, id)
             }
             limitedUntil={async () => {
-              if (!hasOwnAccount(other) && !normalMode) return null;
+              if (!CHAT_CAPABILITIES[other].planUsage || (!hasOwnAccount(other) && !normalMode))
+                return null;
               const reading = await accountApi(other)?.limits(undefined, { sessionId: id });
               return limitedUntil(reading ?? null, Date.now());
             }}
@@ -8482,7 +8487,7 @@ export function App({
       return tf("chat.agent.send.text_only", words);
     const account = accounts[agent];
     if (account.status?.state !== "ready" || account.status.login_pending)
-      return accountNotifyMessage(agent, account) ?? tf("chat.agent.send.account_required", words);
+      return accountFileMessage(agent, account) ?? tf("chat.agent.send.account_required", words);
     const pick =
       mintedRef.current.has(key) || agentDrafts.choices.has(key)
         ? agentDrafts.pick(key, agent).model
@@ -9282,11 +9287,13 @@ export function App({
     focusedMessageBox()?.focus();
   }
 
-  /** A model by the name that an agent's list has for it. */
-  function modelName(model: string): string {
+  /** Two agents may give the same model id different names. */
+  function modelName(model: string, agent: ChatAgent): string {
     const listed = [
-      ...ACCOUNT_AGENTS.flatMap((agent) => accounts[agent].status?.models ?? []),
-      ...Object.values(appSnapshot.sessions).flatMap((view) => view.info?.models ?? []),
+      ...(hasOwnAccount(agent) ? (accountModels[agent] ?? []) : []),
+      ...Object.values(appSnapshot.sessions).flatMap((view) =>
+        viewAgent(view) === agent ? (view.info?.models ?? []) : [],
+      ),
     ];
     return (
       listed.find((item) => item.value === model)?.label ??
@@ -9834,7 +9841,9 @@ export function App({
         activeVault?.kind === "vault" &&
         activeVault.workspace_id === activeWorkspaceId
           ? {
-              roleAgents: ACCOUNT_AGENTS.filter(agentReady),
+              roleAgents: ACCOUNT_AGENTS.filter(
+                (agent) => CHAT_CAPABILITIES[agent].botMode !== null && agentReady(agent),
+              ),
               onRole: (agent: AccountAgent, context: string) => {
                 if (navigate({ view: "chat" })) restoreText(context, [], agent);
               },
@@ -12189,6 +12198,7 @@ export function App({
         {...(notice !== undefined ? { notice } : {})}
         planLimit={
           showAccountStatus ? (
+            CHAT_CAPABILITIES[composerAgent].planUsage &&
             composerApi &&
             composerAccount.status?.state === "ready" &&
             !composerAccount.status.login_pending &&
@@ -15349,6 +15359,7 @@ export function App({
     const skillSource =
       !switchingTo &&
       inventoryApi?.skills &&
+      capabilities.skillsBeforeStart &&
       (capabilities.skills === "text" || !selectedView?.info?.commands.length) &&
       (!project ||
         (project.status === "chosen" && draftProjectMatches(codeFolders, project.folder)))
@@ -15386,24 +15397,26 @@ export function App({
       (binding === "unbound" || (id !== null && !CHAT_CAPABILITIES[chatAgentOf(id)].profiles)) &&
       !forkArmed &&
       (draftAgentChoice || (id !== null && selectedView?.synced && !selectedView.closed));
-    const handOver = offersHandOver({
-      settings: shellSnapshot.settings,
-      fork: forkArmed,
-      switching: Boolean(switchingTo),
-      ordinary: capabilities.profiles ? binding === "unbound" : !agentBot,
-      taken: Boolean(
-        id &&
-          (botChatIds.has(id) ||
-            routineOfSession.has(id) ||
-            (selectedView && wasHanded(selectedView))),
-      ),
-    })
-      ? {
-          own: agent,
-          agents: handOverAgents(agent, handOverReasons),
-          onMenu: setMentioning,
-        }
-      : undefined;
+    const handOver =
+      capabilities.appTools &&
+      offersHandOver({
+        settings: shellSnapshot.settings,
+        fork: forkArmed,
+        switching: Boolean(switchingTo),
+        ordinary: capabilities.profiles ? binding === "unbound" : !agentBot,
+        taken: Boolean(
+          id &&
+            (botChatIds.has(id) ||
+              routineOfSession.has(id) ||
+              (selectedView && wasHanded(selectedView))),
+        ),
+      })
+        ? {
+            own: agent,
+            agents: handOverAgents(agent, handOverReasons),
+            onMenu: setMentioning,
+          }
+        : undefined;
     const paneRefusal = sendRefusals[key] ?? null;
     const owner = `${region}:${key}`;
     // Shell can mount its new slot before its measured-mode report reaches App.

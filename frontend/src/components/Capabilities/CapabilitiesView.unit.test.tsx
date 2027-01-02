@@ -72,3 +72,34 @@ test("management and browsing move focus to the corresponding tab", () => {
   fireEvent.click(screen.getByRole("button", { name: "Browse Skills" }));
   expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Skills" }));
 });
+
+test("a chat whose agent lists nothing is not read, even when it was the last one used", async () => {
+  const get = vi.fn(async () => {
+    throw new Error("none");
+  });
+  render(
+    <CapabilitiesView
+      inventoryApi={{ get }}
+      preferredChatId="copilot-chat"
+      chats={[
+        { sessionId: "codex-chat", agent: "codex", title: "Code" },
+        { sessionId: "copilot-chat", agent: "copilot", title: "Pilot" },
+      ]}
+    />,
+  );
+  await vi.waitFor(() => expect(get).toHaveBeenCalled());
+  expect(get).toHaveBeenCalledExactlyOnceWith("codex-chat", expect.anything());
+});
+
+test("with only a Copilot chat running the page is as it is without a chat", () => {
+  const get = vi.fn();
+  render(
+    <CapabilitiesView
+      nativeApi={props.nativeApi}
+      inventoryApi={{ get }}
+      chats={[{ sessionId: "copilot-chat", agent: "copilot", title: "Pilot" }]}
+    />,
+  );
+  expect(screen.getByText("Native list")).toBeTruthy();
+  expect(get).not.toHaveBeenCalled();
+});

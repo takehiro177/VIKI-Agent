@@ -201,3 +201,21 @@ test("the plan meter reads once on a switch between two chats that have no live 
   await settled();
   expect(app.limits).toHaveBeenCalledTimes(before + 1);
 });
+
+test("a lost Copilot record is not blamed on Copilot, which never held it", async () => {
+  const app = await mount("copilot");
+  act(() => {
+    app.socket.receive({
+      v: 2,
+      generation: GENERATION,
+      request_id: "",
+      type: "history.page",
+      session_id: CHAT,
+      seq: 1,
+      data: { events: [], next_before_uuid: null, error: "transcript_missing" },
+    });
+  });
+  expect(
+    await screen.findByText("Can't find this chat's record. It may have been deleted or moved."),
+  ).toBeTruthy();
+});

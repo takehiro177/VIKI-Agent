@@ -156,3 +156,6 @@ class ClaudeChats:
         # Chat-only scratch and transient vaults aren't native catalog sources.
         scan = rooted or active.workspace.persistent
         return await run_sync(inspector.menu_skills, folder if scan else None)
+
+    async def close(self) -> None:
+        return

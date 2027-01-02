@@ -3415,6 +3415,7 @@ def create_app(
                 if card_watch is not None:
                     # Before the chats close: their live card runs end at the next start.
                     await card_watch.close()
+                await asyncio.gather(*(chats.close() for chats in chat_providers.values()))
                 try:
                     await manager.close_all()
                 finally:

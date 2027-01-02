@@ -15,6 +15,7 @@ import { type AgentAccount, useAgentAccount } from "../../state/agentAccount";
 import {
   ACCOUNT_AGENTS,
   type AccountAgent,
+  CHAT_AGENTS,
   CHAT_CAPABILITIES,
   type ChatAgent,
   defaultChatAgent,
@@ -79,7 +80,9 @@ export function OnboardingView({
   const h1Ref = useRef<HTMLHeadingElement>(null);
   const [openPrefill, setOpenPrefill] = useState<string | undefined>(undefined);
   const [choice, setAgent] = useState<ChatAgent>();
-  const agent = choice ?? defaultChatAgent(snapshot.settings?.effective["chat.default_agent"]);
+  const agents = CHAT_AGENTS.filter((id) => !hasOwnAccount(id) || accountApis?.[id]);
+  const preferred = choice ?? defaultChatAgent(snapshot.settings?.effective["chat.default_agent"]);
+  const agent = agents.includes(preferred) ? preferred : "claude";
   const signIn = accountApis?.claude;
   const client = hasOwnAccount(agent) ? accountApis?.[agent] : undefined;
   const account = useAgentAccount(client, mode === "choose" && client !== undefined);
@@ -125,7 +128,13 @@ export function OnboardingView({
         <>
           <p className="onboarding-lead">{t("onboarding.guide.lead")}</p>
           {ACCOUNT_AGENTS.some((id) => accountApis?.[id]) && (
-            <AgentChip agent={agent} draft carriesContext={false} onChoose={chooseAgent} />
+            <AgentChip
+              agent={agent}
+              agents={agents}
+              draft
+              carriesContext={false}
+              onChoose={chooseAgent}
+            />
           )}
           <ol className="setup-steps" aria-label={t("onboarding.guide.steps")}>
             {hasOwnAccount(agent) && client ? (

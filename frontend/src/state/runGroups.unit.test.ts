@@ -561,6 +561,18 @@ test("runLine on a row with one pending request names its tool and summary, with
   expect(runLine(withRequest)).toBe("Wants to write a.md");
 });
 
+test.each(["Shell", "Codex command", "Another command"])(
+  "%s names the host command, not the folder",
+  (tool) => {
+    const { data } = permissionCard("req-1", "researcher", {
+      tool,
+      summary: "project",
+      host_command: "git status",
+    });
+    expect(approvalLine([data])).toBe("Wants to run git status");
+  },
+);
+
 test("approvalLine adds how many more requests are waiting", () => {
   const requests = [
     permissionCard("req-1", "researcher", { tool: "Write", summary: "a.md" }).data,

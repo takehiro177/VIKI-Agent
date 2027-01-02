@@ -699,7 +699,7 @@ class Scripted:
 
     async def history(self) -> list[Event]:
         page = await CodexConversations(self.data).page(
-            THREAD, str(uuid.uuid4()), before_uuid=None, until=None
+            "chat", THREAD, str(uuid.uuid4()), before_uuid=None, until=None
         )
         assert page.status == "complete"
         return page.events

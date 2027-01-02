@@ -152,7 +152,7 @@ test("a 409 acknowledgement_required carries the union across two rounds, so a n
   const firstUse = await within(row).findByRole("button", { name: "Use this folder" });
   expect(within(row).getByRole("group").closest("p, span")).toBeNull();
   expect(firstUse.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(within(row).getByLabelText(/CLAUDE\.local\.md or AGENTS\.md/));
+  fireEvent.click(within(row).getByLabelText(/CLAUDE\.md or AGENTS\.md/));
   expect(firstUse.getAttribute("aria-disabled")).toBe("false");
   fireEvent.click(firstUse);
 

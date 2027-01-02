@@ -4,7 +4,7 @@ VIKI Agent is the Decision Engine for an autonomous software factory. Your organ
 what it knows, what it decided and why in one Markdown vault.
 [Decision](#decision) works out the next step and can start work you allow.
 [Bots](#bots) can take a card from a request to a verified result.
-To guide the work yourself, start a chat with **Claude Code** or **Codex**
+To guide the work yourself, start a chat with **Claude Code**, **Codex** or **GitHub Copilot**
 in a vault, a trusted project or worktree, or without a folder. A chat uses the selected
 agent's tools and permissions. See [Security](security.md) before trusting a project.
 
@@ -17,8 +17,8 @@ In **Settings › Providers**, check **Current default** and choose how Claude C
 - **Direct connections** connects to a local LLM server (Ollama on port 11434, LM Studio on port
   1234, or another server on this computer) or to a cloud API, without Magpie.
 
-Claude Code handles tools and permissions for all three options. Codex uses its own sign-in
-and model list. You can save up to eight Magpie models and direct connections in total.
+Claude Code handles tools and permissions for all three options. Other agents use their own
+sign-ins and model lists. You can save up to eight Magpie models and direct connections in total.
 Choose a model with tool-calling support. Image input and reasoning controls depend on the model.
 
 Adding a model leaves your default unchanged. Select **Use for new chats** beside a saved
@@ -109,19 +109,20 @@ automatic compaction starts. Request compaction before that limit is reached.
 
 ## Chat and approve work
 
-Claude Code and Codex work together in one chat. You can [change the agent](#choose-an-agent),
-have it [hand work to the other one](#hand-work-to-another-agent) or have the other one
-[check its change](#have-a-change-checked).
+You can [change agents](#choose-an-agent) during a chat. Claude Code and Codex can also
+[hand each other work](#hand-work-to-another-agent) and [check changes](#have-a-change-checked).
+GitHub Copilot runs ordinary chats. It cannot use VIKI Agent’s app tools, hand work over,
+take work as a worker or reviewer, or run Bots. Routines use Claude Code.
 
 ### Choose an agent
 
 Select **New session** or press `Alt`+`N` to open a separate tab. Switch back to a draft tab
-to finish its unsent message. Before sending, choose **Claude Code** or **Codex** beside the
+to finish its unsent message. Before sending, choose your agent beside the
 message box and pick a model and effort level from the model menu. On a fresh installation,
 the Claude Code menu offers model aliases until a chat reports the available models.
-The Codex menu shows the reasoning levels and default for the selected model. Your choice
+Codex and GitHub Copilot list the thinking levels and default for the selected model. Your choice
 applies to the next turn and follows the chat when you reopen it. If you switch to a model
-that lacks the saved reasoning level, Codex uses that model's default. In a running Claude Code
+that lacks the saved reasoning level, the agent uses that model's default. In a running Claude Code
 chat, a new effort level applies from your next message. If the chat's background agents still
 work, it waits for your first message after they finish. Until then a note beside the menu names
 the new level, also after a reload. To take it back, pick the current level again.
@@ -135,10 +136,9 @@ Open an existing chat from the sidebar to resume it. For a Codex chat, the sideb
 thread name or preview from Codex. If neither is available, VIKI can show the last title it
 received or the start of your first message. You can still open a chat listed as **Codex chat**.
 
-To change agents, open the agent menu and choose **Continue with Codex** or **Continue with
-Claude Code**. Your draft stays as you typed it. You can choose the new agent's model and
+To change agents, open the agent menu and choose the agent to continue with. Your draft stays as you typed it. You can choose the new agent's model and
 effort before you send. It stays one chat, with one tab and one row in the sidebar. The row shows
-both logos, the present agent's first. In the chat a line shows where the agent changed, and each
+the current agent’s logo first. In the chat a line shows where the agent changed, and each
 reply shows the logo of the agent that wrote it.
 
 On the next **Send**, VIKI passes what the selected agent has not seen of the chat as background:
@@ -152,27 +152,26 @@ The chat keeps its trusted folders. The permission mode belongs to the agent: it
 message box names the agent and its mode before you send.
 
 Finish the active turn and handle pending approvals first, and wait for the agent's own subagents
-in the background. Work the chat [handed over](#hand-work-to-another-agent) goes along: you need not
-wait for it, and its result comes back to the agent you changed to. Commands that the agent you
+in the background. Claude Code and Codex can pick up the result of [handed-over work](#hand-work-to-another-agent)
+when you switch between them. Wait for the result before switching to Copilot. Commands that the agent you
 leave runs in the background stop with the change. Use plain text for the first message after a
 change. Retry, edit, fork and **Select for export** work on the messages since the last change.
 Each agent keeps its own native history. [Bot chats](bots.md#choose-an-agent-for-a-bot) and
 chats that were [handed work](#hand-work-to-another-agent) keep their original agent. Profile
 previews and routine runs use Claude Code.
 
-When an agent stops at its usage limit, a card in the chat says when usage resets. Its
-**Continue with Codex** or **Continue with Claude Code** button switches the chat to the other
-agent and, if the message box is empty, adds a short request to continue. Nothing is sent until
-you press **Send**, and VIKI Agent does not continue on its own when usage resets.
+When an agent stops at its usage limit, the card shows the reset time if known.
+Choose an available agent on the card to continue. If the message box is empty, VIKI adds a
+short request to continue. Nothing goes out until you press **Send**.
 
 ### Send a message
 
 - Type a message and press `Enter`. Use `Shift`+`Enter` for a new line.
-- Type `/` at the start of a message to list skills, even before your first send. Type part
+- In Claude Code or Codex, type `/` to list skills before your first send. Type part
   of a name to filter the list. Click a skill or press `Enter` to add it to your draft.
-  Claude Code, Codex and local LLM chats all insert `/<name>`.
-- Once Claude Code starts, the menu also shows its commands. Paste or drop an image to
-  attach it in a Claude Code chat.
+  This inserts `/<name>`, including in a local LLM chat.
+- Once Claude Code or Copilot starts, the menu shows the commands it reports.
+- Paste or drop an image to attach it in a Claude Code or Copilot chat.
 - In a Codex chat, send text or attach a reviewed vault excerpt.
 - Press `↑` in an empty message box to recall your last message in that chat.
 - Select **Stop** or press `Esc` in the message box to interrupt a running reply.
@@ -206,6 +205,35 @@ When Claude Code asks for permission, the card shows the command options, web ad
 skill arguments or workflow script. VIKI Agent refuses a request if its card text exceeds
 16,000 characters. This can happen with an MCP call with a 20 KB body, a long Workflow
 script or a long WebFetch prompt. Ask Claude Code to split the request.
+
+### Choose GitHub Copilot permissions
+
+[Install GitHub Copilot CLI and sign in](getting-started.md) before your first chat.
+Choose **GitHub Copilot permissions** in **Settings › Chat** for new chats. To change a
+chat’s mode between replies, use the header. This ends the running process. Your next
+message reopens the same chat with the new mode.
+
+- **Ask** is the default. Copilot can read files in the chat’s folders. VIKI Agent asks
+  before edits, shell commands, web requests and calls to MCP servers.
+- **Accept edits** also lets Copilot create and edit ordinary files in those folders.
+  Commands still ask, even if they only read files.
+- **Auto** lets GitHub’s review model decide which steps can run, including changes
+  outside the chat’s folders. VIKI Agent asks you about steps it turns down.
+- **Full access** lets Copilot use files, run commands and reach the network with your
+  account’s permissions without asking, even outside the chat’s folders.
+
+An approved command can change files outside the project. Review the command on the card
+before choosing **Allow once** or **Deny**. If a file path leads to another place through a
+link, the card shows both. For a question with no choices, select **Other**, type your answer
+and select **Submit**.
+
+VIKI Agent tries each new version of Copilot on this computer without your sign-in or plan.
+It checks that Copilot asks before each step, once for each version. Your first message after an
+update waits for it, usually less than half a minute and at most 90 seconds. A version that
+fails cannot run. A version that runs a step without asking in one of your chats is stopped in
+all of them. If VIKI Agent cannot try the check, chats stay off unless you turn on **Use
+versions that could not be checked** in **Settings › Chat**. Reset keeps this choice. See
+[Copilot sign-in and project files](security.md#github-copilot-sign-in-and-project-files).
 
 ### Choose Codex permissions
 
@@ -250,11 +278,10 @@ Only skills in this vault appear here. Personal skills and project chats are exc
 
 ### Send while a reply runs
 
-Use **Steer** or Enter to add a message to a running reply. Codex takes a text message into the
-reply at once. Claude Code reads a waiting message after the current step.
+Use **Steer** or Enter to add a message to a running reply. Codex and Copilot can take text into the
+current reply. Claude Code reads a waiting message after the current step.
 
-A message the reply does not take waits under it with "goes to Codex when this reply ends", and is
-then sent as your next message. This happens, for example, when the reply is just ending. A
+A message the reply does not take waits under it. VIKI sends it as your next message. This happens, for example, when the reply is just ending. A
 worktree made or removed in one of the chat's shared projects does not stop a Codex reply. If the
 list of shared folders itself changed, sending a message stops it.
 
@@ -382,7 +409,7 @@ GitHub.
 Ask for a check by the agent that did not write the change, for example "Have Codex check my
 change to the parser". The other agent reads a copy of the folder and can change nothing.
 The card says **Reads a copy**, and the result comes back like that of any other work. A chat in
-**Plan** can ask either agent for a check.
+**Plan** can ask Claude Code or Codex for a check.
 
 - **What it reads:** the chat's folder, or the project or worktree the chat's agent names, as it
   was when the check started. That includes your uncommitted work, and the change is there as one
@@ -527,13 +554,14 @@ wait** to remove it. Starting the next turn or closing the chat also clears it.
 ### Attachments and turn actions
 
 Use the plus button or drop a document on the message box. Select **Insert into message** to
-review its text before sending to Claude Code or Codex. Markdown and other text files use UTF-8.
+review its text before sending it to the agent. Markdown and other text files use UTF-8.
 VIKI can also extract up to 256 KiB of text from DOCX, PPTX and simple text PDFs up to 10 MiB.
 Extraction runs locally and can miss text or change the reading order. It omits images, layout
 and scanned pages. A PDF with a font that numbers its glyphs instead of storing characters, as most
 Japanese PDFs have, is refused. Convert DOC and PPT files to a supported format first.
 
-A Claude Code chat also accepts images. VIKI saves in-progress messages locally. It shows a
+Claude Code and Copilot chats also accept images. Copilot allows 5 MiB per image, 10 MiB
+per message and up to 8,000 pixels on the longest side. VIKI saves in-progress messages locally. It shows a
 warning if your changes cannot be saved.
 
 > [!WARNING]
@@ -747,7 +775,7 @@ ignored and they look dimmed; the keyboard still works.
 **Approvals** is the review screen for all waiting requests and for the note and skill changes VIKI
 proposes. **Open Approvals** on the Decision page opens it, and so does a proposal in the live list.
 You can answer eligible tool requests there and open any request in its chat, where you answer
-plans, questions and Codex approval requests.
+plans, questions and approval requests from Codex and Copilot.
 
 **Conversation requests** lists waiting tool permissions, plans and questions. Read the action
 and target before choosing **Allow once** or **Deny**. Check the conversation for the result.
@@ -770,16 +798,16 @@ Proposal cards show their kind, status, source and what each choice does.
 - **Needs review** and **Draft handoffs** appear before collapsed **History**.
 
 Approving a note or skill proposal creates a draft for you to review and send. A skill
-that installs under `.claude/skills/` opens in Claude Code, including when Codex is your
+that installs under `.claude/skills/` opens in Claude Code, even if you chose a different
 default chat agent. A trial asks your default agent to try the skill without editing files.
 
 Retros run in a chat: ask VIKI for `/retro` and answer its proposals there.
 
 ### MCP servers
 
-In Claude Code and Codex chats, select **MCP** on the chat bar or **MCP settings** in
+Select **MCP** on the chat bar or **MCP settings** in
 **Connectors** to open **MCP servers**. Opening it in a new draft leaves the agent stopped.
-After sending a message, filter the list by server or tool name and expand a connected server
+In Claude Code and Codex, filter by server or tool name after sending a message. Expand a server
 to see its tools. Press **Esc** or click outside to close the dialog.
 
 - **Claude Code** lets you turn a server on or off and retry a failed connection between replies.
@@ -789,6 +817,9 @@ to see its tools. Press **Esc** or click outside to close the dialog.
   For setup, select **Add an MCP server**. Edit `codex/config.toml` in VIKI Agent's app data
   folder and start a new chat. These settings apply across folders in VIKI's Codex profile.
   The dialog leaves profile settings and servers managed by VIKI unchanged.
+- **GitHub Copilot** reads servers from `copilot/mcp-config.json` in VIKI Agent’s data folder.
+  Add only servers you trust, then start a new chat. The settings apply across projects.
+  Copilot does not list its running servers in this window.
 - **Browse Skills** in **Connectors** searches this chat's skills. In Codex, **Insert into draft**
   puts the skill at the start of your draft so you can review it before sending.
 - **In the right panel:** the **Connectors** tab lists this chat's MCP servers and each one's
@@ -1088,8 +1119,7 @@ bookmark does not follow it.
 
 In an ordinary chat, the right panel's **Home** tab shows the chat's status and a line about what
 it asks, does, or finished. The status shows how long a live turn has run or how long ago it ended
-when that time is known. A completed Codex turn also shows its elapsed time when Codex reports
-it. **Outline** lists your prompts with a mark on a turn that changed files or asked you
+when that time is known. A completed Codex or Copilot turn also shows its elapsed time when available. **Outline** lists your prompts with a mark on a turn that changed files or asked you
 something. With more than six prompts it shows the newest five and **Show all** lists the rest.
 Select a prompt to scroll the chat to it. Earlier prompts load as you scroll up the chat.
 
@@ -1635,7 +1665,7 @@ started in another window.
 #### New worktree
 
 For a separate worktree in one project, choose the trusted project under **Work in** in a
-new Claude Code or Codex draft. You can change your mind while drafting. The first **Send**
+new chat draft. You can change your mind while drafting. The first **Send**
 creates a worktree named `chat-…` on a new `viki/chat-…` branch from the last commit in the
 project's local checkout. VIKI generates the name without using your message. If VIKI
 cannot confirm the worktree, **Send** again to check for it or start a new session. If you go to
@@ -1728,7 +1758,7 @@ worktrees** again, for 30 more days.
 
 #### In a chat and on Kanban
 
-In a Claude Code or Codex chat, **Work** shows only the ready worktree linked to the chat
+In a chat, **Work** shows only the ready worktree linked to the chat
 or the main checkout you started it in. A draft opened in an existing checkout shows it
 before the first message. If the chat has no linked checkout or VIKI cannot confirm it,
 **Work** says so. In the main checkout, **Branch** names the checked-out branch, **Changes**
@@ -2745,7 +2775,8 @@ The status bar starts with the Git chip, which shows your vault's branch and sta
 
 - **Clicking the chip:** shows the repository, branch, HEAD and last commit. A project's changes
   are on the chat's **Work** tab and on its worktree page in **Projects**.
-- Claude Code and Codex show weekly usage.
+- Claude Code and Codex show weekly usage. Copilot has no plan meter. At the monthly limit,
+  its card says that the reset time is unknown.
   The status bar shows available reset times in local time. A dash means the percentage is unavailable. The bar also shows notices such as
   missing Git.
 
@@ -2758,7 +2789,7 @@ App readiness and the Claude Code version are in **Settings › Diagnostics and 
 A ring beside the model in the message box shows how full the context window is, labelled
 **Context window** with the percentage used. It appears once the chat has a reported percentage.
 In a Claude Code chat, select the ring to open the breakdown, then choose **Open Context &
-loadout** for the full report. In a Codex chat the ring shows the last reported active context
+loadout** for the full report. In Codex and Copilot chats the ring shows the last reported active context
 as a share of the model's window.
 
 **Context & loadout** includes skills and memory when the CLI reports them.
@@ -2768,7 +2799,7 @@ as a share of the model's window.
 - **Deferred tools and free space:** keep their own notes rather than appearing as used context.
 
 The Claude Code report updates after a reply ends, so it may lag during a running turn or
-after a process restart. The Codex ring updates when Codex reports context use.
+after a process restart. Other agents’ rings update when they report context use.
 
 ## Decision
 
@@ -3073,7 +3104,7 @@ opens read-only.
 ### Back up and restore a vault
 
 The Data view can back up a registered vault's notes to a folder outside registered vaults, the
-app data folder, `~/.claude` and `~/.codex`. Review its count and skipped files before running
+app data folder, `~/.claude`, `~/.codex` and `~/.copilot`. Review its count and skipped files before running
 it.
 
 > [!WARNING]

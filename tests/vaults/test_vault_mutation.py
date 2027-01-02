@@ -155,7 +155,7 @@ EXCLUDED_REFS = sorted(
     for name in WRITE_SET
     for parent in ("", "sub/", "a/b/")
     for leaf in ("/n.md", "")
-)
+) + [".github/copilot-instructions.md"]
 
 
 async def test_every_excluded_name_is_refused_at_any_depth(tmp_path: Path) -> None:

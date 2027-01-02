@@ -356,3 +356,10 @@ it("a chat leaving chats clears the selection", async () => {
   expect(screen.queryByText("mcp__viki_echo__echo")).toBeNull();
   expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("");
 });
+
+it("a chat whose agent lists nothing is not offered", () => {
+  const get = vi.fn();
+  render(<ToolsInventory api={fakeApi(get)} chats={[{ ...chat(), agent: "copilot" }]} />);
+  expect(screen.getByText("No running chat")).toBeTruthy();
+  expect(get).not.toHaveBeenCalled();
+});

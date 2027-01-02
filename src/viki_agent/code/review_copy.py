@@ -86,10 +86,11 @@ _LEFT_OUT = PROVIDER_HOMES | {
     ),
 }
 _NESTED = tuple(f"/{path}/" for path in _LEFT_OUT if "/" in path)
-_ORDERS = frozenset(
-    name.casefold()
+# How the `_name` of each instruction file ends, after a "/".
+_ORDERS = tuple(
+    f"/{path.casefold()}"
     for record in PROVIDERS
-    for name, how in record.instructions.items()
+    for path, how in record.instructions.items()
     if how == "base"
 )
 # Claude Code loads the file that `@docs/rules.md` names in its orders; `\ ` is a space in a path.
@@ -552,7 +553,7 @@ def _orders(look: _Look, base: str, changed: Collection[str]) -> dict[str, bytes
         if _nameable(path) and not _left_out(path):
             known.setdefault(_name(path), []).append(path)
     held: dict[str, bytes | None] = {}
-    names = {name for name in known if name.rpartition("/")[2] in _ORDERS}
+    names = {name for name in known if f"/{name}".endswith(_ORDERS)}
     while paths := [path for name in names for path in known[name] if path not in held]:
         entries = tree_entries(look.git, look.root, base, paths)
         names = set()
