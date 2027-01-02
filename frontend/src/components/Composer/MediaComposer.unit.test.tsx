@@ -1029,7 +1029,7 @@ test("a document that does not fit the box's limit keeps its offer and says so",
   expect(screen.getByRole("button", { name: "Insert into message" })).toBeTruthy();
 });
 
-function leaving(api: AssetsApi, onLeftBehind: (note: string) => void) {
+function leaving(api: AssetsApi, onLeftBehind: (note: string) => void, onSend = async () => true) {
   return render(
     <MediaComposer
       api={api}
@@ -1039,7 +1039,7 @@ function leaving(api: AssetsApi, onLeftBehind: (note: string) => void) {
       editorKey="s-1"
       running={false}
       onStop={vi.fn()}
-      onSend={async () => true}
+      onSend={onSend}
       onLeftBehind={onLeftBehind}
     />,
   );
@@ -1081,25 +1081,86 @@ test.each([
   expect(onLeftBehind).not.toHaveBeenCalled();
 });
 
+/** A message box whose image limits come when the test gives them. */
+function awaitingLimits(onLeftBehind = vi.fn()) {
+  const reads: PromiseWithResolvers<Awaited<ReturnType<LimitsRead>>>[] = [];
+  const upload = vi.fn(async () => uploaded(1));
+  const capabilities: LimitsRead = () => {
+    const read = Promise.withResolvers<Awaited<ReturnType<LimitsRead>>>();
+    reads.push(read);
+    return read.promise;
+  };
+  const onSend = vi.fn(async () => true);
+  const view = leaving(
+    { upload, read: vi.fn(async () => new Blob()), capabilities, documentText: vi.fn() },
+    onLeftBehind,
+    onSend,
+  );
+  const add = () =>
+    act(async () => {
+      const input = window.document.querySelector("input[type=file]") as HTMLInputElement;
+      fireEvent.change(input, { target: { files: [file(1)] } });
+      await flush();
+    });
+  /** The newest read of the limits ends. Without a number it fails. */
+  const limits = (maxFileBytes?: number) =>
+    act(async () => {
+      const read = reads.at(-1);
+      if (maxFileBytes === undefined) read?.reject(new Error("offline"));
+      else read?.resolve({ maxAttachments: 10, maxFileBytes, maxTurnBytes: 99, maxDimension: 99 });
+      await flush();
+    });
+  return { view, upload, onSend, reads, add, limits };
+}
+type LimitsRead = NonNullable<AssetsApi["capabilities"]>;
+const CHECKING = "Checking the image limits…";
+
+test("an image that comes before the limits goes in once they are known", async () => {
+  const { upload, onSend, add, limits } = awaitingLimits();
+  await add();
+  expect(upload).not.toHaveBeenCalled();
+  expect(screen.getByText(CHECKING)).toBeTruthy();
+  const send = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Send" })));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Look" } });
+  await send();
+  expect(onSend).not.toHaveBeenCalled(); // it would go out without its image
+  await limits(99);
+  expect(upload).toHaveBeenCalledOnce();
+  expect(screen.queryByText(CHECKING)).toBeNull();
+  await send();
+  expect(onSend).toHaveBeenCalledOnce();
+});
+
+test("an image that comes before the limits has to keep to them", async () => {
+  const { upload, add, limits } = awaitingLimits();
+  await add();
+  await limits(1);
+  expect(upload).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain('"file-1.png" is too large');
+});
+
 test("adding an image after the limits could not be read reads them again", async () => {
-  const capabilities = vi.fn(async () => {
-    throw new Error("offline");
-  });
-  const api = {
-    upload: vi.fn(),
-    read: vi.fn(async () => new Blob()),
-    capabilities,
-    documentText: vi.fn(),
-  } as unknown as AssetsApi;
-  leaving(api, vi.fn());
-  await act(flush);
-  const input = window.document.querySelector("input[type=file]") as HTMLInputElement;
-  await act(async () => {
-    fireEvent.change(input, { target: { files: [file(1)] } });
-    await flush();
-  });
-  expect(capabilities).toHaveBeenCalledTimes(2);
-  expect(screen.getByRole("alert").textContent).toContain("Checking the image limits");
+  const { upload, reads, add, limits } = awaitingLimits();
+  for (const again of [1, 2]) {
+    await limits();
+    expect(screen.getByText(/Add an image to try again/)).toBeTruthy();
+    expect(screen.queryByText(CHECKING)).toBeNull();
+    expect(reads).toHaveLength(again);
+    await add();
+    expect(reads).toHaveLength(again + 1);
+  }
+  await limits(99);
+  expect(upload).toHaveBeenCalledOnce(); // the first one was dropped, and the box said so
+});
+
+test("closing the box names an image that still waits for the limits", async () => {
+  const onLeftBehind = vi.fn();
+  const { view, add } = awaitingLimits(onLeftBehind);
+  await add();
+  view.unmount();
+  expect(onLeftBehind).toHaveBeenCalledExactlyOnceWith(
+    "“file-1.png” was not attached: the message box closed before it was ready. Add it again.",
+  );
 });
 
 test("a box for text alone says nothing of image limits while the draft holds an image", async () => {

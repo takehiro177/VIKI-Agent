@@ -68,17 +68,13 @@ function mergeRefs(primary: readonly Attachment[], extra: readonly Attachment[])
 }
 
 type SortReason =
-  | FileRefusal
-  | "capabilities_pending"
-  | "document_failed"
-  | "not_utf8"
-  | "text_only"
-  | "text_limit"
-  | "image_failed";
+  FileRefusal | "document_failed" | "not_utf8" | "text_only" | "text_limit" | "image_failed";
+
+const CHECKING_LIMITS = "Checking the image limits…";
 
 interface FileRefusalItem {
   id: number;
-  name: string | null;
+  name: string;
   reason: SortReason;
   documentCode?: string | undefined;
   attached?: boolean;
@@ -90,14 +86,19 @@ interface DocumentOfferItem {
   path: string;
 }
 
+interface EarlyImages {
+  files: readonly File[];
+  source: AttachmentSource;
+}
+
 /** One line of copy per file-sort refusal, so a refused file's name and its reason always travel
- * together. `name` is `null` only for `capabilities_pending`, whose copy names no file. `{n}` is
- * the effective per-image or per-turn MiB limit, or the effective attachment count. */
+ * together. `{n}` is the effective per-image or per-turn MiB limit, or the effective attachment
+ * count. */
 function refusalMessage(
   item: FileRefusalItem,
   cap: { maxFileBytes: number; maxAttachments: number; maxTurnBytes: number },
 ): string {
-  const name = item.name ?? "";
+  const { name } = item;
   if (item.attached) {
     if (
       item.reason === "text_too_large" ||
@@ -113,8 +114,6 @@ function refusalMessage(
   switch (item.reason) {
     case "invalid_name":
       return "Rename the file to remove line breaks or other control characters.";
-    case "capabilities_pending":
-      return "Checking the image limits. Wait a moment, then add the image again.";
     case "document_failed":
       if (item.documentCode === "overloaded" || item.documentCode === "intake_timeout")
         return `Couldn't read "${name}" right now. Wait a moment and try again.`;
@@ -191,6 +190,8 @@ function MediaComposerWithApi({
   const delivered = useRef(new Set(persisted.map((item) => item.asset_id)));
   const [refusals, setRefusals] = useState<readonly FileRefusalItem[]>([]);
   const [documentOffers, setDocumentOffers] = useState<readonly DocumentOfferItem[]>([]);
+  // Images that came before the limits did, which are read anew for each agent.
+  const [early, setEarly] = useState<readonly EarlyImages[]>([]);
   const editorRef = useRef(props);
   editorRef.current = props;
   const documentDestination = useRef(props.editorKey);
@@ -207,6 +208,7 @@ function MediaComposerWithApi({
     documentGeneration.current += 1;
     setDocumentOffers([]);
     setInserting(new Set());
+    setEarly([]);
   }
   useEffect(
     () => () => {
@@ -376,6 +378,7 @@ function MediaComposerWithApi({
     ...picker.attachments
       .filter((item) => item.status === "queued" || item.status === "uploading")
       .map((item) => item.name),
+    ...early.flatMap(({ files }) => files.map((file) => file.name)),
     ...documentOffers.map((offer) => offer.file.name),
   ];
   const pending = picker.attachments.some((item) => item.status !== "ready");
@@ -438,8 +441,11 @@ function MediaComposerWithApi({
       if (sorted.images.length && textOnly) {
         for (const file of sorted.images) fallback(file, "text_only");
       } else if (sorted.images.length && capabilitiesPending) {
-        addRefusals([{ name: null, reason: "capabilities_pending" }]);
-        if (capabilityFailed) setCapabilityRead((read) => read + 1);
+        setEarly((current) => [...current, { files: sorted.images, source }]);
+        if (capabilityFailed) {
+          setCapabilityFailed(false);
+          setCapabilityRead((read) => read + 1);
+        }
       } else if (sorted.images.length) {
         lastPickerBatch.current = sorted.images;
         picker.addFiles(sorted.images, source);
@@ -462,11 +468,15 @@ function MediaComposerWithApi({
       effective,
       picker,
       fallback,
-      addRefusals,
       textOnly,
       api.documentText,
     ],
   );
+  useEffect(() => {
+    if (!early.length || (capabilitiesPending && !capabilityFailed)) return;
+    setEarly([]);
+    if (!capabilityFailed) for (const { files, source } of early) handleFiles(files, source);
+  }, [early, capabilitiesPending, capabilityFailed, handleFiles]);
   const insertDocument = useCallback(
     async (offer: DocumentOfferItem) => {
       if (documentInsertions.current.has(offer)) return;
@@ -521,17 +531,19 @@ function MediaComposerWithApi({
     },
     [picker, props.onSend],
   );
-  const blockedReason = uploading
-    ? "Wait for the attachments to finish uploading."
-    : inserting.size > 0
-      ? "Reading document…"
-      : hasFailed
-        ? "Remove or retry the attachments that failed."
-        : picker.attachments.some((item) => item.status === "cancelled")
-          ? "Remove the attachments you cancelled."
-          : outsideLimits
-            ? "The attachments exceed the destination's limits."
-            : props.blockedReason;
+  const blockedReason = early.length
+    ? CHECKING_LIMITS
+    : uploading
+      ? "Wait for the attachments to finish uploading."
+      : inserting.size > 0
+        ? "Reading document…"
+        : hasFailed
+          ? "Remove or retry the attachments that failed."
+          : picker.attachments.some((item) => item.status === "cancelled")
+            ? "Remove the attachments you cancelled."
+            : outsideLimits
+              ? "The attachments exceed the destination's limits."
+              : props.blockedReason;
   return (
     <Composer
       {...props}
@@ -546,6 +558,7 @@ function MediaComposerWithApi({
       }
       attachmentStrip={
         <section aria-label={destinationLabel}>
+          {early.length ? <p role="status">{CHECKING_LIMITS}</p> : null}
           {capabilityFailed ? (
             <p role="status">Image attachments are unavailable. Add an image to try again.</p>
           ) : null}
@@ -606,7 +619,6 @@ function MediaComposerWithApi({
                   {refusalMessage(item, cap)}{" "}
                   {!item.attached &&
                     item.reason !== "invalid_name" &&
-                    item.reason !== "capabilities_pending" &&
                     item.reason !== "text_limit" &&
                     filePathHint()}{" "}
                   <button type="button" onClick={() => dismissRefusal(item.id)}>
@@ -630,6 +642,7 @@ function MediaComposerWithApi({
       hasAttachments={allItems.length > 0}
       submitDisabled={
         props.submitDisabled ||
+        early.length > 0 ||
         inserting.size > 0 ||
         pending ||
         outsideLimits ||

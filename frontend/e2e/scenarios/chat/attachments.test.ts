@@ -241,13 +241,8 @@ test("Codex receives the picture and its chat still shows it after reload", asyn
   const page = await openComposer();
   try {
     await page.getByRole("button", { name: "Agent: Claude Code" }).click();
-    const caps = page.waitForResponse(
-      (r) =>
-        r.url().endsWith("/attachment-capabilities") &&
-        r.request().headers()["x-viki-provider"] === "codex",
-    );
     await page.getByRole("menuitemradio", { name: "Codex", exact: true }).click();
-    await caps;
+    // At once: the picture waits for Codex's own limits.
     await page.locator("input.attachment-picker-input").setInputFiles({
       name: "dot.png",
       mimeType: "image/png",
