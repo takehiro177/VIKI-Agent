@@ -183,11 +183,11 @@ from viki_agent.conversations.artifacts import MAX_ARTIFACT_PATH_BYTES, MAX_ARTI
 from viki_agent.conversations.continuation import Gap, shown_prompt
 from viki_agent.drivers.claude.mapper import (
     _SUBAGENT_TOOLS,
-    HistoryMedia,
     Mapper,
     is_command_answer,
     reply_stopped,
 )
+from viki_agent.drivers.images import HistoryMedia
 from viki_agent.events import (
     Event,
     HandoverReturned,

@@ -44,7 +44,7 @@ Otherwise both agents work in the same folder. At most 3 work at once over all c
 
 ## Send, steer and stop
 
-Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. All chat agents accept text and reviewed vault excerpts. In a Claude Code or Copilot chat, you can also paste or drop an image onto the chat bar.
+Type a message and press `Enter`. Press `Shift`+`Enter` for a new line or `↑` in an empty box to recall your last message. You can also add a reviewed vault excerpt or paste a PNG, JPEG or WebP picture.
 
 In a Claude Code or Codex chat, start a message with `/` to list skills, even in a new chat. Type part of a name and press `Enter` to insert the highlighted skill in your draft. Claude Code, Codex and local LLM chats all insert `/<name>`. Once Claude Code or Copilot starts, the menu shows the commands it reports.
 
@@ -56,7 +56,9 @@ Open the search button in the chat header and expand **Send history** to check d
 
 ## Add files
 
-Choose the plus button, drop a file or paste it. Select **Insert into message** to add the text of a Markdown or plain text file. For a DOCX, PPTX or text PDF up to 10 MiB, VIKI extracts a text excerpt locally. Check the words and reading order before sending. Images, layout, scanned pages and some PDF fonts cannot be recovered. For an older DOC or PPT, export to DOCX, PPTX or plain text first. The agent receives only the text you send.
+Choose the plus button, drop a file or paste it. In the desktop app, a spreadsheet, source file or archive adds its path to your draft. For a document, choose **Attach file** to add its path. The agent works on the original file with the chat's existing permissions.
+
+Select **Insert into message** to add the text of a Markdown or plain text file. For a DOCX, PPTX or text PDF up to 10 MiB, VIKI extracts a text excerpt locally. Check the words and reading order before sending. Images, layout, scanned pages and some PDF fonts cannot be recovered. To insert text from an older DOC or PPT, export to DOCX, PPTX or plain text first. If VIKI cannot read the text, the desktop app adds the path when available.
 
 ## Review changes and check usage
 

@@ -65,7 +65,9 @@ describe("sortFiles", () => {
     const result = sortFiles([image("a.png"), pdf, image("b.png")]);
     expect(result.images.map((f) => f.name)).toEqual(["a.png", "b.png"]);
     expect(result.documents).toHaveLength(0);
-    expect(result.refused).toEqual([{ name: "doc.pdf", reason: "unsupported_type" }]);
+    expect(result.refused).toMatchObject([
+      { file: { name: "doc.pdf" }, reason: "unsupported_type" },
+    ]);
   });
 
   test("routes a .md/.txt/.markdown file to documents by extension, case-insensitive, whatever its MIME type", () => {
@@ -91,12 +93,14 @@ describe("sortFiles", () => {
     const allowed = text("notes.txt", MAX_TEXT_INSERT_BYTES);
     const result = sortFiles([big, allowed]);
     expect(result.documents).toEqual([allowed]);
-    expect(result.refused).toEqual([{ name: "big.md", reason: "text_too_large" }]);
+    expect(result.refused).toMatchObject([{ file: { name: "big.md" }, reason: "text_too_large" }]);
   });
 
   test("checks per-file size before the running count: an oversize file at the count cap is refused for its size, not the count", () => {
     const result = sortFiles([image("huge.png", MAX_FILE_BYTES + 1)], 0, MAX_ATTACHMENTS);
-    expect(result.refused).toEqual([{ name: "huge.png", reason: "file_too_large" }]);
+    expect(result.refused).toMatchObject([
+      { file: { name: "huge.png" }, reason: "file_too_large" },
+    ]);
   });
 
   test("a count overflow refuses only the extra image, by name, in order", () => {
@@ -106,19 +110,19 @@ describe("sortFiles", () => {
       MAX_ATTACHMENTS - 2,
     );
     expect(result.images.map((f) => f.name)).toEqual(["a.png", "b.png"]);
-    expect(result.refused).toEqual([{ name: "c.png", reason: "attachment_count" }]);
+    expect(result.refused).toMatchObject([{ file: { name: "c.png" }, reason: "attachment_count" }]);
   });
 
   test("a turn-bytes overflow refuses only the image that pushes past the cap", () => {
     const result = sortFiles([image("a.png", 10), image("b.png", 10)], MAX_TURN_BYTES - 15, 0);
     expect(result.images.map((f) => f.name)).toEqual(["a.png"]);
-    expect(result.refused).toEqual([{ name: "b.png", reason: "turn_too_large" }]);
+    expect(result.refused).toMatchObject([{ file: { name: "b.png" }, reason: "turn_too_large" }]);
   });
 
   test("applies caller limits (a capability's 5 MiB per image) to the size check", () => {
     const result = sortFiles([image("a.png", 6 * 1024 * 1024)], 0, 0, {
       maxFileBytes: 5 * 1024 * 1024,
     });
-    expect(result.refused).toEqual([{ name: "a.png", reason: "file_too_large" }]);
+    expect(result.refused).toMatchObject([{ file: { name: "a.png" }, reason: "file_too_large" }]);
   });
 });

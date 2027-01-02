@@ -47,6 +47,7 @@ test("build pins the app id, output layout and bundled files", () => {
   assert.deepEqual(pkg.build.files, [
     "main.mjs",
     "window.mjs",
+    "preload.cjs",
     "policy.mjs",
     "server.mjs",
     "updates.mjs",
