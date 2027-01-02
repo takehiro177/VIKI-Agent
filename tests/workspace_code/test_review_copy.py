@@ -550,6 +550,8 @@ def test_a_file_swapped_between_the_look_and_the_read_is_not_taken(
             path.write_bytes(text.encode())
             os.utime(path, ns=(1_700_000_000 * 10**9, 1_700_000_000 * 10**9))
             continue
+        if os.utime not in os.supports_follow_symlinks:
+            pytest.skip("this system cannot set a link's own time")
         try:
             path.symlink_to(text)
         except OSError:

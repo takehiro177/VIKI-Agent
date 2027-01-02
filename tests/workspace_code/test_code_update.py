@@ -644,11 +644,16 @@ async def test_a_merge_stopped_with_no_conflict_is_update_stopped(
     else:
         _hook(rig, "pre-merge-commit", "exit 1")
 
-    assert await _refused(_update(rig, worktree_id, path)) == "update_stopped"
+    refused = await _refused(_update(rig, worktree_id, path))
 
-    assert _head(path) == mine and operation(rig.git, path) == "merge"
+    assert _head(path) == mine
+    # Newer Git sees the index lock before it starts the merge, so nothing is left to abort.
+    started = operation(rig.git, path) == "merge"
+    assert started or stop == "index_lock"
+    assert refused == ("update_stopped" if started else "update_refused")
     lock.unlink(missing_ok=True)
-    assert await _abort(rig, worktree_id, path, head=mine) == mine
+    if started:
+        assert await _abort(rig, worktree_id, path, head=mine) == mine
     assert operation(rig.git, path) is None
 
 

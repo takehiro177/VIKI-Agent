@@ -43,10 +43,11 @@ jobs:
         shell: pwsh
         run: |
           # A short temp folder, as the tests expect (no 8.3 names), and an identity for git.
-          New-Item -ItemType Directory -Force C:\t | Out-Null
-          $env:TEMP = 'C:\t'; $env:TMP = 'C:\t'
+          $short = Join-Path (Split-Path -Qualifier $env:GITHUB_WORKSPACE) '\t'
+          New-Item -ItemType Directory -Force $short | Out-Null
+          $env:TEMP = $short; $env:TMP = $short
           git config --global user.name trial
-          git config --global user.email trial@example.invalid
+          git config --global user.email trial
           uv run --no-sync python .github/trial/shard.py ${{ matrix.shard }} 8 | Set-Content -Encoding ascii shard.txt
           Write-Output "files in this shard: $((Get-Content shard.txt).Count)"
           uv run --no-sync pytest -q -n auto --dist load --junitxml=pytest-${{ matrix.shard }}.xml "@shard.txt"
