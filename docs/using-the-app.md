@@ -981,7 +981,7 @@ Bots page opens from **Manage Bots** under the section's **Add or manage Bots** 
 ### Tabs and panes
 
 With chats open in tabs, the tabs sit in the conversation header, and the selected tab is the
-chat's title.
+chat's title. When the tabs don't all fit, turn the mouse wheel over them to scroll them sideways.
 
 A chat's tab shows a state mark after its title while the chat needs you, is working, has failed,
 or finished since you last opened it: the same mark as in [the live list](#the-live-list). The tab of a

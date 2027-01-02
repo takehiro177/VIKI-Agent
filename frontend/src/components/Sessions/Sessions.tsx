@@ -475,6 +475,23 @@ export function SessionTabs({
       observer?.disconnect();
     };
   }, [shownId, shownIndex, tabCount]);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  // A plain wheel turns only up and down, which a sideways strip ignores, and a crowded header
+  // strip's bar is thin. Attached by hand: React's `onWheel` is passive and cannot cancel.
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const turn = (event: WheelEvent) => {
+      // Ctrl+wheel zooms, and Shift+wheel or a side swipe already scrolls sideways.
+      if (event.ctrlKey || event.shiftKey) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      event.preventDefault();
+      strip.scrollLeft += event.deltaY / rootScale();
+    };
+    strip.addEventListener("wheel", turn, { passive: false });
+    return () => strip.removeEventListener("wheel", turn);
+  }, []);
   const dropOn = (event: DragEvent<HTMLElement>, beforeId: string | null) => {
     const id = event.dataTransfer.getData(TAB_DRAG_TYPE);
     if (!onMove || !id) return;
@@ -496,6 +513,7 @@ export function SessionTabs({
   };
   const strip = (
     <div
+      ref={stripRef}
       className="session-tabs"
       role="tablist"
       aria-label={paneLabel ? `${paneLabel} tabs` : "Sessions"}
