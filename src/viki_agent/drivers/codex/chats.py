@@ -52,6 +52,7 @@ def open_codex(
             effort=start.effort,
             thread_id=start.thread_id,
             save_thread=start.save_thread,
+            read_image=start.read_image,
             emit=start.emit,
             mode=start.mode,
             worker=start.worker,

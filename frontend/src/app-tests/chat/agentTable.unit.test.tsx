@@ -79,7 +79,8 @@ function mount(existing: boolean) {
 
 const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
 
-test("a Codex image draft cannot send until Remove images clears the attachment", async () => {
+test("a text-only agent cannot send until Remove images clears the attachment", async () => {
+  Object.assign(CHAT_CAPABILITIES.codex, { images: false });
   const { durable } = mount(true);
   fireEvent.click(await screen.findByText("Image draft", { selector: "span" }));
   expect(await screen.findByText(imageNote)).toBeTruthy();
@@ -121,8 +122,7 @@ test("Reopen chat after model review opens Codex again without sending", async (
   viki.client.close();
 });
 
-test("an agent with images sends the draft with its image and no refusal", async () => {
-  Object.assign(CHAT_CAPABILITIES.codex, { images: true });
+test("Codex sends the draft with its image and no refusal", async () => {
   const { durable } = mount(true);
   fireEvent.click(await screen.findByText("Image draft", { selector: "span" }));
   await screen.findByDisplayValue("Check this");

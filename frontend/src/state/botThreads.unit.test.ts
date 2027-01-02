@@ -1481,8 +1481,7 @@ describe("shared Bot threads", () => {
     });
   });
 
-  it("sends an image to a Codex Bot when its agent accepts images", async () => {
-    Object.assign(CHAT_CAPABILITIES.codex, { images: true });
+  it("sends an image to a Codex Bot", async () => {
     const f = setup();
     f.agentOf.mockReturnValue("codex");
     mockCodexBot(f.launch, id(1));
@@ -1508,8 +1507,9 @@ describe("shared Bot threads", () => {
   });
 
   it.each([true, false])(
-    "keeps the draft and images when the first Bot uses Codex (known: %s)",
+    "keeps the draft and images when the first Bot cannot take pictures (known: %s)",
     async (known) => {
+      Object.assign(CHAT_CAPABILITIES.codex, { images: false });
       const f = setup();
       f.agentOf.mockImplementation((botId) => (known && botId === id(1) ? "codex" : "claude"));
       const attachments = [attachment(1)];

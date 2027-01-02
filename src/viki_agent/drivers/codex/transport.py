@@ -83,6 +83,16 @@ class CodexRPCError(Exception):
         self.notify_path = notify_path
 
 
+def encoded(frame: Object) -> bytes:
+    try:
+        data = json.dumps(frame, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except ValueError, TypeError, RecursionError:
+        raise CodexRPCError("protocol") from None
+    if len(data) > MAX_FRAME:
+        raise CodexRPCError("protocol")
+    return data
+
+
 def find_cli() -> Path | None:
     """Find a native binary or POSIX launcher, with no shell or provider file reads."""
     windows = sys.platform == "win32"
@@ -298,12 +308,7 @@ class CodexRPC:
             stdin = self._child.process.stdin if self._child is not None else None
             if not self.active or stdin is None or stdin.is_closing():
                 raise CodexRPCError("closed")
-            try:
-                data = json.dumps(frame, separators=(",", ":"), allow_nan=False).encode("utf-8")
-            except ValueError, TypeError, RecursionError:
-                raise CodexRPCError("protocol") from None
-            if len(data) > MAX_FRAME:
-                raise CodexRPCError("protocol")
+            data = encoded(frame)
             try:
                 stdin.write(data + b"\n")
                 await stdin.drain()

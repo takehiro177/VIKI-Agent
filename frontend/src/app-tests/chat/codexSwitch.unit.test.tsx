@@ -916,8 +916,7 @@ test.each([
     const servers = () => screen.queryByRole("button", { name: "MCP servers" });
     await screen.findByLabelText(context, {}, wait);
     const sourceChip = await screen.findByRole("button", { name: `Agent: ${source}` }, wait);
-    // A box that takes text alone asks for nobody's image limits.
-    expect(capabilities).toHaveBeenLastCalledWith("claude", expect.any(AbortSignal));
+    expect(capabilities).toHaveBeenLastCalledWith(provider, expect.any(AbortSignal));
     capabilities.mockClear();
     expect(servers()).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));

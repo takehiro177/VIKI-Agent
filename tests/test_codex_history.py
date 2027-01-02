@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import shutil
@@ -20,7 +21,8 @@ from viki_agent.conversations.codex import CodexConversations, _parts
 from viki_agent.conversations.continuation import Exchange, Gap, exchanges
 from viki_agent.conversations.handovers import handed_back
 from viki_agent.drivers.codex import transport
-from viki_agent.events import Event, history_item
+from viki_agent.events import Event, UserMessage, history_item
+from viki_agent.turn_input import Attachment
 
 THREAD = "018d1234-7777-7999-8aaa-123456789012"
 MiB = 1 << 20
@@ -93,6 +95,42 @@ def _texts(page: HistoryPage) -> list[str]:
 
 def _steps(page: HistoryPage) -> int:
     return sum(e.TYPE == "tool.done" for e in page.events)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_pictures_load_from_local_assets_or_show_a_placeholder(
+    data: Path, legacy: bool
+) -> None:
+    if legacy:
+        (data / "synthetic-no-item-pages").touch()
+    image = Attachment(str(uuid.uuid4()), "image/png", 4, 1, 1, "dot.png")
+    user = _user("Look")
+    user["content"] += [
+        {"type": "image", "url": "data:image/png;base64,iVBORw=="},
+        {"type": "image", "url": "data:image/jpeg;base64,YWJj"},
+        {"type": "localImage", "path": "never-open-this"},
+    ]
+    _save(data, [user, _reply("Done")])
+
+    def find(digest: str, kind: str, size: int, name: str) -> Attachment | None:
+        if (digest, kind, size) == (hashlib.sha256(b"\x89PNG").hexdigest(), "image/png", 4):
+            return image
+        return None
+
+    service = CodexConversations(data, history_media=find)
+    page = await _page(service, str(uuid.uuid4()), None)
+    whole = await service.whole_history("chat", THREAD, lambda _: False, 30)
+    async with service._history:
+        pass
+    for read in (page, whole):
+        user_event = read.events[0]
+        assert isinstance(user_event, UserMessage) and user_event.text == "Look"
+        assert user_event.attachments == (image,)
+        assert len(user_event.unavailable_attachments) == 2
+        assert user_event.unavailable_attachments[0].reason == "not_in_local_assets"
+        shown = [history_item(event) for event in read.events]
+        assert "iVBORw" not in str(shown) and "never-open-this" not in str(shown)
+        assert exchanges(shown, "codex") == [Exchange("codex", "Look\n[3 pictures]", "Done")]
 
 
 async def test_a_turn_over_the_frame_limit_loads_with_every_message(data: Path) -> None:

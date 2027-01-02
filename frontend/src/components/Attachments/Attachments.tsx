@@ -14,6 +14,7 @@ import {
   type AttachmentLimits,
   type AttachmentSource,
   DOCUMENT_EXTENSIONS,
+  filePathHint,
   TEXT_INSERT_EXTENSIONS,
   type TurnAttachment,
   type UploadedAttachment,
@@ -120,7 +121,10 @@ const FAILURE_COPY = new Map<string, string>(
 const DEFAULT_FAILURE_COPY = "Upload failed.";
 
 function failureCopy(code: string | undefined): string {
-  return (code !== undefined ? FAILURE_COPY.get(code) : undefined) ?? DEFAULT_FAILURE_COPY;
+  const message = (code !== undefined ? FAILURE_COPY.get(code) : undefined) ?? DEFAULT_FAILURE_COPY;
+  return code === "decode_failed" || code === "too_large" || code === "empty"
+    ? `${message} ${filePathHint()}`
+    : message;
 }
 
 const RETRYABLE_FAILURE_CODES = new Set([
@@ -147,6 +151,7 @@ export interface AttachmentPickerProps {
   onFiles: (files: readonly File[], source?: AttachmentSource) => void;
   disabled?: boolean;
   documents?: boolean;
+  allFiles?: boolean;
   textOnly?: boolean;
 }
 
@@ -154,6 +159,7 @@ export function AttachmentPicker({
   onFiles,
   disabled = false,
   documents = false,
+  allFiles = false,
   textOnly = false,
 }: AttachmentPickerProps): ReactElement {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -173,11 +179,14 @@ export function AttachmentPicker({
   };
   const paste = (event: ClipboardEvent<HTMLElement>): void => {
     if (disabled) return;
-    const images = [...event.clipboardData.items]
-      .filter((item) => item.kind === "file" && ACCEPTED_MEDIA_TYPES.includes(item.type as never))
+    const pasted = [...event.clipboardData.items]
+      .filter(
+        (item) =>
+          item.kind === "file" && (allFiles || ACCEPTED_MEDIA_TYPES.includes(item.type as never)),
+      )
       .map((item) => item.getAsFile())
       .filter((file): file is File => file !== null);
-    if (images.length) onFiles(images, "paste");
+    if (pasted.length) onFiles(pasted, "paste");
   };
   return (
     <fieldset
@@ -195,11 +204,15 @@ export function AttachmentPicker({
         ref={inputRef}
         className="attachment-picker-input"
         type="file"
-        accept={[
-          ...(textOnly ? [] : ACCEPTED_MEDIA_TYPES),
-          ...TEXT_INSERT_EXTENSIONS,
-          ...(documents ? DOCUMENT_EXTENSIONS : []),
-        ].join(",")}
+        accept={
+          allFiles
+            ? undefined
+            : [
+                ...(textOnly ? [] : ACCEPTED_MEDIA_TYPES),
+                ...TEXT_INSERT_EXTENSIONS,
+                ...(documents ? DOCUMENT_EXTENSIONS : []),
+              ].join(",")
+        }
         multiple
         onChange={files}
         disabled={disabled}
@@ -208,7 +221,13 @@ export function AttachmentPicker({
       <button
         type="button"
         className="attachment-picker-button"
-        title={textOnly ? "Insert document text" : "Attach an image or insert document text"}
+        title={
+          allFiles
+            ? "Attach a file"
+            : textOnly
+              ? "Insert document text"
+              : "Attach an image or insert document text"
+        }
         onClick={() => inputRef.current?.click()}
         disabled={disabled}
         aria-label={labels.add}
@@ -237,6 +256,8 @@ export interface UseAttachmentPickerOptions {
   existingAttachments?: readonly { asset_id: string; byte_size: number }[];
   onChange?: (attachments: readonly TurnAttachment[]) => void;
   onReject?: (reason: string) => void;
+  /** A local chat may use the path when the image cannot be sent inline. */
+  onImageFallback?: (file: File, result: UploadedAttachment | string) => boolean;
 }
 
 export function useAttachmentPicker({
@@ -248,12 +269,15 @@ export function useAttachmentPicker({
   existingAttachments,
   onChange,
   onReject,
+  onImageFallback,
 }: UseAttachmentPickerOptions): AttachmentPickerState {
   const [attachments, setAttachments] = useState<readonly TurnAttachment[]>([]);
   const destinationRef = useRef(destinationId);
   const generation = useRef(0);
   const jobs = useRef(new Map<string, AbortController>());
   const attachmentsRef = useRef<readonly TurnAttachment[]>(attachments);
+  const pathRef = useRef(onImageFallback);
+  pathRef.current = onImageFallback;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   attachmentsRef.current = attachments;
@@ -310,6 +334,11 @@ export function useAttachmentPicker({
       const controller = new AbortController();
       jobs.current.set(item.localId, controller);
       patch(item.localId, { status: "uploading" });
+      const fallback = (result: UploadedAttachment | string) => {
+        if (!pathRef.current?.(item.file, result)) return false;
+        update(attachmentsRef.current.filter((row) => row.localId !== item.localId));
+        return true;
+      };
       try {
         const asset = await api.upload(item.file, {
           signal: controller.signal,
@@ -319,17 +348,18 @@ export function useAttachmentPicker({
           },
         });
         if (owner !== generation.current) return;
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && !fallback(asset))
           patch(item.localId, { status: "ready", progress: 100, asset, failure: null });
       } catch (cause) {
         if (owner !== generation.current) return;
-        if (!controller.signal.aborted)
-          patch(item.localId, { status: "error", progress: null, failure: failureFrom(cause) });
+        const failure = failureFrom(cause);
+        if (!controller.signal.aborted && !fallback(failure.code))
+          patch(item.localId, { status: "error", progress: null, failure });
       } finally {
         jobs.current.delete(item.localId);
       }
     }
-  }, [api, patch]);
+  }, [api, patch, update]);
   const runQueue = useCallback(() => {
     if (running.current) return;
     running.current = true;

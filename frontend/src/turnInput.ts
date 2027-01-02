@@ -174,8 +174,35 @@ function isTextInsertName(name: string): boolean {
   return TEXT_INSERT_EXTENSIONS.some((extension) => lower.endsWith(extension));
 }
 
+declare global {
+  interface Window {
+    vikiFilePath?: (file: File) => string;
+  }
+}
+
+/** What to do with a file that came without a path: a browser never tells one, and a picture
+ * from the clipboard has none. */
+export function filePathHint(): string {
+  return window.vikiFilePath
+    ? "Save it as a file, then attach that file."
+    : "Choose the file in the desktop app, or put it in the chat's folder and name it.";
+}
+
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
+/** Only a file supplied to the desktop page can have a path. Clipboard blobs often have none. */
+export function filePath(file: File): string {
+  const path = window.vikiFilePath?.(file) ?? "";
+  return /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path) && !CONTROL.test(path) ? path : "";
+}
+
 export type FileRefusal =
-  "unsupported_type" | "text_too_large" | "file_too_large" | "attachment_count" | "turn_too_large";
+  | "invalid_name"
+  | "unsupported_type"
+  | "text_too_large"
+  | "file_too_large"
+  | "attachment_count"
+  | "turn_too_large";
 
 /** Sorts a dropped, picked or pasted batch one file at a time, in order: an accepted image
  * type is checked against the per-file size, then the running count and turn bytes (each
@@ -188,21 +215,23 @@ export function sortFiles(
   existingCount = 0,
   limits: AttachmentLimits = {},
   extractDocuments = false,
-): { images: File[]; documents: File[]; refused: { name: string; reason: FileRefusal }[] } {
+): { images: File[]; documents: File[]; refused: { file: File; reason: FileRefusal }[] } {
   const cap = effectiveLimits(limits);
   const images: File[] = [];
   const documents: File[] = [];
-  const refused: { name: string; reason: FileRefusal }[] = [];
+  const refused: { file: File; reason: FileRefusal }[] = [];
   let count = existingCount;
   let bytes = existingBytes;
   for (const file of files) {
-    if (ACCEPTED_MEDIA_TYPES.includes(file.type as AcceptedMediaType)) {
+    if (CONTROL.test(file.name)) {
+      refused.push({ file, reason: "invalid_name" });
+    } else if (ACCEPTED_MEDIA_TYPES.includes(file.type as AcceptedMediaType)) {
       if (file.size > cap.maxFileBytes) {
-        refused.push({ name: file.name, reason: "file_too_large" });
+        refused.push({ file, reason: "file_too_large" });
       } else if (count + 1 > cap.maxAttachments) {
-        refused.push({ name: file.name, reason: "attachment_count" });
+        refused.push({ file, reason: "attachment_count" });
       } else if (bytes + file.size > cap.maxTurnBytes) {
-        refused.push({ name: file.name, reason: "turn_too_large" });
+        refused.push({ file, reason: "turn_too_large" });
       } else {
         images.push(file);
         count += 1;
@@ -217,9 +246,9 @@ export function sortFiles(
       documents.push(file);
     } else if (isTextInsertName(file.name)) {
       if (file.size <= MAX_TEXT_INSERT_BYTES) documents.push(file);
-      else refused.push({ name: file.name, reason: "text_too_large" });
+      else refused.push({ file, reason: "text_too_large" });
     } else {
-      refused.push({ name: file.name, reason: "unsupported_type" });
+      refused.push({ file, reason: "unsupported_type" });
     }
   }
   return { images, documents, refused };

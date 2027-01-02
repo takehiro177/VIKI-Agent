@@ -143,8 +143,8 @@ Magpie changed or remove accounts from other applications.
 
 Drafts and submitted turns use local sealed storage.
 
-- **Claude Code's image copy:** when an upload is sent, Claude Code also keeps its own image copy.
-  Clearing a draft or send history in VIKI Agent does not clear that copy.
+- **The agent's image copy:** Claude Code, Codex and Copilot also keep a sent picture in their own
+  history. Clearing a draft or send history in VIKI Agent does not clear that copy.
 - **Unused images:** VIKI Agent may delete an image once no draft or sent turn uses it, so save
   any attachment you need elsewhere before a reset.
 

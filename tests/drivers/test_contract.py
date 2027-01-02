@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, get_args, is_protocol
 
@@ -27,6 +28,7 @@ from tests.drivers.agents import (
     STEER,
     Agent,
     Chat,
+    CodexAgent,
     CodexBotAgent,
     Gap,
     Run,
@@ -47,6 +49,7 @@ from viki_agent.drivers.base import (
     StartError,
     SteerDriver,
     SteerRefused,
+    TurnInputDriver,
 )
 from viki_agent.drivers.roster import provider
 from viki_agent.events import (
@@ -68,7 +71,7 @@ from viki_agent.events import (
     TurnStarted,
 )
 from viki_agent.messaging.bot_taint import taint_source
-from viki_agent.turn_input import TurnInput
+from viki_agent.turn_input import Attachment, AttachmentUnavailable, TurnInput
 
 HANG_GUARD_S = 30  # ends a test that hangs; no test waits this long for real work
 OPTIONAL = {
@@ -272,6 +275,97 @@ async def test_a_chat_says_what_it_is_and_what_it_can_do(agent: Agent, start: st
         await run.send("Hello")
         await run.until(TurnDone)
         assert run.heard("model") == [models[-1]]
+
+
+PICTURE = Attachment("00000000-0000-4000-8000-000000000011", "image/png", 4, 1, 1, "dot.png")
+SECOND = replace(PICTURE, asset_id="00000000-0000-4000-8000-000000000012")
+PICTURE_AGENTS: list[type[Agent]] = [kind for kind in KINDS if TurnInputDriver in kind.offers]
+
+
+@only(PICTURE_AGENTS)
+async def test_a_picture_reaches_the_agent(agent: Agent) -> None:
+    async def read(image: Attachment) -> bytes:
+        assert image == PICTURE
+        return b"\x89PNG"
+
+    async with chatting(agent, Turn(), read_image=read) as run:
+        assert isinstance(run.driver, TurnInputDriver)
+        await run.driver.send_turn(TurnInput("Look", (PICTURE,)))
+        run.sent += 1
+        assert (await run.until(TurnDone)).status == "success"
+        assert any("iVBORw==" in str(frame) for frame in run.received)
+        if isinstance(agent, CodexAgent):
+            (frame,) = [f for f in run.received if f.get("method") == "turn/start"]
+            assert frame["params"]["input"] == [
+                {"type": "text", "text": "Look"},
+                {"type": "image", "url": "data:image/png;base64,iVBORw=="},
+            ]
+
+
+@only(PICTURE_AGENTS)
+async def test_a_missing_picture_sends_nothing_and_the_chat_goes_on(agent: Agent) -> None:
+    seen = []
+
+    async def read(image: Attachment) -> bytes:
+        seen.append(image)
+        if image == SECOND:
+            raise OSError
+        return b"\x89PNG"
+
+    async with chatting(agent, Turn(), read_image=read) as run:
+        assert isinstance(run.driver, TurnInputDriver)
+        before = run.received.copy()
+        with pytest.raises(AttachmentUnavailable):
+            await run.driver.send_turn(TurnInput("/skill Look", (PICTURE, SECOND)))
+        await asyncio.sleep(0)  # the chat hears of it first
+        assert seen == [PICTURE, SECOND]
+        assert run.received == before and run.driver.alive and not run.driver.busy
+        if isinstance(agent, CodexAgent):
+            assert not agent.records
+        await run.send("Next")
+        assert (await run.until(TurnDone)).status == "success"
+
+
+@only([CodexAgent, CodexBotAgent])
+async def test_stop_during_a_picture_read_sends_nothing(agent: CodexAgent) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def read(image: Attachment) -> bytes:
+        started.set()
+        await release.wait()
+        return b"\x89PNG"
+
+    async with chatting(agent, Turn(), read_image=read) as run:
+        assert isinstance(run.driver, TurnInputDriver)
+        before = run.received.copy()
+        sending = asyncio.create_task(run.driver.send_turn(TurnInput("/skill Look", (PICTURE,))))
+        run.sent += 1
+        await started.wait()
+        await run.driver.interrupt()
+        release.set()
+        await sending
+        assert run.received == before and not agent.records
+        assert (await run.until(TurnDone)).status == "cancelled"
+        await run.send("Next")
+        assert (await run.until(TurnDone, 2)).status == "success"
+
+
+@only([CodexAgent])
+async def test_pictures_that_would_overflow_the_pipe_are_refused_before_binding(
+    agent: CodexAgent,
+) -> None:
+    async def read(image: Attachment) -> bytes:
+        return bytes(image.byte_size)
+
+    async with chatting(agent, read_image=read) as run:
+        assert isinstance(run.driver, TurnInputDriver)
+        before = run.received.copy()
+        huge = replace(PICTURE, byte_size=12 << 20)
+        with pytest.raises(SendError, match="too large") as failure:
+            await run.driver.send_turn(TurnInput("", (huge,)))
+        assert failure.value.unsent and run.received == before and not agent.records
+        limits = provider(agent.name).image_limits
+        assert limits and limits.max_turn_bytes <= 10 << 20
 
 
 async def test_a_prompt_gets_one_reply_and_one_end(agent: Agent) -> None:
@@ -516,6 +610,9 @@ async def test_a_message_to_a_working_agent_joins_its_turn_or_is_refused(
         await run.until(TextDelta)
         outcome = "started" if steer == "takes" else "dropped"
         ended = [SteerEnded(steer_id=STEER, outcome=outcome)]
+        if isinstance(agent, CodexAgent):
+            with pytest.raises(SteerRefused):
+                await run.driver.steer(TurnInput("Look", (PICTURE,)), STEER)
         try:
             await run.driver.steer(TurnInput("Check the dates too"), STEER)
         except SteerRefused:

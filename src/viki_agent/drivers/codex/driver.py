@@ -11,7 +11,7 @@ import shlex
 import stat
 import sys
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -26,6 +26,7 @@ from viki_agent.conversations.artifacts import (
 from viki_agent.conversations.chat_messages import message_done, message_start
 from viki_agent.conversations.handovers import handover_done, handover_start, returned, split
 from viki_agent.conversations.stream_state import MAX_TEXT_CHARS
+from viki_agent.drivers import images
 from viki_agent.drivers.account import model_option
 from viki_agent.drivers.app_tools import PREFIX, AppToolCall, AppTools
 from viki_agent.drivers.base import (
@@ -49,6 +50,7 @@ from viki_agent.drivers.codex.transport import (
     CodexRPCError,
     Object,
     Reply,
+    encoded,
     list_models,
     matches_folder,
     read_account,
@@ -81,7 +83,7 @@ from viki_agent.events import (
 )
 from viki_agent.messaging.bot_fence import GUARD_DEADLINE_S, MSG_FAILED
 from viki_agent.messaging.push_guard import MSG_GUARD_FAILED
-from viki_agent.turn_input import TurnInput
+from viki_agent.turn_input import Attachment, TurnInput
 
 log = logging.getLogger(__name__)
 
@@ -465,7 +467,26 @@ def _message_text(item: Object) -> str:
     )
 
 
-def _user_message(item: Object, turn: Object) -> UserMessage | HandoverReturned:
+def _image_sources(item: Object) -> Iterator[Object]:
+    # History is untrusted. Never follow a URL or open a native path.
+    contents = item.get("content")
+    if not isinstance(contents, list):
+        return
+    for part in contents:
+        if _object(part).get("type") not in ("image", "localImage"):
+            continue
+        url = _text(part.get("url"))
+        if part["type"] == "image" and url.startswith("data:"):
+            kind, separator, data = url[5:].partition(";base64,")
+            if separator:
+                yield {"type": "base64", "media_type": kind, "data": data}
+                continue
+        yield {}
+
+
+def _user_message(
+    item: Object, turn: Object, history_media: images.HistoryMedia | None
+) -> UserMessage | HandoverReturned:
     at = ""
     started_ms = _count(item.get("startedAtMs"))
     seconds = started_ms / 1000 if started_ms else _count(turn.get("startedAt"))
@@ -475,10 +496,13 @@ def _user_message(item: Object, turn: Object) -> UserMessage | HandoverReturned:
     text = _message_text(item)
     if back := returned(text):
         return replace(back, at=at)
-    return UserMessage(text=text, at=at)
+    attachments, missing = images.history_images(_image_sources(item), history_media)
+    return UserMessage(text=text, at=at, attachments=attachments, unavailable_attachments=missing)
 
 
-def history_events(turns: list[Any]) -> list[Event]:
+def history_events(
+    turns: list[Any], history_media: images.HistoryMedia | None = None
+) -> list[Event]:
     """Project a chronological page of native turns; no provider files are opened here."""
     events: list[Event] = []
     for value in turns:
@@ -490,7 +514,7 @@ def history_events(turns: list[Any]) -> list[Event]:
         for raw_item in items:
             item = _object(raw_item)
             if item.get("type") == "userMessage":
-                events.append(_user_message(item, turn))
+                events.append(_user_message(item, turn, history_media))
                 continue
             block_id = _identifier(item.get("id"))
             done = _finished_item(item, block_id) if block_id else None
@@ -570,6 +594,7 @@ class CodexDriver:
         model: str | None,
         thread_id: str | None,
         save_thread: Callable[[str], bool | None],
+        read_image: images.ReadImage | None = None,
         emit: Callable[[Event], None],
         mode: str = DEFAULT_CODEX_MODE,
         effort: str | None = None,
@@ -588,6 +613,7 @@ class CodexDriver:
         self._saved = thread_id is not None
         self._thread_id = thread_id
         self._save_thread = save_thread
+        self._read_image = read_image
         self._emit = emit
         self._check_roots = check_roots
         self._excluded: tuple[Path, ...] = ()
@@ -983,6 +1009,14 @@ class CodexDriver:
         return text[:end].replace("/", "$") + text[end:]
 
     async def send(self, text: str, /, *, resolve_skills: bool = True) -> None:
+        await self._send(text, (), resolve_skills=resolve_skills)
+
+    async def send_turn(self, turn: TurnInput, /) -> None:
+        await self._send(turn.text, turn.attachments)
+
+    async def _send(
+        self, text: str, attachments: tuple[Attachment, ...], *, resolve_skills: bool = True
+    ) -> None:
         if not self.alive or self._thread_id is None or self._closing:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         # On resume the saved ID exists before Codex confirms the policy and MCP inventory.
@@ -991,6 +1025,19 @@ class CodexDriver:
             raise SendError("bad_request", f"This Codex {role} is not ready.", unsent=True)
         if self.busy:
             raise SendError("bad_request", "Codex is still working on a turn.", unsent=True)
+        content = [{"type": "text", "text": text}] if text else []
+        params: Object = {
+            "threadId": self._thread_id,
+            "cwd": str(self._cwd),
+            "input": content,
+            "approvalPolicy": self._approval_policy,
+            "approvalsReviewer": self._reviewer,
+            "sandboxPolicy": self._permissions(),
+        }
+        if self._model:
+            params["model"] = self._model
+        if effort := self.effort:
+            params["effort"] = effort
         # The chat already shows Stop. Keep this turn interruptible during the
         # folder and skill checks, but invisible to notifications for an earlier turn.
         turn = self._preparing = _Turn()
@@ -998,9 +1045,21 @@ class CodexDriver:
         # name is overwritten.
         title = "" if self._saved else split(text)[2]
         try:
+            for kind, data in await images.encoded(attachments, self._read_image):
+                content.append({"type": "image", "url": f"data:{kind};base64,{data}"})
+            # Reserve a full request id. Skill resolution replaces "/" with "$", byte for byte.
+            frame = {"id": 2**63 - 1, "method": "turn/start", "params": params}
+            try:
+                await asyncio.to_thread(encoded, frame)
+            except CodexRPCError:
+                raise SendError(
+                    "bad_request",
+                    "This message is too large for Codex. Send less text or fewer pictures.",
+                    unsent=True,
+                ) from None
             await self._check_access()
-            if resolve_skills:
-                text = await self._turn_text(turn, text)
+            if resolve_skills and text:
+                content[0]["text"] = await self._turn_text(turn, text)
             if not self._saved:
                 await self._bind_thread(turn, self._thread_id)
         except SendError as exc:
@@ -1018,18 +1077,6 @@ class CodexDriver:
         if not self.alive or self._closing:
             raise SendError("provider_disconnected", "Codex is disconnected.", unsent=True)
         self._turn = turn
-        params: Object = {
-            "threadId": self._thread_id,
-            "cwd": str(self._cwd),
-            "input": [{"type": "text", "text": text}],
-            "approvalPolicy": self._approval_policy,
-            "approvalsReviewer": self._reviewer,
-            "sandboxPolicy": self._permissions(),
-        }
-        if self._model:
-            params["model"] = self._model
-        if effort := self.effort:
-            params["effort"] = effort
         try:
             result = await self._rpc.call("turn/start", params)
             turn_id = _identifier(_object(result.get("turn")).get("id"))

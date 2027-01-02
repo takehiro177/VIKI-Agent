@@ -1276,6 +1276,7 @@ def create_app(
                     projects=lambda: project_service,
                     workers=lambda: worker_chats,
                     profiles=lambda: profile_launch,
+                    history_media=assets.find_by_digest,
                 )
                 adapter = provider_chats(agent, services)
                 if adapter is not None:
