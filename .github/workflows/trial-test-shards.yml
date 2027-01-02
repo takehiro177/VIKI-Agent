@@ -1,0 +1,58 @@
+# Trial only: times the Python tests split across Windows runners. Not a merge gate.
+name: trial test shards
+on:
+  push:
+    branches: [trial/ci-shard-20270102]
+permissions:
+  contents: read
+jobs:
+  pytest:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.15.0
+      - name: Install uv 0.11.11, checked against its release's SHA-256
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'uv.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'uv'
+          Invoke-WebRequest -OutFile $zip -Uri 'https://github.com/astral-sh/uv/releases/download/0.11.11/uv-x86_64-pc-windows-msvc.zip'
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne '2f75a0db2c3530b6b3c24434dc38137f61ff1f4e5f2d7b4ddc5bcd142cf58b65') { throw 'uv checksum mismatch' }
+          Expand-Archive -Path $zip -DestinationPath $dir
+          $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - run: uv python install 3.14.7 --python-downloads-json-url scripts/release-python.json
+      - run: uv sync --locked
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - run: npm --prefix desktop ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: pytest, one shard
+        shell: pwsh
+        run: |
+          # A short temp folder, as the tests expect (no 8.3 names), and an identity for git.
+          New-Item -ItemType Directory -Force C:\t | Out-Null
+          $env:TEMP = 'C:\t'; $env:TMP = 'C:\t'
+          git config --global user.name trial
+          git config --global user.email trial@example.invalid
+          uv run --no-sync python .github/trial/shard.py ${{ matrix.shard }} 8 | Set-Content -Encoding ascii shard.txt
+          Write-Output "files in this shard: $((Get-Content shard.txt).Count)"
+          uv run --no-sync pytest -q -n auto --dist load --junitxml=pytest-${{ matrix.shard }}.xml "@shard.txt"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pytest-${{ matrix.shard }}
+          path: pytest-${{ matrix.shard }}.xml
+          retention-days: 3
