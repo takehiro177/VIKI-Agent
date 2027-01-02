@@ -118,6 +118,7 @@ packagedTest(
       "node_modules",
       "package.json",
       "policy.mjs",
+      "preload.cjs",
       "server.mjs",
       "updates.mjs",
       "window.mjs",

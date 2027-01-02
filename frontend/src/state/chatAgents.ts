@@ -135,7 +135,7 @@ export const CHAT_CAPABILITIES = {
       effort: "chat.codex_effort",
       unchecked: null,
     },
-    images: false,
+    images: true,
     transcriptSearch: false,
     connectedModels: false,
     fork: false,

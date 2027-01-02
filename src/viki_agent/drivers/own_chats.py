@@ -34,7 +34,7 @@ from viki_agent.drivers.base import (
     StartError,
 )
 from viki_agent.drivers.claude.control import Launch
-from viki_agent.drivers.images import ReadImage
+from viki_agent.drivers.images import HistoryMedia, ReadImage
 from viki_agent.drivers.provider import Provider
 from viki_agent.events import Event, ModelOption, SessionRow, SessionsResult
 from viki_agent.llm.connections import PREFIX
@@ -131,6 +131,7 @@ class OwnServices:
     projects: Callable[[], ProjectService | None]
     workers: Callable[[], WorkerChats | None]
     profiles: Callable[[], ProfileLaunchService | None]
+    history_media: HistoryMedia | None = None
 
 
 class OpenOptions(TypedDict):

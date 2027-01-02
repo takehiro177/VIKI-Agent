@@ -9,7 +9,7 @@ Your starting point. **New session** opens a chat, and **Search sessions** finds
 Select **New session**, or press `Alt`+`N`. Choose **Claude Code**, **Codex** or **GitHub Copilot** beside the message box. To sign in, open **Settings** › **Providers**. The terminal button beside **New session** opens a terminal in a new tab. Pick **Shell** or an installed agent.
 
 ## The message box
-Type and press `Enter` to send. Use `Shift`+`Enter` for a new line and `↑` in an empty box to recall your last message. Start with `/` to choose a skill. In a Claude Code or Copilot chat, you can also paste an image onto the message box. Select **Stop** or press `Esc` to interrupt a reply. Drag the line just above the box to make it taller. Double-click that line or press Enter on it to reset its height.
+Type and press `Enter` to send. Use `Shift`+`Enter` for a new line and `↑` in an empty box to recall your last message. Start with `/` to choose a skill. In Claude Code, Codex or GitHub Copilot, paste an image or drop a file on the message box. Select **Stop** or press `Esc` to interrupt a reply. Drag the line just above the box to make it taller. Double-click that line or press Enter on it to reset its height.
 
 ## The conversation
 VIKI's replies appear here, with tool steps folded into groups you can expand. A request that needs you shows a card with **Allow once** and **Deny**. Under a finished reply, chips show what VIKI read. Open chats are tabs in the conversation header. With four or more, **All** at the end of the strip lists every tab. In a wide window, drag a tab to a pane's edge to see up to four chats side by side.

@@ -55,6 +55,7 @@ from viki_agent.drivers.codex import driver as codex_driver
 from viki_agent.drivers.codex import transport as codex_transport
 from viki_agent.drivers.codex.driver import CodexDriver
 from viki_agent.drivers.copilot.dialect import COPILOT_AGENT, CopilotDialect
+from viki_agent.drivers.images import ReadImage
 from viki_agent.drivers.kit import rpc
 from viki_agent.drivers.kit.chat_log import ChatLogs
 from viki_agent.drivers.kit.check import CheckResult, VersionChecks
@@ -152,6 +153,7 @@ class Chat:
     stays: bool = False
     change_model: bool = False
     tools: AppTools | None = None
+    read_image: ReadImage | None = None
     check_roots: Callable[[], Awaitable[tuple[Path, ...]]] | None = None
 
 
@@ -330,6 +332,7 @@ class ClaudeAgent(Agent):
                 env={},
                 cli_version="2.1.358",
                 spawner=run.spawn,
+                resolve_attachment=chat.read_image,
                 grace_s=SOON_S,
                 poll_s=SOON_S,
                 app_tools=chat.tools,
@@ -506,7 +509,14 @@ class CodexAgent(ThreadAgent):
     name = "codex"
     mode = "ask"
     offers = frozenset(
-        {InventoryDriver, PermissionDetailsDriver, SkillsDriver, SteerDriver, TurnChoiceDriver}
+        {
+            InventoryDriver,
+            PermissionDetailsDriver,
+            SkillsDriver,
+            SteerDriver,
+            TurnChoiceDriver,
+            TurnInputDriver,
+        }
     )
     gaps = {
         "copy": "the app copies only Claude Code chats",
@@ -582,6 +592,7 @@ class CodexAgent(ThreadAgent):
             mode=self.mode,
             app_tools=chat.tools,
             check_roots=chat.check_roots,
+            read_image=chat.read_image,
             **self.as_bot(folder),
         )
         return run
@@ -886,7 +897,7 @@ class CopilotAgent(ThreadAgent):
             additional_roots=(),
             check_roots=chat.check_roots or _folders,
             save_thread=self.save,
-            read_image=None,
+            read_image=chat.read_image,
             emit=run.emit,
         )
         run.driver = AcpDriver(

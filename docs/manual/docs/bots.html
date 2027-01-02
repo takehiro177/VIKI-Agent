@@ -334,8 +334,8 @@ Choosing a saved connection sends Bot chat data to its provider. Routines use a 
 threads</strong>. <strong>Open conversation</strong> alone reopens the existing chat with its original agent.</li>
 </ol>
 <p>Each new chat in a shared Bot thread also uses that participant&#x27;s current choice. Existing
-chats keep their agent, model settings and profile revision. If the first recipient of a shared message
-uses Codex, remove images before sending. VIKI keeps the draft so you can retry.</p>
+chats keep their agent, model settings and profile revision. The first Bot receives any pictures
+you attach.</p>
 <p>Routines and automatic card runs, including checks and fixes, use Claude Code. A card
 notification or follow-up sent to a Bot chat uses that chat&#x27;s agent. Linking a task or
 shared thread to a Kanban card leaves its agent and permissions in place.</p>
@@ -620,8 +620,7 @@ after its current step.</p>
 Verifier to read this&quot;, until the Bot reads it. The Bot&#x27;s reply continues under your message.</li>
 <li><strong>Steer</strong> works in Codex and in Claude Code 2.1.281, 2.1.332 or 2.1.358. On other Claude Code versions
 the message goes back in the box with a note.</li>
-<li><strong>Text only:</strong> Steer takes text only. While files are in the box it is off, and the files go
-with your next message after the run.</li>
+<li><strong>Steer</strong> takes text only. Send pictures with your next message after the run.</li>
 <li><strong>Between Bots:</strong> Steer is off until the next Bot starts; nothing is queued.</li>
 </ul>
 <p><strong>Stop</strong> in the message box, or Esc, interrupts the current Bot; a
