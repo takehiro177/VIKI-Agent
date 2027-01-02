@@ -1415,8 +1415,8 @@ On **Projects**, select **Add project…** and choose a source.
   type a parent folder or select **Browse…** to pick one. Check the new path beside **Folder**,
   then select **Clone**. VIKI Agent remembers the parent folder after a successful clone.
 
-Closing the dialog leaves the clone running. Reopen **Add project…** to see progress or the last
-result. You can select **Cancel** until **Adding project** begins. If files remain after a failure
+Closing the dialog leaves the clone running. Reopen **Add project…** to see progress, or a result
+you haven't seen. A finished result leaves the dialog when you close it. You can select **Cancel** until **Adding project** begins. If files remain after a failure
 or cancellation, the dialog shows their location. If the project uses submodules or Git LFS,
 the result shows how to download those files.
 
