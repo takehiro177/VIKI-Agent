@@ -1005,7 +1005,9 @@ def _shard_files(part: int, whole: int, files: list[str], seconds: dict[str, flo
 
 
 def _shard_checks(part: int, whole: int) -> list[str]:
-    files = _shard_files(part, whole, _test_files(REPO), _read_json(SHARD_WEIGHTS) or {})
+    weights = (_read_json(SHARD_WEIGHTS) or {}).items()
+    seconds = {name: float(value) for name, value in weights if isinstance(value, int | float)}
+    files = _shard_files(part, whole, _test_files(REPO), seconds)
     if not files:  # pytest given no file would run them all
         return [f"no test file in shard {part}/{whole}"]
     listing = CHECK_DIR / SHARD_LIST.name
