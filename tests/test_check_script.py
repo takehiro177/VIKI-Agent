@@ -2087,6 +2087,7 @@ RIGHT_TO_SKIP = {
     "junctions are Windows only",
     "mode bits stop no Windows user, no root",
     "opens a real Terminal window: macOS CI only",
+    "this system cannot set a link's own time",
     "root bypasses the mode bits",
     # A run that someone has to ask for.
     "VIKI_VOICE_CUDA_DIR names no cuda folder",
@@ -2504,3 +2505,46 @@ def test_the_pytest_stages_own_exit_code_is_left_for_the_linux_check(
     assert (check.CHECK_DIR / "pytest-exit.txt").read_text("utf-8") == f"{code}\n"
     run_sh = (REPO / "scripts" / "linux" / "run.sh").read_text("utf-8")
     assert 'keep_report_file "$WORK/.check/pytest-exit.txt" pytest-exit.txt' in run_sh
+
+
+def test_the_shards_hold_every_test_file_once_and_share_the_time() -> None:
+    files = [f"tests/test_{i}.py" for i in range(7)]
+    seconds = {files[0]: 60.0, files[1]: 30.0, files[2]: 30.0, files[3]: 1.0}
+    parts = [check._shard_files(i, 2, files, seconds) for i in (1, 2)]
+    assert sorted(parts[0] + parts[1]) == files
+    assert files[0] in parts[0] and {files[1], files[2]} <= set(parts[1])
+
+
+def test_a_shard_is_one_pytest_stage_on_its_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["check.py", "--py", "--shard", "2/2"])
+    monkeypatch.setattr(check, "_test_files", Mock(return_value=["tests/a.py", "tests/b.py"]))
+    calls: list[list[str]] = []
+
+    def run(cmd: list[str], cwd: Path) -> bool:
+        calls.append(cmd)
+        return True
+
+    _fake_runs(monkeypatch, run)
+    assert check.main() == 0
+    assert [cmd[0] for cmd in calls] == ["pytest"]
+    assert calls[0][-1] == "@.check/pytest-shard.txt"
+    assert (check.CHECK_DIR / "pytest-shard.txt").read_text("utf-8") == "tests/b.py\n"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--shard", "1/2"],
+        ["--py", "--shard", "0/2"],
+        ["--py", "--shard", "3/2"],
+        ["--py", "--shard", "x"],
+        ["--py", "--fe", "--shard", "1/2"],
+        ["--py", "--since", "main", "--shard", "1/2"],
+    ],
+)
+def test_a_shard_that_cannot_be_run_as_asked_is_refused(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["check.py", *argv])
+    with pytest.raises(SystemExit):
+        check.main()
