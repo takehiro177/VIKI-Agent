@@ -1564,3 +1564,26 @@ describe("labels changed in another window", () => {
     expect(result.current.error).toBeNull();
   });
 });
+
+test("a plain wheel over a crowded strip scrolls it sideways", () => {
+  render(
+    <SessionTabs sessions={[session]} selectedId={null} onSelect={vi.fn()} onClose={vi.fn()} />,
+  );
+  const strip = document.querySelector(".session-tabs") as HTMLElement;
+  const turn = (init: WheelEventInit) => {
+    strip.scrollLeft = 0;
+    // `fireEvent` answers false once a listener has cancelled the event.
+    const passedOn = fireEvent.wheel(strip, init);
+    return { moved: strip.scrollLeft, passedOn };
+  };
+  // A strip that fits leaves the wheel alone.
+  Object.defineProperty(strip, "clientWidth", { value: 300, configurable: true });
+  Object.defineProperty(strip, "scrollWidth", { value: 300, configurable: true });
+  expect(turn({ deltaY: 100 })).toEqual({ moved: 0, passedOn: true });
+  Object.defineProperty(strip, "scrollWidth", { value: 900, configurable: true });
+  expect(turn({ deltaY: 100 })).toEqual({ moved: 100, passedOn: false });
+  // A side swipe, Shift+wheel and Ctrl+wheel zoom stay the browser's own.
+  expect(turn({ deltaX: 100, deltaY: 10 })).toEqual({ moved: 0, passedOn: true });
+  expect(turn({ deltaY: 100, shiftKey: true })).toEqual({ moved: 0, passedOn: true });
+  expect(turn({ deltaY: 100, ctrlKey: true })).toEqual({ moved: 0, passedOn: true });
+});

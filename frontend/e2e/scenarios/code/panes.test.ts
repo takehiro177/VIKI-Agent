@@ -375,5 +375,18 @@ test("tabs and the panes", async () => {
   expect(crowded.overflows).toBe(true);
   expect(crowded.top).toBeCloseTo(crowded.centred, 0);
 
+  // A plain wheel turn over those tabs scrolls them back toward the first one. The app's own
+  // scrolling to the shown tab goes the other way, so only the wheel can pass this.
+  const strip = page.locator("section.pane[data-focused] > .conversation-header .session-tabs");
+  // Pointing at a tab shows its buttons, which can move the strip: let that happen first.
+  await strip.hover();
+  await page.waitForTimeout(500);
+  const from = await strip.evaluate((element) => element.scrollLeft);
+  expect(from).toBeGreaterThan(0);
+  await page.mouse.wheel(0, -200);
+  await expect
+    .poll(() => strip.evaluate((element) => element.scrollLeft), { timeout: 5_000 })
+    .toBeLessThan(from);
+
   await page.close();
 }, 120_000);
